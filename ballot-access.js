@@ -285,6 +285,13 @@
       finalCost *= 0.50;
     }
 
+    const autopsyDiscountPct = isPlayerMatch
+      ? Math.max(0, Math.min(90, Number(game?.autopsyPetitionCostDiscountPct ?? game?.petitionCostDiscountPct ?? 0)))
+      : 0;
+    if (autopsyDiscountPct > 0) {
+      finalCost *= (1 - autopsyDiscountPct / 100);
+    }
+
     return {
       stateId,
       signaturesRequired: baseSignatures,
@@ -706,26 +713,58 @@
     return leg[0] === partyId && leg[1] === partyId;
   }
 
+  function hasTwoThirdsChamberMajority(row, partyId, isPlayerParty = false) {
+    if (!row || typeof row !== 'object') return false;
+    const total = Number(row.total || 0)
+      || Object.entries(row)
+        .filter(([k]) => k !== 'total' && k !== 'slateShares' && k !== 'chamber')
+        .reduce((s, [, v]) => s + (Number.isFinite(Number(v)) ? Number(v) : 0), 0);
+    if (total <= 0) return false;
+    const own = Math.max(
+      Number(row[partyId] || 0),
+      isPlayerParty ? Number(row.player || 0) : 0
+    );
+    return own * 3 >= total * 2;
+  }
+
+  function hasPartyStateSupermajority(game, stateId, partyId) {
+    if (!game || !stateId || !partyId) return false;
+    const playerBase = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+    const resolvedId = partyId === 'player' ? playerBase : partyId;
+    const isPlayerParty = partyId === 'player' || resolvedId === playerBase;
+    if (stateId === 'NE') {
+      const uniRow = game.stateSenateSeatCounts?.NE || game.stateHouseSeatCounts?.NE;
+      return hasTwoThirdsChamberMajority(uniRow, resolvedId, isPlayerParty);
+    }
+    const houseRow = game.stateHouseSeatCounts?.[stateId];
+    const senateRow = game.stateSenateSeatCounts?.[stateId];
+    return hasTwoThirdsChamberMajority(houseRow, resolvedId, isPlayerParty)
+      && hasTwoThirdsChamberMajority(senateRow, resolvedId, isPlayerParty);
+  }
+
+  function hasPartyStateVotingReformAuthority(game, stateId, partyId) {
+    return hasPartyStateTrifecta(game, stateId, partyId) || hasPartyStateSupermajority(game, stateId, partyId);
+  }
+
   function getEligibleTrifectaStates(game, partyId) {
     const states = (typeof window !== 'undefined' && window.PartyChairData?.STATES)
       ? window.PartyChairData.STATES
       : (typeof global !== 'undefined' && global.PartyChairData?.STATES)
         ? global.PartyChairData.STATES
         : [];
-    return states.filter((s) => hasPartyStateTrifecta(game, s.id, partyId));
+    return states.filter((s) => hasPartyStateVotingReformAuthority(game, s.id, partyId));
   }
 
   function canEnactStateVotingLaw(game, stateId, billId, partyId = 'player') {
     if (!game || !stateId || !billId) return false;
-    const resolvedId = (partyId === 'player' && game.player?.custom) ? 'player' : (game.player?.baseTemplateId || partyId);
-    if (!hasPartyStateTrifecta(game, stateId, resolvedId)) return false;
+    const resolvedId = (partyId === 'player' && game.player?.custom) ? 'player' : (partyId === 'player' ? (game.player?.baseTemplateId || 'people') : partyId);
+    if (!hasPartyStateVotingReformAuthority(game, stateId, resolvedId)) return false;
 
     const alreadyEnacted = (game.stateVotingLaws?.[stateId] || []).includes(billId);
     if (alreadyEnacted) return false;
 
     const actions = (game.campaign?.active) ? Number(game.campaign.weeklyActionsLeft || 0) : Number(game.actionsLeft || 0);
-    const treasury = Number(game.treasury || 0);
-    return actions >= 1 && treasury >= 2.0;
+    return actions >= 1;
   }
 
   function enactStateVotingLaw(game, payload = {}) {
@@ -737,12 +776,10 @@
       let reason = `Cannot enact voting law in ${stateId || 'selected state'}.`;
       if (!stateId || !billId) {
         reason = 'Select both a state and a voting-law bill before enacting.';
-      } else if (!hasPartyStateTrifecta(game, stateId, partyId)) {
-        reason = `Cannot enact voting law in ${stateId}: your party does not hold a full State Trifecta (Governor + both legislative chambers).`;
+      } else if (!hasPartyStateVotingReformAuthority(game, stateId, partyId)) {
+        reason = `Cannot enact voting law in ${stateId}: requires a State Trifecta or a 2/3 majority in both legislative chambers (or Nebraska's unicameral legislature).`;
       } else if ((game.stateVotingLaws?.[stateId] || []).includes(billId)) {
         reason = `This voting law is already enacted in ${stateId}.`;
-      } else if ((game.treasury || 0) < 2.0) {
-        reason = `Cannot enact voting law in ${stateId}: requires $2.0M in party treasury.`;
       } else if (game.campaign?.active && (game.campaign.weeklyActionsLeft || 0) < 1) {
         reason = `Cannot enact voting law in ${stateId}: no campaign actions remaining this week.`;
       } else if (!game.campaign?.active && (game.actionsLeft || 0) < 1 && (game.organizingActionsRemaining || 0) < 1) {
@@ -754,7 +791,7 @@
     const nextStateVotingLaws = { ...(game.stateVotingLaws || {}) };
     nextStateVotingLaws[stateId] = [...(nextStateVotingLaws[stateId] || []), billId];
 
-    const nextTreasury = Math.max(0, Math.round(((game.treasury || 0) - 2.0) * 100) / 100);
+    const nextTreasury = Number(game.treasury || 0);
     let nextActions = game.actionsLeft;
     if (game.campaign?.active) {
       game.campaign = {
@@ -784,7 +821,8 @@
       'early-voting-expansion': 'Early Voting Window & Drop-Box Expansion',
     };
     const bName = billNames[billId] || billId;
-    const note = `State Trifecta Enacted: ${bName} officially signed into law in ${stateId} (-1 action, -$2M).`;
+    const viaSuper = !hasPartyStateTrifecta(game, stateId, partyId);
+    const note = `${viaSuper ? '2/3 Supermajority Override Enacted' : 'State Trifecta Enacted'}: ${bName} officially signed into law in ${stateId} (-1 action, Free).`;
 
     return {
       ...game,
@@ -893,6 +931,8 @@
     evaluateBallotChallenges,
     resolveBallotCrisis,
     hasPartyStateTrifecta,
+    hasPartyStateSupermajority,
+    hasPartyStateVotingReformAuthority,
     getEligibleTrifectaStates,
     canEnactStateVotingLaw,
     enactStateVotingLaw,

@@ -15,6 +15,8 @@
     { id: 'minor-statewide', label: 'Minor Statewide' },
     { id: 'state-senate', label: 'State Senate' },
     { id: 'state-house', label: 'State House' },
+    { id: 'notable-party-members', label: 'Notable Party Members' },
+    { id: 'misc', label: 'Misc.' },
     { id: 'all', label: 'All' },
   ];
 
@@ -85,10 +87,13 @@
     if (office === 'statehouse' || office === 'state_house' || office === 'state-house' || office === 'stateleg' || office === 'state_leg' || office === 'state-leg' || chamber === 'lower' || chamber === 'state_house' || title.includes('state rep') || title.includes('state house') || title.includes('state leg') || title.includes('assembly')) {
       return 'state-house';
     }
-    if (office === 'statewide' || office === 'minor_statewide' || id.startsWith('statewide:') || title.includes('attorney general') || title.includes('secretary of state') || title.includes('treasurer') || title.includes('auditor') || title.includes('comptroller') || title.includes('lieutenant governor') || title.includes('lt. governor') || title.includes('commissioner')) {
+    if (office === 'statewide_executive' || office === 'statewide' || office === 'minor_statewide' || id.startsWith('statewide:') || title.includes('attorney general') || title.includes('secretary of state') || title.includes('treasurer') || title.includes('auditor') || title.includes('comptroller') || title.includes('lieutenant governor') || title.includes('lt. governor') || title.includes('commissioner')) {
       return 'minor-statewide';
     }
-    return 'minor-statewide';
+    if (m.isPartyLeader || m.isChair || m.isElder || m.isNotable || office === 'party_leader' || office === 'chair' || office === 'leader' || title.includes('chair') || title.includes('elder') || title.includes('former ') || title.includes('activist') || title.includes('strategist')) {
+      return 'notable-party-members';
+    }
+    return 'misc';
   }
 
   function formatOfficeBadge(m, eType) {
@@ -105,6 +110,8 @@
     if (eType === 'presidency') return m.title || m.officeLabel || 'Presidential';
     if (eType === 'state-senate') return `State Senator${st ? ` (${st})` : ''}`;
     if (eType === 'state-house') return `State Rep.${st ? ` (${st})` : ''}`;
+    if (eType === 'notable-party-members') return m.title || m.officeLabel || 'Notable Party Member';
+    if (eType === 'misc') return m.title || m.officeLabel || 'Party Figure';
     return m.title || m.officeLabel || (st ? `Statewide (${st})` : 'Statewide');
   }
 
@@ -209,12 +216,26 @@
         stateId: o.stateId || o.state,
         title: o.title || o.office || 'Statewide Office',
         quality: liveHolder?.quality ?? o.quality ?? 6,
-        fame: liveHolder?.fame ?? o.fame ?? 5,
+        fame: liveHolder?.fame ?? o.fame ?? 20,
         happiness: liveHolder?.happiness ?? 65,
         traits: liveHolder?.traits || o.traits || [],
         isIncumbent: true,
       }, 'minor-statewide');
     });
+
+    // 6. Notable party members (Council of Elders, Party Chairs, generated leaders, custom leader)
+    (game?.councilOfElders || []).forEach((e) => {
+      if (e && e.name) addEntry({ ...e, isElder: true, isNotable: true }, 'notable-party-members');
+    });
+    (game?.generatedMembers || []).forEach((g) => {
+      if (g && g.name) {
+        const gType = classifyElectionType(g);
+        addEntry({ ...g, isNotable: g.isPartyLeader || g.isChair || gType === 'notable-party-members' }, gType === 'misc' ? 'misc' : gType);
+      }
+    });
+    if (game?.customLeader && game.customLeader.name) {
+      addEntry({ ...game.customLeader, isPartyLeader: true, isNotable: true, party: game.customLeader.party || resolvePlayerPartyId(game) }, 'notable-party-members');
+    }
 
     return Array.from(byKey.values());
   }
@@ -262,15 +283,22 @@
     const activeParty = partyTabs.find((p) => p.id === state.partyTab) || partyTabs[0];
     const partyPols = allPols.filter((p) => p.partyKey === activeParty.id);
 
+    const partyLeaderRoleIds = new Set(Object.values(game?.leadershipRoles?.[activeParty.id] || (activeParty.id === resolvePlayerPartyId(game) ? game?.leadershipRoles?.player : {}) || {}).filter(Boolean));
+    const matchesElectionTab = (p, tabId) => {
+      if (tabId === 'all') return true;
+      if (tabId === 'notable-party-members') {
+        return p.electionType === 'notable-party-members' || partyLeaderRoleIds.has(p.id);
+      }
+      return p.electionType === tabId;
+    };
+
     const countByElection = {};
     ELECTION_TABS.forEach((et) => {
-      countByElection[et.id] = et.id === 'all'
-        ? partyPols.length
-        : partyPols.filter((p) => p.electionType === et.id).length;
+      countByElection[et.id] = partyPols.filter((p) => matchesElectionTab(p, et.id)).length;
     });
 
     const filtered = partyPols.filter((p) => {
-      if (state.electionTab !== 'all' && p.electionType !== state.electionTab) return false;
+      if (!matchesElectionTab(p, state.electionTab)) return false;
       if (state.stateFilter !== 'ALL' && p.stateId !== state.stateFilter) return false;
       if (state.search) {
         const q = state.search.toLowerCase();

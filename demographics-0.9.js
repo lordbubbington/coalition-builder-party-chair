@@ -623,43 +623,30 @@
             });
           }
 
-          // Recompute state affiliations from updated st.factions
-          const partySums = { people: 0, heritage: 0, independent: 0, liberty: 0, green: 0, constitution: 0, socialist: 0, other: 0, player: 0 };
-          Object.entries(st.factions).forEach(([fid, v]) => {
-            const cnt = Math.max(0, Number(v || 0));
-            const pid = partyByFactionId.get(fid)
-              || (fid.startsWith('dem_') ? 'people'
-                : fid.startsWith('gop_') ? 'heritage'
-                : (fid.startsWith('swg_') || fid.startsWith('unaff_')) ? 'independent'
-                : 'other');
-            if (['independent', 'none', 'unaffiliated'].includes(pid)) partySums.independent += cnt;
-            else if (partySums[pid] !== undefined) partySums[pid] += cnt;
-            else partySums.other += cnt;
-          });
-          st.affiliations = st.affiliations || {};
-          Object.keys(partySums).forEach((pk) => {
-            if (pk === 'player' && partySums.player === 0 && st.affiliations.player === undefined) return;
-            st.affiliations[pk] = is1to1 ? Math.round(partySums[pk]) : Math.round(partySums[pk] / mult);
-          });
-          st.affiliations.thirdParty = Math.round(
-            Number(st.affiliations.liberty || 0) +
-            Number(st.affiliations.green || 0) +
-            Number(st.affiliations.constitution || 0) +
-            Number(st.affiliations.socialist || 0) +
-            Number(st.affiliations.other || 0)
-          );
-        } else {
-          // Fallback if state lacks faction breakdown: 50% independent, 50% proportional across affiliations
-          st.affiliations = st.affiliations || {};
-          const keys = ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist', 'other'].filter((k) => Number(st.affiliations[k] || 0) > 0);
-          const affSum = keys.reduce((s, k) => s + Number(st.affiliations[k] || 0), 0) || 1;
-          const addSampleInd = is1to1 ? indHalf : Math.round(indHalf / mult);
-          const addSampleProp = is1to1 ? propHalf : Math.round(propHalf / mult);
-          st.affiliations.independent = Math.round(Number(st.affiliations.independent || 0) + addSampleInd);
-          keys.forEach((k) => {
-            st.affiliations[k] = Math.round(Number(st.affiliations[k] || 0) + Math.round(addSampleProp * (Number(st.affiliations[k] || 0) / affSum)));
-          });
         }
+        // Grow st.affiliations directly using the same 50% independent / 50% proportional split (never overwrite registration with st.factions)
+        st.affiliations = st.affiliations || {};
+        const affKeysGrow = ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist', 'other', 'player']
+          .filter((k) => Number(st.affiliations[k] || 0) > 0);
+        const affSumGrow = affKeysGrow.reduce((s, k) => s + Number(st.affiliations[k] || 0), 0) || 1;
+        const addSampleInd = is1to1 ? indHalf : Math.round(indHalf / mult);
+        const addSampleProp = is1to1 ? propHalf : Math.round(propHalf / mult);
+        st.affiliations.independent = Math.round(Number(st.affiliations.independent || 0) + addSampleInd);
+        let propAddedAff = 0;
+        affKeysGrow.forEach((k, idx) => {
+          const shareAdd = (idx === affKeysGrow.length - 1)
+            ? Math.max(0, addSampleProp - propAddedAff)
+            : Math.round(addSampleProp * (Number(st.affiliations[k] || 0) / affSumGrow));
+          propAddedAff += shareAdd;
+          st.affiliations[k] = Math.round(Number(st.affiliations[k] || 0) + shareAdd);
+        });
+        st.affiliations.thirdParty = Math.round(
+          Number(st.affiliations.liberty || 0) +
+          Number(st.affiliations.green || 0) +
+          Number(st.affiliations.constitution || 0) +
+          Number(st.affiliations.socialist || 0) +
+          Number(st.affiliations.other || 0)
+        );
 
         st.representedVoters = basePop + newVoters;
         st.sampleVoters = is1to1 ? st.representedVoters : Math.round(st.representedVoters / mult);

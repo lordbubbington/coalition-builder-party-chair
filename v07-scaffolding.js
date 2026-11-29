@@ -115,7 +115,7 @@
     if (off === 'senate') return Math.round(26 + h * 28); // avg 40
     if (off === 'governor') return Math.round(22 + h * 26); // avg 35
     if (off === 'house') return Math.round(18 + h * 24); // avg 30
-    if (off === 'statewide' || off === 'minor_statewide') return Math.round(2 + h * 6); // avg 5
+    if (off === 'statewide_executive' || off === 'statewide' || off === 'minor_statewide') return Math.round(10 + h * 10); // 10-20
     if (off === 'stateleg' || off === 'state_leg' || off === 'state-leg' || off === 'statehouse' || off === 'statesenate' || record.isStateLegStandout) {
       return h < 0.01 ? Math.round(15 + (h / 0.01) * 25) : Math.round(1 + h * 7); // 99% <10, 1% rare celebrity
     }
@@ -204,6 +204,7 @@
         window.PartyChairData.STARTING_STATEWIDE_OFFICERS.forEach((off) => {
           baseList.push(normalizeCandidateRecord({
             ...off,
+            fame: Math.min(20, Number(off.fame || 15)),
             office: 'statewide_executive',
             chamber: 'statewide_executive',
             regions: regionsForState(off.stateId),
@@ -308,6 +309,7 @@
     startingStatewide.forEach((off) => {
       roster.push(normalizeCandidateRecord({
         ...off,
+        fame: Math.min(20, Number(off.fame || 15)),
         office: 'statewide_executive',
         chamber: 'statewide_executive',
         regions: regionsForState(off.stateId),
@@ -602,10 +604,18 @@
       return 3;
     }
 
-    // Tier 2: Ballot-Qualified Minor (2 paths: >= 2.5% Pres vote OR >= 1 House/Gov/Senate)
+    // Tier 2: Ballot-Qualified Minor (>= 2.5% Pres vote, >= 1 House/Gov/Senate, OR >= 10 State Legislators across State House + State Senate)
+    const countStateLegSeats = (seatMap) => Object.values(seatMap || {}).reduce((sum, stRow) => {
+      if (!stRow || typeof stRow !== 'object') return sum;
+      let cnt = Number(stRow[resolvedKey] || 0);
+      if (isPlayerArg && resolvedKey !== 'player') cnt += Number(stRow.player || 0);
+      return sum + cnt;
+    }, 0);
+    const totalStateLegislators = countStateLegSeats(game?.stateHouseSeatCounts) + countStateLegSeats(game?.stateSenateSeatCounts);
     if (
       (lastPresShare !== null && lastPresShare >= 2.5)
       || combinedLegFoothold >= 1
+      || totalStateLegislators >= 10
     ) {
       return 2;
     }

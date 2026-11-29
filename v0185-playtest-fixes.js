@@ -108,6 +108,9 @@
 
     const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const targetParties = [...MINOR_PARTIES];
+    if (playerPid && !['people', 'heritage'].includes(playerPid) && !targetParties.includes(playerPid)) {
+      targetParties.push(playerPid);
+    }
     if (game.player?.custom && !targetParties.includes('player')) {
       targetParties.push('player');
     }
@@ -157,6 +160,88 @@
           [pid]: [cand],
         };
       };
+
+      // 0. Guarantee all sitting non-retired, non-term-limited incumbents of pid file for re-election
+      const termLimitsCfg = game.federalReforms?.congressionalTermLimits;
+      const activeSenateSet = new Set(activeSenate.map((r) => String(r?.state || r?.stateId || '')).filter(Boolean));
+      const activeSenateClassByState = new Map(activeSenate.map((r) => [String(r?.state || r?.stateId || ''), Number(r?.class || r?.senateClass || 0)]));
+      const activeGovSet = new Set(activeGovs.map((g) => (typeof g === 'string' ? g : (g?.state || g?.stateId || ''))).filter(Boolean));
+      const onCycleSeoIds = new Set(seoRegistry.filter((seo) => seo?.id && isSeoOnCycle(seo, year)).map((seo) => seo.id));
+      const isPartyMember = (m) => {
+        if (!m) return false;
+        const mp = m.party || m.partyId;
+        return mp === pid || (pid === playerPid && (mp === 'player' || mp === playerPid));
+      };
+      (game.sittingMembers || []).forEach((m) => {
+        if (!m || m.retired || !isPartyMember(m)) return;
+        const off = String(m.office || '').toLowerCase();
+        const hitTermLimit = Boolean(
+          m.termLimited
+          || (termLimitsCfg?.enabled && (
+            (off === 'house' && Number(m.termsServed?.house || 0) >= Number(termLimitsCfg.houseMaxTerms || 4))
+            || (off === 'senate' && Number(m.termsServed?.senate || 0) >= Number(termLimitsCfg.senateMaxTerms || 2))
+          ))
+        );
+        if (hitTermLimit) return;
+
+        let raceId = null;
+        let baBucket = null;
+        let baKey = null;
+        if (off === 'house') {
+          const distId = m.districtId || m.district;
+          if (!distId) return;
+          raceId = `house:${distId}`;
+          baBucket = 'house';
+          baKey = distId;
+        } else if (off === 'senate') {
+          const st = m.stateId || m.state;
+          if (!st || !activeSenateSet.has(st)) return;
+          const onCls = activeSenateClassByState.get(st);
+          const mCls = Number(m.senateClass || m.class || 0);
+          if (onCls && mCls && onCls !== mCls) return;
+          raceId = `senate:${st}`;
+          baBucket = 'senate';
+          baKey = st;
+        } else if (off === 'governor') {
+          const st = m.stateId || m.state;
+          if (!st || !activeGovSet.has(st)) return;
+          raceId = `governor:${st}`;
+          baBucket = 'governor';
+          baKey = st;
+        } else if (off === 'statewide_executive' || off === 'statewide' || off === 'minor_statewide') {
+          const seoId = m.officeId || (m.stateId && m.subOffice ? `${m.stateId}-${m.subOffice}` : null);
+          if (!seoId || !onCycleSeoIds.has(seoId)) return;
+          raceId = `statewide:${seoId}`;
+          baBucket = 'statewide';
+          baKey = seoId;
+        } else {
+          return;
+        }
+
+        if (baBucket === 'statewide') {
+          nextContestedStatewide[baKey] = true;
+        } else if (baBucket && baKey) {
+          nextBallotAccess[pid][baBucket][baKey] = true;
+        }
+        const existingList = Array.isArray(nextPrimaryFields[raceId]?.[pid]) ? nextPrimaryFields[raceId][pid] : [];
+        const alreadyFiled = existingList.some((c) => c && (c.id === m.id || (c.name && m.name && String(c.name).toLowerCase() === String(m.name).toLowerCase())));
+        if (!alreadyFiled) {
+          const incCand = {
+            ...m,
+            party: pid,
+            partyId: pid,
+            raceId,
+            isIncumbent: true,
+            incumbent: true,
+            autoCandidate: false,
+            poll: Math.max(35, Number(m.poll || 45)),
+          };
+          nextPrimaryFields[raceId] = {
+            ...(nextPrimaryFields[raceId] || {}),
+            [pid]: [incCand, ...existingList],
+          };
+        }
+      });
 
       // 1. Active Senate races
       activeSenate.forEach((r, idx) => {

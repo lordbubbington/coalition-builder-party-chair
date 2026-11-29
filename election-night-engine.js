@@ -667,12 +667,17 @@
           shares: { people: 90.0, heritage: 6.5, green: 1.8, liberty: 1.2, other: 0.5 },
         };
       }
+      const HARRIS_2024_SET = new Set(['CA', 'CO', 'CT', 'DE', 'DC', 'HI', 'IL', 'MD', 'MA', 'MN', 'NH', 'NJ', 'NM', 'NY', 'OR', 'RI', 'VT', 'VA', 'WA', 'ME']);
+      const priorPresMap = safeGame.priorPresidentialResults || safeGame.previousElection?.presidentialResults || null;
       Object.keys(presResultsWithDc).forEach((stateId) => {
         const presData = presResultsWithDc[stateId];
         const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
         const duration = getStateReportingDuration(stateId);
         const margin = Number(presData.margin || presData.lead || 0);
         const winner = presData.winner || (margin >= 0 ? 'people' : 'heritage');
+        const rawPriorPres = presData.priorParty || (priorPresMap && priorPresMap[stateId] ? (typeof priorPresMap[stateId] === 'string' ? priorPresMap[stateId] : priorPresMap[stateId].winner) : null);
+        const priorParty = rawPriorPres || (HARRIS_2024_SET.has(stateId) ? 'people' : 'heritage');
+        const flipped = Boolean(priorParty && winner && priorParty !== winner);
         const ev = presData.ev || safeGame.electoralVotesByState?.[stateId] || (safeGame.states || []).find((s) => s.id === stateId)?.ev || STATE_EV_WEIGHTS[stateId] || 3;
         const isRecount = Math.abs(margin) <= 0.50;
 
@@ -696,6 +701,8 @@
           durationMinutes: duration,
           endMinutes: close + duration,
           finalWinner: winner,
+          priorParty,
+          flipped,
           finalWinningMargin: margin,
           expectedMargin: presData.expectedMargin || margin,
           finalShares,
@@ -742,12 +749,28 @@
       };
     };
 
+    const priorMembersPool = Array.isArray(safeGame?.priorSittingMembers) && safeGame.priorSittingMembers.length > 0
+      ? safeGame.priorSittingMembers
+      : (Array.isArray(safeGame?.sittingMembers) ? safeGame.sittingMembers : []);
+    const sittingSenByState = new Map();
+    if (priorMembersPool.length > 0) {
+      const activeCls = Number(safeGame.activeSenateClass || 0);
+      priorMembersPool.filter((m) => m && m.office === 'senate').forEach((m) => {
+        const stId = m.stateId || m.state;
+        const mCls = Number(m.senateClass || m.class || 0);
+        if (!stId) return;
+        if (activeCls > 0 && mCls === activeCls) sittingSenByState.set(stId, m.party || m.partyId || m.caucus);
+        else if (!sittingSenByState.has(stId)) sittingSenByState.set(stId, m.party || m.partyId || m.caucus);
+      });
+    }
     senateResults.forEach((sen) => {
       const stateId = sen.stateId || sen.state;
       const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
       const duration = getStateReportingDuration(stateId);
       const margin = Number(sen.margin || 0);
       const winner = sen.winner || (margin >= 0 ? 'people' : 'heritage');
+      const priorParty = sen.priorParty || sen.incumbentParty || sittingSenByState.get(stateId) || null;
+      const flipped = Boolean(sen.flipped !== undefined ? sen.flipped : (priorParty && winner && priorParty !== winner));
       const isRecount = Math.abs(margin) <= 0.50;
       const cast = 40000;
       const finalShares = normalizeMultiPartyShares(sen.shares || sen.allShares, margin);
@@ -764,6 +787,8 @@
         durationMinutes: duration,
         endMinutes: close + duration,
         finalWinner: winner,
+        priorParty,
+        flipped,
         finalWinningMargin: margin,
         expectedMargin: margin,
         finalShares,
@@ -787,6 +812,8 @@
       const duration = getStateReportingDuration(stateId);
       const margin = Number(gov.margin || 0);
       const winner = gov.winner || (margin >= 0 ? 'people' : 'heritage');
+      const priorParty = gov.priorParty || gov.incumbentParty || safeGame.priorGovernorships?.[stateId] || safeGame.governorships?.[stateId] || null;
+      const flipped = Boolean(gov.flipped !== undefined ? gov.flipped : (priorParty && winner && priorParty !== winner));
       const isRecount = Math.abs(margin) <= 0.50;
       const cast = 35000;
       const finalShares = normalizeMultiPartyShares(gov.shares || gov.allShares, margin);
@@ -803,6 +830,8 @@
         durationMinutes: duration,
         endMinutes: close + duration,
         finalWinner: winner,
+        priorParty,
+        flipped,
         finalWinningMargin: margin,
         expectedMargin: margin,
         finalShares,
@@ -905,6 +934,11 @@
         }
       }
       const winner = rep.partyId || (margin >= 0 ? 'people' : 'heritage');
+      const sittingRepMatch = priorMembersPool.length > 0
+        ? priorMembersPool.find((m) => m && m.office === 'house' && (m.districtId === distId || m.district === distId))
+        : null;
+      const priorParty = rep.priorParty || rep.incumbentParty || sittingRepMatch?.party || sittingRepMatch?.partyId || sittingRepMatch?.caucus || null;
+      const flipped = Boolean(rep.flipped !== undefined ? rep.flipped : (priorParty && winner && priorParty !== winner));
       const cast = 10000;
       const finalShares = normalizeMultiPartyShares(rep.allShares || rep.shares, margin);
 
@@ -920,6 +954,8 @@
         durationMinutes: duration,
         endMinutes: close + duration,
         finalWinner: winner,
+        priorParty,
+        flipped,
         finalWinningMargin: margin,
         expectedMargin: margin,
         finalShares,
@@ -985,12 +1021,19 @@
     const totalSenateCount = Number(fedRef.totalSenateSeats || safeGame.totalSenateSeats || 100);
     const totalHouseCount = Number(safeElection?.house?.totalSeats || safeElection?.legislature?.totalSeats || fedRef.totalHouseSeats || safeGame.totalHouseSeats || representatives.length || 435);
 
-    // Tally non-contested holdover Senate seats so scoreboard.senate tracks full 100-seat chamber control
-    const senateHoldovers = { people: 0, heritage: 0, third: 0 };
+    // Tally non-contested holdover Senate seats (preserving 3rd parties rather than collapsing to caucus)
+    const senateHoldovers = { people: 0, heritage: 0, third: 0, byParty: {} };
     if (safeElection?.senateHoldovers && typeof safeElection.senateHoldovers === 'object') {
       senateHoldovers.people = Number(safeElection.senateHoldovers.people || 0);
       senateHoldovers.heritage = Number(safeElection.senateHoldovers.heritage || 0);
       senateHoldovers.third = Number(safeElection.senateHoldovers.third || 0);
+      if (safeElection.senateHoldovers.byParty && typeof safeElection.senateHoldovers.byParty === 'object') {
+        senateHoldovers.byParty = { ...safeElection.senateHoldovers.byParty };
+      } else {
+        if (senateHoldovers.people > 0) senateHoldovers.byParty.people = senateHoldovers.people;
+        if (senateHoldovers.heritage > 0) senateHoldovers.byParty.heritage = senateHoldovers.heritage;
+        if (senateHoldovers.third > 0) senateHoldovers.byParty.other = senateHoldovers.third;
+      }
     } else if (Array.isArray(safeGame?.sittingMembers)) {
       const senateMembers = safeGame.sittingMembers.filter((m) => m && m.office === 'senate');
       if (senateMembers.length > 0) {
@@ -1006,13 +1049,30 @@
               : (!consumedContested.has(stId) && (consumedContested.add(stId), true))
           );
           if (isContested) return;
-          const pKey = m.caucus || m.party || m.partyId || 'people';
+          const pKey = m.party || m.partyId || m.caucus || 'people';
+          senateHoldovers.byParty[pKey] = (senateHoldovers.byParty[pKey] || 0) + 1;
           if (pKey === 'people') senateHoldovers.people += 1;
           else if (pKey === 'heritage') senateHoldovers.heritage += 1;
           else senateHoldovers.third += 1;
         });
       }
     }
+
+    // [v0.19.5.3] Tally non-contested holdover Governorships so Governor tracker reflects full 50-state control
+    const govHoldovers = { people: 0, heritage: 0, third: 0, byParty: {} };
+    const contestedGovSet = new Set(governorResults.map((g) => g.stateId || g.state).filter(Boolean));
+    const govSource = safeGame?.priorGovernorships || safeGame?.governorships || (typeof window !== 'undefined' ? window.PartyChairData?.VERSION_01_MAPS?.governors : null) || {};
+    Object.entries(govSource).forEach(([stId, pVal]) => {
+      if (!stId || stId === 'DC' || contestedGovSet.has(stId)) return;
+      const pKey = typeof pVal === 'string' ? pVal : (pVal?.party || pVal?.partyId || 'heritage');
+      if (!pKey || pKey === 'pending' || pKey === 'unknown') return;
+      govHoldovers.byParty[pKey] = (govHoldovers.byParty[pKey] || 0) + 1;
+      if (pKey === 'people') govHoldovers.people += 1;
+      else if (pKey === 'heritage') govHoldovers.heritage += 1;
+      else govHoldovers.third += 1;
+    });
+
+    const totalOfficesUp = (isPresidential ? 1 : 0) + senateResults.length + representatives.length + governorResults.length + statewideResults.length;
 
     return {
       year,
@@ -1023,6 +1083,8 @@
       evMajorityThreshold,
       totalSenateSeats: totalSenateCount,
       senateHoldovers,
+      govHoldovers,
+      totalOfficesUp,
       totalHouseSeats: totalHouseCount,
       startMinute: 0,
       end: TIMELINE_END,
@@ -1052,15 +1114,20 @@
     const houseMajThresh = Math.floor(totalHouseCap / 2) + 1;
 
     // Scoreboard seat/EV accumulators by tab and party
-    const holdSen = timeline.senateHoldovers || { people: 0, heritage: 0, third: 0 };
+    const holdSen = timeline.senateHoldovers || { people: 0, heritage: 0, third: 0, byParty: {} };
+    const holdGov = timeline.govHoldovers || { people: 0, heritage: 0, third: 0, byParty: {} };
     const scoreboard = {
-      president: { people: 0, heritage: 0, third: 0, totalCalled: 0, totalEv: totalEvCap, majorityThreshold: evMajThresh },
-      senate: { people: Number(holdSen.people || 0), heritage: Number(holdSen.heritage || 0), third: Number(holdSen.third || 0), totalCalled: 0, totalSeats: totalSenCap, majorityThreshold: senMajThresh },
-      house: { people: 0, heritage: 0, third: 0, totalCalled: 0, totalSeats: totalHouseCap, majorityThreshold: houseMajThresh },
-      governors: { people: 0, heritage: 0, third: 0, totalCalled: 0, totalSeats: 0 },
-      state_leg: { people: 0, heritage: 0, third: 0, totalCalled: 0, totalChambers: 0 },
-      statewide_executive: { people: 0, heritage: 0, third: 0, totalCalled: 0, totalSeats: 0 },
+      president: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalEv: totalEvCap, majorityThreshold: evMajThresh },
+      senate: { people: Number(holdSen.people || 0), heritage: Number(holdSen.heritage || 0), third: Number(holdSen.third || 0), byParty: { ...(holdSen.byParty || {}) }, totalCalled: 0, totalSeats: totalSenCap, majorityThreshold: senMajThresh },
+      house: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalSeats: totalHouseCap, majorityThreshold: houseMajThresh },
+      governors: { people: Number(holdGov.people || 0), heritage: Number(holdGov.heritage || 0), third: Number(holdGov.third || 0), byParty: { ...(holdGov.byParty || {}) }, totalCalled: 0, totalSeats: 50, holdovers: Number(holdGov.people || 0) + Number(holdGov.heritage || 0) + Number(holdGov.third || 0) },
+      state_leg: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalChambers: 0 },
+      statewide_executive: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalSeats: 0 },
     };
+
+    const flips = { total: 0, president: 0, senate: 0, house: 0, governors: 0 };
+    const presVoteTotals = {};
+    let totalPresVotesCounted = 0;
 
     // Evaluate every race
     const raceEvaluations = [];
@@ -1070,6 +1137,17 @@
       const isOpen = (t >= race.closeMinutes);
       const isCalled = state.isCalled;
 
+      if (race.raceKind === 'president' && isOpen) {
+        const vMap = isCalled ? (race.finalVotes || state.liveVotes || {}) : (state.liveVotes || {});
+        Object.entries(vMap).forEach(([pKey, v]) => {
+          const n = Number(v || 0);
+          if (n > 0) {
+            presVoteTotals[pKey] = (presVoteTotals[pKey] || 0) + n;
+            totalPresVotesCounted += n;
+          }
+        });
+      }
+
       if (isCalled) {
         const callObj = {
           id: race.id,
@@ -1077,6 +1155,8 @@
           raceId: race.raceId,
           name: race.name,
           winnerPartyId: race.finalWinner,
+          priorParty: race.priorParty || null,
+          flipped: Boolean(race.flipped),
           timestampMinutes: race.callMinutes,
           timestampLabel: formatSimTime(race.callMinutes),
           pctReportedAtCall: state.pct,
@@ -1090,12 +1170,20 @@
         if (!callsByKind[race.raceKind]) callsByKind[race.raceKind] = [];
         callsByKind[race.raceKind].push(callObj);
 
+        if (race.flipped) {
+          if (race.raceKind === 'president') { flips.president += 1; flips.total += 1; }
+          else if (race.raceKind === 'senate') { flips.senate += 1; flips.total += 1; }
+          else if (race.raceKind === 'house') { flips.house += 1; flips.total += 1; }
+          else if (race.raceKind === 'governors') { flips.governors += 1; flips.total += 1; }
+        }
+
         // Accumulate called scoreboards
         const pWinner = race.finalWinner;
         const pts = race.ev || race.seats || 1;
         const targetTab = scoreboard[race.raceKind];
         if (targetTab) {
           targetTab.totalCalled += pts;
+          if (targetTab.byParty) targetTab.byParty[pWinner] = (targetTab.byParty[pWinner] || 0) + pts;
           if (pWinner === 'people') targetTab.people += pts;
           else if (pWinner === 'heritage') targetTab.heritage += pts;
           else targetTab.third += pts;
@@ -1108,6 +1196,17 @@
         isOpen,
       });
     });
+
+    const presidentialPopularPct = totalPresVotesCounted > 0
+      ? Object.entries(presVoteTotals)
+          .map(([partyId, votes]) => ({
+            partyId,
+            votes,
+            pct: Math.round((votes / totalPresVotesCounted) * 1000) / 10,
+          }))
+          .filter((row) => row.pct >= 0.1)
+          .sort((a, b) => b.pct - a.pct)
+      : [];
 
     // Sort calls reverse-chronologically (newest first)
     calls.sort((a, b) => b.timestampMinutes - a.timestampMinutes);
@@ -1160,6 +1259,9 @@
       isFinished,
       breakingCall,
       scoreboard,
+      flips,
+      totalOfficesUp: Number(timeline.totalOfficesUp || 0),
+      presidentialPopularPct,
       calls,
       callsByRaceId,
       callsByKind,

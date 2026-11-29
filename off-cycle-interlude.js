@@ -83,16 +83,17 @@
   };
 
   // Costs ordered [Major (Tier 5), Mid (Tier 3-4), Minor (Tier 0-2)]
+  // [v0.19.6] Removed monetary costs for Fence-Mending, Build relationships with media, Federal Scout, Grassroots Surge, and Oppo Dump
   const ACTION_COSTS = {
     'oc-chapter-drive': { track: 'party', label: 'Pre-Primary Chapter Drive', tiers: [4.0, 1.2, 0.5] },
     'oc-donor-retreat': { track: 'party', label: 'Early Donor & Bundler Retreat', tiers: [0, 0, 0] },
-    'oc-media-buildout': { track: 'party', label: 'Media Infrastructure Buildout', tiers: [6.0, 1.8, 0.8] },
-    'oc-faction-mend': { track: 'party', label: 'Coalition Fence-Mending', tiers: [2.0, 0.6, 0.3] },
-    'oc-federal-scout': { track: 'party', label: 'Scout Federal Primary Recruit', tiers: [2.5, 0.8, 0.4] },
+    'oc-media-buildout': { track: 'party', label: 'Build relationships with media', tiers: [0, 0, 0] },
+    'oc-faction-mend': { track: 'party', label: 'Coalition Fence-Mending', tiers: [0, 0, 0] },
+    'oc-federal-scout': { track: 'party', label: 'Scout Federal Primary Recruit', tiers: [0, 0, 0] },
     'oc-ad-blitz': { track: 'election', label: 'Special-Election Ad Blitz', tiers: [5.0, 1.5, 0.6] },
-    'oc-turnout-surge': { track: 'election', label: 'Grassroots Turnout Surge', tiers: [2.5, 0.8, 0.4] },
+    'oc-turnout-surge': { track: 'election', label: 'Grassroots Turnout Surge', tiers: [0, 0, 0] },
     'oc-deploy-surrogate': { track: 'election', label: 'Deploy National Surrogate', tiers: [0, 0, 0] },
-    'oc-oppo-drop': { track: 'election', label: 'Opposition Research Drop', tiers: [3.0, 1.0, 0.4] },
+    'oc-oppo-drop': { track: 'election', label: 'Opposition Research Dump', tiers: [0, 0, 0] },
   };
 
   const DONOR_RETREAT_YIELDS = {
@@ -197,17 +198,17 @@
     return 0;
   }
 
-  function getActionCashCost(game, actionId, partyId = null, postureOverride = undefined) {
+  function getOffCycleMaxActions(game) {
+    return 5 + getPartyTier(game, 'player');
+  }
+
+  function getActionCashCost(game, actionId, partyId = null) {
     const spec = ACTION_COSTS[actionId];
     if (!spec) return 0;
     const pKey = partyId || resolvePlayerPartyId(game);
     const tier = getPartyTier(game, pKey);
     const base = tier >= 5 ? spec.tiers[0] : tier >= 3 ? spec.tiers[1] : spec.tiers[2];
     if (base <= 0) return 0;
-    const posture = postureOverride !== undefined ? postureOverride : game?.offCycle?.posture;
-    if (posture === 'party_building' && (actionId === 'oc-chapter-drive' || actionId === 'oc-media-buildout')) {
-      return round(base * 0.80, 2);
-    }
     return round(base, 2);
   }
 
@@ -604,17 +605,23 @@
       races = buildDefaultOddYearRaces(game, resolvedOddYear);
     }
 
+    const baseWithRewards = (root.PartyChairEngine && typeof root.PartyChairEngine.applyCycleSeatWinRewards === 'function')
+      ? root.PartyChairEngine.applyCycleSeatWinRewards(game)
+      : game;
+    const maxActions = getOffCycleMaxActions(baseWithRewards);
+
     const offCycle = {
       active: true,
       oddYear: resolvedOddYear,
       fromYear,
       nextFederalYear,
-      posture: null,
-      actionsRemaining: BASE_ACTIONS,
-      maxActions: BASE_ACTIONS,
+      posture: 'balanced',
+      actionsRemaining: maxActions,
+      maxActions,
       partyBuildingSpent: 0,
       electionActionsSpent: 0,
       donorRetreatsUsed: 0,
+      pendingCourtDemand: null,
       resolved: false,
       races,
       scoutedCandidates: [],
@@ -624,11 +631,11 @@
     };
 
     return {
-      ...game,
+      ...baseWithRewards,
       phase: 'off-cycle-interlude',
       activeAutopsyModal: false,
       offCycle,
-      lastNote: `${resolvedOddYear} Off-Cycle Interlude begins (${races.length} active odd-year contests). Choose a Strategic Posture and spend your ${BASE_ACTIONS}-action budget.`,
+      lastNote: `${resolvedOddYear} Off-Cycle Interlude begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
     };
   }
 
@@ -677,18 +684,7 @@
     if (cashCost > 0 && treasury + 1e-6 < cashCost) {
       return { ok: false, reason: `Insufficient funds ($${cashCost.toFixed(1)}M required, $${treasury.toFixed(1)}M available).` };
     }
-    const posture = oc.posture || 'balanced';
-    const postSpec = POSTURES[posture] || POSTURES.balanced;
-    // Enforce minimum track requirement before allowing the final action to violate it
-    if ((oc.actionsRemaining || 0) === 1) {
-      if (postSpec.minPartyBuilding > 0 && (oc.partyBuildingSpent || 0) < postSpec.minPartyBuilding && track !== 'party') {
-        return { ok: false, reason: 'Party-Building Focus requires at least 1 action on Party Building.' };
-      }
-      if (postSpec.minElection > 0 && (oc.electionActionsSpent || 0) < postSpec.minElection && track !== 'election') {
-        return { ok: false, reason: 'Special-Election Blitz requires at least 1 action on Off-Cycle Races.' };
-      }
-    }
-    return { ok: true, posture };
+    return { ok: true, posture: 'balanced' };
   }
 
   function applyPartyBuildingAction(game, actionId, payload = {}) {
@@ -714,9 +710,6 @@
     let note = '';
 
     if (actionId === 'oc-donor-retreat') {
-      if ((oc.donorRetreatsUsed || 0) >= 2) {
-        return { ...game, lastNote: 'Early Donor & Bundler Retreat is limited to 2 uses per interlude.' };
-      }
       const gain = DONOR_RETREAT_YIELDS[tier] ?? 0.5;
       const nextTreasury = round(Number(working.treasury || 0) + gain, 2);
       working.treasury = nextTreasury;
@@ -811,7 +804,7 @@
 
       working.treasury = round(Number(working.treasury || 0) - cashCost, 2);
       working.mediaEcosystem = eco;
-      note = `Media Infrastructure Buildout raised ${channel} reach to ${nextReach.toFixed(1)} (+3.5, -$${cashCost.toFixed(2)}M).`;
+      note = `Build relationships with media raised ${channel} reach to ${nextReach.toFixed(1)} (+3.5).`;
       return {
         ...working,
         offCycle: {
@@ -948,8 +941,7 @@
     }
 
     const oc = game.offCycle;
-    const effectivePosture = oc.posture || check.posture;
-    const postSpec = POSTURES[effectivePosture] || POSTURES.balanced;
+    const effectivePosture = 'balanced';
     const targetRaceId = payload.raceId || oc.races?.[0]?.id;
     const raceIndex = (oc.races || []).findIndex((r) => r.id === targetRaceId);
     if (raceIndex < 0) {
@@ -959,13 +951,10 @@
     let note = '';
 
     if (actionId === 'oc-ad-blitz') {
-      if ((race.adBuys || 0) >= 2) {
-        return { ...game, lastNote: `Special-Election Ad Blitz cap reached (2 buys max) for ${race.title}.` };
-      }
       const baseLift = (race.adBuys || 0) === 0 ? 2.2 : 1.1;
       const ms = getMediaSystem();
       const mediaMult = ms?.getAdPersuasionMultiplier ? Number(ms.getAdPersuasionMultiplier(game, playerPid, rivalPid) || 1.0) : 1.0;
-      const effectiveLift = round(baseLift * mediaMult * postSpec.electionPersuasionMultiplier, 2);
+      const effectiveLift = round(baseLift * mediaMult, 2);
       race.adBuys = (race.adBuys || 0) + 1;
       race.playerLift = round((race.playerLift || 0) + effectiveLift, 2);
       note = `Special-Election Ad Blitz #${race.adBuys} in ${race.title} (+${effectiveLift.toFixed(2)}% lift, -$${cashCost.toFixed(2)}M).`;
@@ -974,7 +963,7 @@
       const chapterBonus = chapters >= 2 ? 0.4 : 0;
       const lift = round(1.6 + chapterBonus, 2);
       race.playerLift = round((race.playerLift || 0) + lift, 2);
-      note = `Grassroots Turnout Surge in ${race.title} (+${lift.toFixed(2)}% turnout lift${chapterBonus > 0 ? ' incl. +0.4% chapter bonus' : ''}, -$${cashCost.toFixed(2)}M).`;
+      note = `Grassroots Turnout Surge in ${race.title} (+${lift.toFixed(2)}% turnout lift${chapterBonus > 0 ? ' incl. +0.4% chapter bonus' : ''}).`;
     } else if (actionId === 'oc-deploy-surrogate') {
       if (race.surrogateUsed) {
         return { ...game, lastNote: `A national surrogate is already deployed to ${race.title}.` };
@@ -990,29 +979,26 @@
         surrogate = findBestSurrogate(game, usedSurrogates);
       }
       const fameVal = clamp(Number(surrogate.fame ?? 45), 1, 100);
-      const baseLift = 1.4 + clamp((fameVal - 20) / 80, 0, 1) * 1.2; // [1.4, 2.6]
-      const lift = round(baseLift * postSpec.electionPersuasionMultiplier, 2);
+      const lift = round(1.4 + clamp((fameVal - 20) / 80, 0, 1) * 1.2, 2); // [1.4, 2.6]
       race.surrogateUsed = true;
       race.surrogateId = surrogate.id;
       race.surrogateName = surrogate.name;
       race.playerLift = round((race.playerLift || 0) + lift, 2);
       note = `Deployed national surrogate ${surrogate.name} (Fame ${fameVal}) to ${race.title} (+${lift.toFixed(2)}% lift).`;
     } else if (actionId === 'oc-oppo-drop') {
-      if (race.oppoUsed) {
-        return { ...game, lastNote: `Opposition Research Drop already executed in ${race.title}.` };
-      }
       race.oppoUsed = true;
+      race.oppoCount = (race.oppoCount || 0) + 1;
       const leadingRivalCand = race.candidates?.[rivalPid] || race.candidates?.heritage || race.candidates?.people || null;
       const traits = Array.isArray(leadingRivalCand?.traits) ? leadingRivalCand.traits : [];
       const hasCleanTrait = traits.some((t) => /clean|integrity/i.test(String(t)));
-      const backfireRoll = seededUnit(`oc-oppo:${game.seed || 2028}:${oc.oddYear}:${race.id}`);
+      const backfireRoll = seededUnit(`oc-oppo:${game.seed || 2028}:${oc.oddYear}:${race.id}:${race.oppoCount}`);
       if (hasCleanTrait && backfireRoll < 0.15) {
         race.playerLift = round((race.playerLift || 0) - 0.8, 2);
-        note = `Opposition Research Drop in ${race.title} backfired against ${leadingRivalCand?.name || 'rival'}'s Clean/Integrity image (-0.8% self-penalty, -$${cashCost.toFixed(2)}M).`;
+        note = `Opposition Research Dump #${race.oppoCount} in ${race.title} backfired against ${leadingRivalCand?.name || 'rival'}'s Clean/Integrity image (-0.8% self-penalty).`;
       } else {
-        const dropImpact = round(1.8 * postSpec.electionPersuasionMultiplier, 2);
+        const dropImpact = 1.8;
         race.rivalLift = round((race.rivalLift || 0) - dropImpact, 2);
-        note = `Opposition Research Drop hit rival campaign in ${race.title} (-${dropImpact.toFixed(2)}% rival drag, -$${cashCost.toFixed(2)}M).`;
+        note = `Opposition Research Dump #${race.oppoCount} hit rival campaign in ${race.title} (-${dropImpact.toFixed(2)}% rival drag).`;
       }
     } else {
       return game;
@@ -1550,12 +1536,55 @@
     };
 
     // 2. Resolve every odd-year race
-    const rivalEdge = playerPostSpec.rivalTurnoutEdge || 0;
+    const rivalEdge = 0;
     const playerEdge = 0;
     const resolvedRaces = aiResult.races.map((race) => {
       const result = resolveSingleOddYearRace(workingWithAi, race, rivalEdge, playerEdge);
       return { ...race, result };
     });
+
+    // [v0.19.6] Statewide off-cycle elections award 250 voters per percentage point achieved by each party (not House specials)
+    let nextVoterModel = game.voterModel ? JSON.parse(JSON.stringify(game.voterModel)) : null;
+    const statewideVoterRewards = {};
+    if (nextVoterModel && Array.isArray(nextVoterModel.states)) {
+      const is1to1 = nextVoterModel.voterScale === '1:1' || Number(nextVoterModel.sampleVoters || 0) >= 10_000_000;
+      const scaleDiv = is1to1 ? 1 : 100;
+      resolvedRaces.forEach((race) => {
+        if (!race || race.kind === 'house_special' || !race.result?.shares) return;
+        const stRow = nextVoterModel.states.find((s) => (s.stateId || s.id) === race.stateId);
+        const raceRewards = {};
+        Object.entries(race.result.shares).forEach(([pid, pctVal]) => {
+          const pct = Math.max(0, Number(pctVal || 0));
+          const votersGained = Math.round(pct * 250);
+          if (votersGained <= 0) return;
+          raceRewards[pid] = votersGained;
+          statewideVoterRewards[pid] = (statewideVoterRewards[pid] || 0) + votersGained;
+          const sampleDelta = is1to1 ? votersGained : Math.round(votersGained / scaleDiv);
+          if (stRow) {
+            stRow.affiliations = stRow.affiliations || {};
+            stRow.affiliations[pid] = Number(stRow.affiliations[pid] || 0) + sampleDelta;
+            stRow.sampleVoters = Number(stRow.sampleVoters || 0) + sampleDelta;
+            stRow.representedVoters = Number(stRow.representedVoters || 0) + votersGained;
+          }
+          nextVoterModel.sampleVoters = Number(nextVoterModel.sampleVoters || 0) + sampleDelta;
+          nextVoterModel.representedVoters = Number(nextVoterModel.representedVoters || 0) + votersGained;
+          if (nextVoterModel.affiliations) {
+            if (pid === 'people' || pid === 'heritage' || pid === 'player') {
+              nextVoterModel.affiliations[pid] = nextVoterModel.affiliations[pid] || { name: pid };
+              nextVoterModel.affiliations[pid].sampleVoters = Number(nextVoterModel.affiliations[pid].sampleVoters || 0) + sampleDelta;
+              nextVoterModel.affiliations[pid].representedVoters = Number(nextVoterModel.affiliations[pid].representedVoters || 0) + votersGained;
+            } else {
+              nextVoterModel.affiliations.thirdParty = nextVoterModel.affiliations.thirdParty || { name: 'Third party', byParty: {} };
+              nextVoterModel.affiliations.thirdParty.byParty = nextVoterModel.affiliations.thirdParty.byParty || {};
+              nextVoterModel.affiliations.thirdParty.byParty[pid] = Number(nextVoterModel.affiliations.thirdParty.byParty[pid] || 0) + sampleDelta;
+              nextVoterModel.affiliations.thirdParty.sampleVoters = Number(nextVoterModel.affiliations.thirdParty.sampleVoters || 0) + sampleDelta;
+              nextVoterModel.affiliations.thirdParty.representedVoters = Number(nextVoterModel.affiliations.thirdParty.representedVoters || 0) + votersGained;
+            }
+          }
+        });
+        race.result.voterRewards = raceRewards;
+      });
+    }
 
     // 3. Weighted Bellwether Overperformance Score (Section 3.4)
     let weightedSum = 0;
@@ -1590,6 +1619,7 @@
       headline,
       playerWins: resolvedRaces.filter((r) => r.result?.winner === playerPid).length,
       totalRaces: resolvedRaces.length,
+      statewideVoterRewards,
     };
 
     const pendingBellwetherBonus = {
@@ -1605,6 +1635,7 @@
     return {
       ...game,
       ...officeUpdates,
+      ...(nextVoterModel ? { voterModel: nextVoterModel } : {}),
       stateOrganizations: aiResult.stateOrganizations,
       ...(updatedParties ? { parties: updatedParties } : {}),
       ...(updatedOrgs ? { organizations: updatedOrgs } : {}),
@@ -1705,11 +1736,50 @@
   // --------------------------------------------------------------------------
 
   function handleAction(game, actionId, payload = {}) {
+    // [v0.19.6] Accept or Decline a courted politician's leadership role demand
+    if (actionId === 'oc-court-demand-decline') {
+      const demand = game?.offCycle?.pendingCourtDemand;
+      if (!demand) return game;
+      const refundedRem = Number(game.offCycle?.actionsRemaining ?? 0) + 1;
+      const note = `Declined ${demand.memberName}'s demand for ${demand.roleLabel}; off-cycle action refunded.`;
+      return {
+        ...game,
+        offCycle: {
+          ...game.offCycle,
+          actionsRemaining: refundedRem,
+          pendingCourtDemand: null,
+          actionLog: [...(game.offCycle?.actionLog || []), { actionId, note }].slice(-40),
+        },
+        lastNote: note,
+      };
+    }
+    if (actionId === 'oc-court-demand-accept') {
+      const eng = getEngine();
+      const demand = game?.offCycle?.pendingCourtDemand;
+      if (!eng?.takeAction || !demand) return game;
+      const res = eng.takeAction(game, 'court-politician', {
+        memberId: demand.memberId,
+        roleId: demand.roleId,
+        forceAssignRole: true,
+      });
+      const note = res?.lastNote || `${demand.memberName} joined your party and was granted ${demand.roleLabel}.`;
+      return {
+        ...(res || game),
+        offCycle: {
+          ...((res && res.offCycle) || game.offCycle),
+          pendingCourtDemand: null,
+          actionLog: [...(game.offCycle?.actionLog || []), { actionId, note }].slice(-40),
+        },
+        lastNote: note,
+      };
+    }
+
     // Off-Cycle Unhappy Caucus Member Courting & Faction Recruitment
     if (actionId === 'oc-court-politician') {
       const eng = getEngine();
       if (!eng?.takeAction) return game;
       const tier = getPartyTier(game, 'player');
+      const playerPid = resolvePlayerPartyId(game);
       const targetId = payload?.memberId || payload?.targetId;
       const target = (game.sittingMembers || []).find((m) => m && (m.id === targetId || m.sittingId === targetId || m.name === targetId));
       const targetHappy = Number(target?.happiness ?? 50);
@@ -1718,6 +1788,56 @@
       }
       if ((game.offCycle?.actionsRemaining ?? 0) < 1) {
         return { ...game, lastNote: 'No Off-Cycle actions remaining.' };
+      }
+      // [v0.19.6] Check if politician's ideology is closer to another faction (besides their own) than the player's party
+      if (target && !payload?.bypassDemand && typeof eng.getPartyEconSocialSliders === 'function' && typeof eng.getPoliticianEconSocialSliders === 'function') {
+        const partyPos = eng.getPartyEconSocialSliders(game, 'player');
+        const polPos = eng.getPoliticianEconSocialSliders(game, target);
+        const distToPlayer = Math.hypot(polPos.economic - partyPos.economic, polPos.social - partyPos.social);
+        const allFacs = (Array.isArray(game.factions) && game.factions.length ? game.factions : (eng.getFactionsCatalog ? eng.getFactionsCatalog() : (getData().FACTIONS_CATALOG || [])));
+        let closestOther = null;
+        let closestOtherDist = Infinity;
+        allFacs.forEach((f) => {
+          if (!f || !f.sliders) return;
+          if (f.id === target.factionId || f.name === target.faction) return;
+          if (f.partyId === playerPid) return;
+          const fe = Number(f.sliders.economic);
+          const fs = Number(f.sliders.social);
+          if (!Number.isFinite(fe) || !Number.isFinite(fs)) return;
+          const d = Math.hypot(polPos.economic - fe, polPos.social - fs);
+          if (d < closestOtherDist) {
+            closestOtherDist = d;
+            closestOther = f;
+          }
+        });
+        if (closestOther && closestOtherDist < distToPlayer - 1e-6) {
+          const eligibleRoles = typeof eng.getEligibleCourtingRolesForMember === 'function'
+            ? eng.getEligibleCourtingRolesForMember(game, target, playerPid)
+            : [];
+          const curRoles = game.leadershipRoles?.player || {};
+          const pickedRole = eligibleRoles.find((r) => r?.id && !curRoles[r.id]) || eligibleRoles[0] || { id: 'policyLeader', label: 'Policy Leader' };
+          const demand = {
+            memberId: target.id,
+            memberName: target.name,
+            office: target.office || '',
+            stateId: target.stateId || target.districtId || '',
+            roleId: pickedRole.id,
+            roleLabel: pickedRole.label || pickedRole.name || pickedRole.id,
+            closerFactionName: closestOther.name || closestOther.id,
+          };
+          const nextRem = Math.max(0, Number(game.offCycle?.actionsRemaining ?? 1) - 1);
+          const note = `${target.name} is ideologically closer to ${demand.closerFactionName} than your party and demands ${demand.roleLabel} to switch.`;
+          return {
+            ...game,
+            offCycle: {
+              ...game.offCycle,
+              actionsRemaining: nextRem,
+              pendingCourtDemand: demand,
+              actionLog: [...(game.offCycle?.actionLog || []), { actionId, note }].slice(-40),
+            },
+            lastNote: note,
+          };
+        }
       }
       const res = eng.takeAction(game, 'court-politician', { memberId: targetId, roleId: payload?.roleId });
       if (res && res !== game && res.sittingMembers !== game.sittingMembers) {
@@ -2116,18 +2236,14 @@
             <div class="eyebrow">${safeHtml(oc.fromYear)} → ${safeHtml(oc.nextFederalYear)} Inter-Cycle Bridge · Tier ${tier}</div>
             <h1>${safeHtml(oc.oddYear)} Off-Cycle Interlude · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Actions Remaining`}</h1>
             <div class="oc-header-badges">
-              <span class="oc-posture-badge ${activePostSpec ? 'active' : 'pending'}">
-                Posture: <b>${safeHtml(activePostSpec ? activePostSpec.label : 'Balanced Split (Default — Select Below)')}</b>
-              </span>
               <span class="oc-stat-badge">Treasury: <b>$${treasury.toFixed(1)}M</b></span>
-              <span class="oc-stat-badge">Track A Spent: <b>${oc.partyBuildingSpent || 0}</b></span>
-              <span class="oc-stat-badge">Track B Spent: <b>${oc.electionActionsSpent || 0}</b></span>
+              <span class="oc-stat-badge">Actions Spent: <b>${totalSpent} / ${oc.maxActions}</b></span>
             </div>
           </div>
-          ${!oc.resolved ? `
+          ${!oc.resolved && (oc.actionsRemaining || 0) <= 0 ? `
             <div class="oc-header-actions">
-              <button type="button" class="button button-gold" id="oc-skip-resolve" data-oc-action="oc-resolve">
-                Skip / Resolve Off-Cycle Now →
+              <button type="button" class="button button-gold" id="oc-resolve-btn" data-oc-action="oc-resolve">
+                Resolve Off-Cycle Elections →
               </button>
             </div>
           ` : ''}
@@ -2208,7 +2324,7 @@
             <div><small>Projected Leader</small><b style="color:${safeHtml(projWinnerMeta.color)}">${safeHtml(projWinnerMeta.short)}</b></div>
           </div>
           <div class="oc-race-mods">
-            <span>Ad Buys: <b>${race.adBuys || 0}/2</b></span>
+            <span>Ad Buys: <b>${race.adBuys || 0}</b></span>
             <span>Player Lift: <b>+${Number(race.playerLift || 0).toFixed(2)}%</b></span>
             ${race.surrogateUsed ? `<span class="oc-mod-tag">Surrogate: ${safeHtml(race.surrogateName)}</span>` : ''}
             ${race.oppoUsed ? '<span class="oc-mod-tag">Oppo Dropped</span>' : ''}
@@ -2218,27 +2334,18 @@
       `;
     }).join('');
 
-    const describeAvailability = (track, cashCost, customBlockReason = null) => {
+    const describeAvailability = (_track, cashCost, customBlockReason = null) => {
       if (customBlockReason) return { disabled: true, reason: customBlockReason };
       if ((oc.actionsRemaining || 0) < 1) return { disabled: true, reason: 'No actions remaining' };
       if (cashCost > 0 && treasury + 1e-6 < cashCost) return { disabled: true, reason: `Needs $${cashCost.toFixed(1)}M` };
-      if ((oc.actionsRemaining || 0) === 1) {
-        if (effectivePostSpec.minPartyBuilding > 0 && (oc.partyBuildingSpent || 0) < effectivePostSpec.minPartyBuilding && track !== 'party') {
-          return { disabled: true, reason: 'Last action reserved for Track A (Party Building)' };
-        }
-        if (effectivePostSpec.minElection > 0 && (oc.electionActionsSpent || 0) < effectivePostSpec.minElection && track !== 'election') {
-          return { disabled: true, reason: 'Last action reserved for Track B (Off-Cycle Race)' };
-        }
-      }
       return { disabled: false, reason: '' };
     };
 
     const chapCost = getActionCashCost(working, 'oc-chapter-drive', playerPid);
-    // [v0.18.7 QA-FIX] BUG-06: Disable chapter drive UI when target state reached MAX_STATE_CHAPTERS (25/25)
     const chapCountSelected = getStateChaptersCount(working, _uiState.chapterStateId, playerPid);
     const chapMaxReason = chapCountSelected >= MAX_STATE_CHAPTERS ? `Max Chapters Reached (${chapCountSelected}/${MAX_STATE_CHAPTERS})` : null;
     const chapGuard = describeAvailability('party', chapCost, chapMaxReason);
-    const donorGuard = describeAvailability('party', 0, (oc.donorRetreatsUsed || 0) >= 2 ? 'Max 2 retreats reached' : null);
+    const donorGuard = describeAvailability('party', 0, null);
     const donorYield = DONOR_RETREAT_YIELDS[tier] ?? 0.5;
     const mediaCost = getActionCashCost(working, 'oc-media-buildout', playerPid);
     const mediaGuard = describeAvailability('party', mediaCost);
@@ -2248,27 +2355,39 @@
     const scoutGuard = describeAvailability('party', scoutCost);
 
     const adCost = getActionCashCost(working, 'oc-ad-blitz', playerPid);
-    const adGuard = describeAvailability('election', adCost, !selectedRace ? 'No active race' : (selectedRace.adBuys || 0) >= 2 ? 'Cap 2/2 reached on race' : null);
+    const adGuard = describeAvailability('election', adCost, !selectedRace ? 'No active race' : null);
     const surgeCost = getActionCashCost(working, 'oc-turnout-surge', playerPid);
     const surgeGuard = describeAvailability('election', surgeCost, !selectedRace ? 'No active race' : null);
     const surGuard = describeAvailability('election', 0, !selectedRace ? 'No active race' : selectedRace.surrogateUsed ? 'Surrogate already deployed' : null);
     const oppoCost = getActionCashCost(working, 'oc-oppo-drop', playerPid);
-    const oppoGuard = describeAvailability('election', oppoCost, !selectedRace ? 'No active race' : selectedRace.oppoUsed ? 'Oppo already dropped' : null);
+    const oppoGuard = describeAvailability('election', oppoCost, !selectedRace ? 'No active race' : null);
 
     const selectedStateChapters = selectedRace ? getStateChaptersCount(working, selectedRace.stateId, playerPid) : 0;
     const rivalPid = resolvePrimaryRivalId(working);
     const rivalCandSelected = selectedRace?.candidates?.[rivalPid] || selectedRace?.candidates?.heritage || selectedRace?.candidates?.people || null;
     const rivalHasClean = Array.isArray(rivalCandSelected?.traits) && rivalCandSelected.traits.some((t) => /clean|integrity/i.test(String(t)));
 
+    const pendingDemandHtml = oc.pendingCourtDemand ? `
+      <section class="panel" id="oc-court-demand-banner" style="border:1px solid #f59e0b;background:rgba(245,158,11,0.12);padding:12px 14px;margin-bottom:12px;border-radius:10px;">
+        <div class="eyebrow" style="color:#fbbf24;">Defection Condition · Role Demand</div>
+        <p style="margin:6px 0 10px;font-size:13px;">
+          <b>${safeHtml(oc.pendingCourtDemand.memberName)}</b> (${safeHtml(oc.pendingCourtDemand.stateId)}) is ideologically closer to <b>${safeHtml(oc.pendingCourtDemand.closerFactionName)}</b> than your party, and requests the role of <b>${safeHtml(oc.pendingCourtDemand.roleLabel)}</b> to switch parties.
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="button button-small button-gold" data-oc-action="oc-court-demand-accept">Accept &amp; Grant ${safeHtml(oc.pendingCourtDemand.roleLabel)}</button>
+          <button type="button" class="button button-small" data-oc-action="oc-court-demand-decline">Decline &amp; Refund Action</button>
+        </div>
+      </section>
+    ` : '';
+
     const actionDeckHtml = `
       <section class="panel oc-actions-panel">
         <div class="oc-track-block">
           <div class="oc-track-head">
             <div>
-              <div class="eyebrow">Track A · Pre-Primary Organization</div>
-              <h3>Track A: Party Building (Pre-Primary)</h3>
+              <div class="eyebrow">Off-Cycle Actions</div>
+              <h3>All Off-Cycle Actions</h3>
             </div>
-            ${activePostureId === 'party_building' ? '<span class="oc-bonus-tag">-20% Chapter &amp; Media Cost</span>' : ''}
           </div>
 
           <div class="oc-action-card ${chapGuard.disabled ? 'is-disabled' : ''}">
@@ -2289,9 +2408,9 @@
           <div class="oc-action-card ${donorGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Early Donor &amp; Bundler Retreat</b>
-              <span>1 Act · Free (${oc.donorRetreatsUsed || 0}/2)</span>
+              <span>1 Act · Free</span>
             </div>
-            <p>Immediately raises +$${donorYield.toFixed(1)}M treasury (Tier ${tier} yield, max 2 per interlude).</p>
+            <p>Immediately raises +$${donorYield.toFixed(1)}M treasury (Tier ${tier} yield).</p>
             <div class="oc-action-controls">
               <span class="oc-inline-meta">Yield: <b class="pos">+$${donorYield.toFixed(1)}M</b></span>
               <button type="button" class="button button-small button-gold" data-oc-action="oc-donor-retreat" ${donorGuard.disabled ? 'disabled' : ''}>Host Retreat</button>
@@ -2301,12 +2420,12 @@
 
           <div class="oc-action-card ${mediaGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
-              <b>Media Infrastructure Buildout</b>
-              <span>1 Act · $${mediaCost.toFixed(1)}M</span>
+              <b>Build relationships with media</b>
+              <span>1 Act · Free</span>
             </div>
             <p>+3.5 effective reach in chosen media channel entering federal primaries.</p>
             <div class="oc-action-controls">
-              <select id="oc-media-channel" aria-label="Media Infrastructure Channel">
+              <select id="oc-media-channel" aria-label="Media Channel">
                 ${['digital', 'broadcast', 'cable', 'local'].map((ch) => `<option value="${ch}" ${_uiState.mediaChannel === ch ? 'selected' : ''}>${ch.charAt(0).toUpperCase() + ch.slice(1)} Channel</option>`).join('')}
               </select>
               <button type="button" class="button button-small button-gold" data-oc-action="oc-media-buildout" ${mediaGuard.disabled ? 'disabled' : ''}>Build Reach</button>
@@ -2317,7 +2436,7 @@
           <div class="oc-action-card ${mendGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Coalition Fence-Mending</b>
-              <span>1 Act · $${mendCost.toFixed(1)}M</span>
+              <span>1 Act · Free</span>
             </div>
             <p>+8 Happiness and -15 Friction Index on target faction (averts looming ultimatums).</p>
             <div class="oc-action-controls">
@@ -2338,7 +2457,7 @@
           <div class="oc-action-card ${scoutGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Scout Federal Primary Recruit</b>
-              <span>1 Act · $${scoutCost.toFixed(1)}M</span>
+              <span>1 Act · Free</span>
             </div>
             <p>Vets 1 high-quality (Q7–9, Fame 35–55) primary recruit into target state's bench.</p>
             <div class="oc-action-controls">
@@ -2353,90 +2472,8 @@
             </div>
             ${scoutGuard.reason ? `<small class="oc-disabled-reason">${safeHtml(scoutGuard.reason)}</small>` : ''}
           </div>
-        </div>
 
-        <div class="oc-track-divider"></div>
-
-        <!-- Track C: Off-Cycle Caucus Courting & Faction Recruitment -->
-        <div class="oc-track-block" id="oc-faction-recruitment">
-          <div class="oc-track-head">
-            <div>
-              <div class="eyebrow">Track C · Off-Cycle Coalitions &amp; Defections</div>
-              <h3>Unhappy Caucus Recruitment &amp; Faction Recruitment</h3>
-            </div>
-            <span class="oc-bonus-tag">${(() => {
-              const t = getPartyTier(working, 'player');
-              return `Lawmakers: ${t >= 3 ? 'Tier 3+' : 'Tier 3 (or Happiness <= 10)'} · Factions: ${t >= 4 ? 'Tier 4+' : 'Tier 4'}`;
-            })()}</span>
-          </div>
-          ${(() => {
-            const pTier = getPartyTier(working, 'player');
-            const pPid = resolvePlayerPartyId(working);
-            const engCompat = getEngine();
-            const isCompat = (m) => (engCompat && typeof engCompat.isPoliticianIdeologicallyCompatibleForDefection === 'function')
-              ? engCompat.isPoliticianIdeologicallyCompatibleForDefection(working, m, 2.0)
-              : true;
-            const allNonPlayer = (working.sittingMembers || []).filter((m) => m && !m.vacant && m.party !== pPid && isCompat(m));
-            const unhappyLawmakers = (pTier < 3
-              ? allNonPlayer.filter((m) => Number(m.happiness ?? 50) <= 10)
-              : allNonPlayer.filter((m) => m.party === 'independent' || Number(m.happiness ?? 50) <= 40)
-            ).slice(0, 25);
-            const polLocked = pTier < 3 && unhappyLawmakers.length === 0;
-            const facLocked = pTier < 4;
-            const indFactions = (working.factions || []).filter((f) => f && ['independent', 'none', 'unaffiliated'].includes(f.partyId));
-            const rivalFactions = (working.factions || []).filter((f) => f && f.partyId !== pPid && !['independent', 'none', 'unaffiliated'].includes(f.partyId) && Number(working.factionHappiness?.[f.id] ?? f.happiness ?? 50) < 60).slice(0, 12);
-            const noActs = (working.offCycle?.actionsRemaining ?? 0) < 1;
-            return `
-              <div class="oc-action-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:8px">
-                <div class="oc-action-card">
-                  <div class="oc-action-head"><b>🤝 Court Unhappy Caucus Member</b><span>1 Act · Free</span></div>
-                  <p>${pTier < 3
-                    ? 'Tier 3 required (Happiness &le; 10 targets available at any tier).'
-                    : 'Recruit a discontent lawmaker now so they run under your party banner in the upcoming election.'}</p>
-                  <div class="oc-action-controls">
-                    <select id="oc-court-pol-select" aria-label="Unhappy Lawmaker" ${polLocked ? 'disabled' : ''}>
-                      ${unhappyLawmakers.length ? unhappyLawmakers.map((m) => `<option value="${safeHtml(m.id)}">${safeHtml(m.name)} (${safeHtml(m.stateId || m.districtId || '')} · ${safeHtml(m.party)} · H:${Math.round(m.happiness ?? 50)})</option>`).join('') : `<option value="">${polLocked ? 'Tier 3 required (or Happiness <= 10)' : 'No unhappy lawmakers available'}</option>`}
-                    </select>
-                    <button type="button" class="button button-small button-gold" data-oc-action="oc-court-politician" ${polLocked || noActs || !unhappyLawmakers.length ? 'disabled' : ''}>${polLocked ? 'Court Defection (Tier 3 / H ≤ 10)' : 'Court Defection'}</button>
-                  </div>
-                </div>
-                <div class="oc-action-card">
-                  <div class="oc-action-head"><b>🏛️ Faction Recruitment (Independent)</b><span>1 Act · $1.5M</span></div>
-                  <p>${facLocked ? 'Faction recruitment requires Tier 4.' : 'Build +15 Coalition Goodwill with Independent/Unaffiliated factions during off-cycle realignments.'}</p>
-                  <div class="oc-action-controls">
-                    <select id="oc-court-fac-select" aria-label="Independent Faction" ${facLocked ? 'disabled' : ''}>
-                      ${indFactions.length ? indFactions.map((f) => `<option value="${safeHtml(f.id)}">${safeHtml(f.name)} (Goodwill ${Math.round(working.factionCourtship?.[f.id]?.[pPid] || 0)})</option>`).join('') : '<option value="">No independent factions</option>'}
-                    </select>
-                    <button type="button" class="button button-small button-gold" data-oc-action="oc-court-independent" ${facLocked || noActs || !indFactions.length || (working.treasury || 0) < 1.5 ? 'disabled' : ''}>${facLocked ? 'Court Faction (Tier 4)' : 'Court Faction'}</button>
-                  </div>
-                </div>
-                <div class="oc-action-card">
-                  <div class="oc-action-head"><b>🪓 Drive Off-Cycle Wedge</b><span>1 Act · $2.0M</span></div>
-                  <p>${facLocked ? 'Faction courting requires Tier 4.' : 'Destabilize restless rival-party factions during off-cycle years to trigger secessions.'}</p>
-                  <div class="oc-action-controls">
-                    <select id="oc-wedge-fac-select" aria-label="Rival Faction" ${facLocked ? 'disabled' : ''}>
-                      ${rivalFactions.length ? rivalFactions.map((f) => `<option value="${safeHtml(f.id)}">${safeHtml(f.name)} (${safeHtml(f.partyId)})</option>`).join('') : '<option value="">No restless rival factions</option>'}
-                    </select>
-                    <button type="button" class="button button-small" data-oc-action="oc-drive-wedge" ${facLocked || noActs || !rivalFactions.length || (working.treasury || 0) < 2 ? 'disabled' : ''}>${facLocked ? 'Drive Wedge (Tier 4)' : 'Drive Wedge'}</button>
-                  </div>
-                </div>
-              </div>
-            `;
-          })()}
-        </div>
-
-        <div class="oc-track-divider"></div>
-
-        <div class="oc-track-block">
-          <div class="oc-track-head">
-            <div>
-              <div class="eyebrow">Track B · Live Bellwether Races</div>
-              <h3>Track B: Off-Cycle &amp; Special Elections</h3>
-            </div>
-            ${activePostureId === 'special_blitz' ? '<span class="oc-bonus-tag">+15% Persuasion Lift</span>' : ''}
-          </div>
-
-          <div class="oc-target-picker">
+          <div class="oc-target-picker" style="margin-top:8px;">
             <label for="oc-target-race">Target Active Contest:</label>
             <select id="oc-target-race">
               ${races.map((r) => `<option value="${safeHtml(r.id)}" ${selectedRace?.id === r.id ? 'selected' : ''}>${safeHtml(r.title)} (${safeHtml(formatDemGopLean(r.baselineLean))})</option>`).join('')}
@@ -2446,9 +2483,9 @@
           <div class="oc-action-card ${adGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Special-Election Ad Blitz</b>
-              <span>1 Act · $${adCost.toFixed(1)}M (${selectedRace?.adBuys || 0}/2)</span>
+              <span>1 Act · $${adCost.toFixed(1)}M</span>
             </div>
-            <p>${(selectedRace?.adBuys || 0) === 0 ? '+2.2% vote lift' : '+1.1% diminishing lift'} scaled by media persuasion &amp; posture.</p>
+            <p>${(selectedRace?.adBuys || 0) === 0 ? '+2.2% vote lift' : '+1.1% lift'} scaled by media persuasion.</p>
             <div class="oc-action-controls">
               <span class="oc-inline-meta">Target: <b>${safeHtml(selectedRace?.districtId || selectedRace?.stateId || '—')}</b></span>
               <button type="button" class="button button-small button-gold" data-oc-action="oc-ad-blitz" ${adGuard.disabled ? 'disabled' : ''}>Launch Ad Blitz</button>
@@ -2459,7 +2496,7 @@
           <div class="oc-action-card ${surgeGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Grassroots Turnout Surge</b>
-              <span>1 Act · $${surgeCost.toFixed(1)}M</span>
+              <span>1 Act · Free</span>
             </div>
             <p>+1.6% base turnout lift${selectedStateChapters >= 2 ? ' (+0.4% active chapter bonus = +2.0%)' : ' (+0.4% bonus if ≥2 chapters)'}.</p>
             <div class="oc-action-controls">
@@ -2486,8 +2523,8 @@
 
           <div class="oc-action-card ${oppoGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
-              <b>Opposition Research Drop</b>
-              <span>1 Act · $${oppoCost.toFixed(1)}M (1×/race)</span>
+              <b>Opposition Research Dump</b>
+              <span>1 Act · Free</span>
             </div>
             <p>-1.8% rival vote drag. ${rivalHasClean ? '<span class="oc-warn-inline">⚠ Rival has Clean/Integrity trait (15% -0.8% backfire risk)</span>' : 'Low backfire risk against rival.'}</p>
             <div class="oc-action-controls">
@@ -2495,6 +2532,69 @@
               <button type="button" class="button button-small button-gold" data-oc-action="oc-oppo-drop" ${oppoGuard.disabled ? 'disabled' : ''}>Drop Oppo</button>
             </div>
             ${oppoGuard.reason ? `<small class="oc-disabled-reason">${safeHtml(oppoGuard.reason)}</small>` : ''}
+          </div>
+
+          <!-- Coalitions & Defections at bottom of unified sidebar -->
+          <div class="oc-track-divider"></div>
+          <div id="oc-faction-recruitment">
+            <div class="oc-track-head" style="margin-bottom:6px;">
+              <div>
+                <div class="eyebrow">Coalitions &amp; Defections</div>
+                <h4 style="margin:2px 0 0;">Caucus Courting &amp; Faction Recruitment</h4>
+              </div>
+            </div>
+            ${(() => {
+              const pTier = getPartyTier(working, 'player');
+              const pPid = resolvePlayerPartyId(working);
+              const engCompat = getEngine();
+              const isCompat = (m) => (engCompat && typeof engCompat.isPoliticianIdeologicallyCompatibleForDefection === 'function')
+                ? engCompat.isPoliticianIdeologicallyCompatibleForDefection(working, m, 2.0)
+                : true;
+              const allNonPlayer = (working.sittingMembers || []).filter((m) => m && !m.vacant && m.party !== pPid && isCompat(m));
+              const unhappyLawmakers = (pTier < 3
+                ? allNonPlayer.filter((m) => Number(m.happiness ?? 50) <= 10)
+                : allNonPlayer.filter((m) => m.party === 'independent' || Number(m.happiness ?? 50) <= 40)
+              ).slice(0, 25);
+              const polLocked = pTier < 3 && unhappyLawmakers.length === 0;
+              const facLocked = pTier < 4;
+              const indFactions = (working.factions || []).filter((f) => f && ['independent', 'none', 'unaffiliated'].includes(f.partyId));
+              const rivalFactions = (working.factions || []).filter((f) => f && f.partyId !== pPid && !['independent', 'none', 'unaffiliated'].includes(f.partyId) && Number(working.factionHappiness?.[f.id] ?? f.happiness ?? 50) < 60).slice(0, 12);
+              const noActs = (working.offCycle?.actionsRemaining ?? 0) < 1;
+              return `
+                <div class="oc-action-card">
+                  <div class="oc-action-top"><b>🤝 Court Unhappy Caucus Member</b><span>1 Act · Free</span></div>
+                  <p>${pTier < 3
+                    ? 'Tier 3 required (Happiness &le; 10 targets available at any tier).'
+                    : 'Recruit a discontent lawmaker now so they run under your party banner in the upcoming election.'}</p>
+                  <div class="oc-action-controls">
+                    <select id="oc-court-pol-select" aria-label="Unhappy Lawmaker" ${polLocked ? 'disabled' : ''}>
+                      ${unhappyLawmakers.length ? unhappyLawmakers.map((m) => `<option value="${safeHtml(m.id)}">${safeHtml(m.name)} (${safeHtml(m.stateId || m.districtId || '')} · ${safeHtml(m.party)} · H:${Math.round(m.happiness ?? 50)})</option>`).join('') : `<option value="">${polLocked ? 'Tier 3 required (or Happiness <= 10)' : 'No unhappy lawmakers available'}</option>`}
+                    </select>
+                    <button type="button" class="button button-small button-gold" data-oc-action="oc-court-politician" ${polLocked || noActs || !unhappyLawmakers.length ? 'disabled' : ''}>Court Defection</button>
+                  </div>
+                </div>
+                <div class="oc-action-card">
+                  <div class="oc-action-top"><b>🏛️ Faction Recruitment (Independent)</b><span>1 Act · $1.5M</span></div>
+                  <p>${facLocked ? 'Faction recruitment requires Tier 4.' : 'Build +15 Coalition Goodwill with Independent/Unaffiliated factions during off-cycle realignments.'}</p>
+                  <div class="oc-action-controls">
+                    <select id="oc-court-fac-select" aria-label="Independent Faction" ${facLocked ? 'disabled' : ''}>
+                      ${indFactions.length ? indFactions.map((f) => `<option value="${safeHtml(f.id)}">${safeHtml(f.name)} (Goodwill ${Math.round(working.factionCourtship?.[f.id]?.[pPid] || 0)})</option>`).join('') : '<option value="">No independent factions</option>'}
+                    </select>
+                    <button type="button" class="button button-small button-gold" data-oc-action="oc-court-independent" ${facLocked || noActs || !indFactions.length || (working.treasury || 0) < 1.5 ? 'disabled' : ''}>Court Faction</button>
+                  </div>
+                </div>
+                <div class="oc-action-card">
+                  <div class="oc-action-top"><b>🪓 Drive Off-Cycle Wedge</b><span>1 Act · $2.0M</span></div>
+                  <p>${facLocked ? 'Faction courting requires Tier 4.' : 'Destabilize restless rival-party factions during off-cycle years to trigger secessions.'}</p>
+                  <div class="oc-action-controls">
+                    <select id="oc-wedge-fac-select" aria-label="Rival Faction" ${facLocked ? 'disabled' : ''}>
+                      ${rivalFactions.length ? rivalFactions.map((f) => `<option value="${safeHtml(f.id)}">${safeHtml(f.name)} (${safeHtml(f.partyId)})</option>`).join('') : '<option value="">No restless rival factions</option>'}
+                    </select>
+                    <button type="button" class="button button-small" data-oc-action="oc-drive-wedge" ${facLocked || noActs || !rivalFactions.length || (working.treasury || 0) < 2 ? 'disabled' : ''}>Drive Wedge</button>
+                  </div>
+                </div>
+              `;
+            })()}
           </div>
         </div>
       </section>
@@ -2513,7 +2613,7 @@
       ${topbarHtml}
       <main class="screen oc-screen">
         ${headerHtml}
-        ${posturePickerHtml}
+        ${pendingDemandHtml}
         <div class="oc-workspace">
           <div class="oc-races-col">
             ${renderBellwetherMeterMarkup(preview.wave, 'Projected Bellwether Momentum', false, oc.oddYear, oc.nextFederalYear)}
@@ -2522,7 +2622,7 @@
                 <div class="eyebrow">Active ${safeHtml(oc.oddYear)} Contests (${races.length})</div>
                 <h2>Odd-Year State &amp; Special Election Board</h2>
               </div>
-              <span class="muted-count">Click a card to target with Track B actions</span>
+              <span class="muted-count">Click a card to target with off-cycle election actions</span>
             </div>
             <div class="oc-race-list">${raceCardsHtml}</div>
           </div>

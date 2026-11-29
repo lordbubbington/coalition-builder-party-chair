@@ -225,13 +225,47 @@
     },
   };
 
-  const SUPERDELEGATE_OPTIONS = [0, 15, 25];
+  const SUPERDELEGATE_MIN = 0;
+  const SUPERDELEGATE_MAX = 40;
+  const SUPERDELEGATE_OPTIONS = [0, 10, 15, 20, 25, 30, 40];
 
   const ELIGIBILITY_OPTIONS = {
-    closed: { id: 'closed', label: 'Closed Primary', summary: 'Registered party members only; protects base discipline.' },
-    semi_open: { id: 'semi_open', label: 'Semi-Open Primary', summary: 'Unaffiliated voters may participate (+1.5 Ind Trust, -2 base happiness).' },
-    open: { id: 'open', label: 'Open Primary', summary: 'Any voter may cross over (+3 Independents Trust, -4 base happiness).' },
+    closed: { id: 'closed', label: 'Closed Primary', summary: 'Baseline: no voter registration modifier and no extra nomination randomness.' },
+    semi_open: { id: 'semi_open', label: 'Semi-Closed Primary', summary: '+1% effectiveness on all voter registration actions; adds moderate nomination randomness.' },
+    open: { id: 'open', label: 'Open Primary', summary: '+2.5% effectiveness on all voter registration actions; adds heavy nomination randomness.' },
   };
+
+  const VOTING_METHOD_OPTIONS = {
+    fptp: { id: 'fptp', label: 'First-Past-the-Post (FPTP)', summary: 'Standard single-choice plurality vote in each primary contest.' },
+    rcv: { id: 'rcv', label: 'Ranked Choice Voting (RCV)', summary: 'Instant-runoff elimination transfers votes from trailing contenders to remaining candidates.' },
+    approval: { id: 'approval', label: 'Approval Voting', summary: 'Voters may approve multiple ideologically compatible contenders in each contest.' },
+  };
+
+  function computeSuperdelegatePool(pledgedTotal, superPct) {
+    const p = clamp(Number(superPct || 0), SUPERDELEGATE_MIN, SUPERDELEGATE_MAX);
+    if (p <= 0 || pledgedTotal <= 0) return 0;
+    return Math.round(Number(pledgedTotal) * (p / (100 - p)));
+  }
+
+  function getSuperdelegateCycleHappinessPenalty(superPct) {
+    const p = clamp(Number(superPct || 0), SUPERDELEGATE_MIN, SUPERDELEGATE_MAX);
+    if (p < 10) return 0;
+    return -Math.max(1, Math.round((p - 8) / 3));
+  }
+
+  function getEligibilityVoterRegMultiplier(game, partyId) {
+    const rules = getPartyPrimaryRules(game, partyId);
+    if (rules.eligibility === 'open') return 1.025;
+    if (rules.eligibility === 'semi_open' || rules.eligibility === 'semi_closed') return 1.01;
+    return 1.0;
+  }
+
+  function getEligibilityRandomnessBonus(game, partyId) {
+    const rules = getPartyPrimaryRules(game, partyId);
+    if (rules.eligibility === 'open') return 20;
+    if (rules.eligibility === 'semi_open' || rules.eligibility === 'semi_closed') return 8;
+    return 0;
+  }
 
   const GOVERNING_PATRONAGE_SLOTS = [
     { id: 'sec_state', label: 'Secretary of State', icon: '🌐', portfolio: 'Foreign Affairs & Alliances' },
@@ -285,6 +319,7 @@
       allocation: 'proportional_15',
       superdelegatePct: 0,
       eligibility: 'closed',
+      votingMethod: 'fptp',
       earlyStates: [...DEFAULT_EARLY_STATES],
       earlyStatesSwappedYear: null,
       lastUpdatedYear: null,
@@ -295,8 +330,11 @@
     const def = createDefaultPrimaryRules();
     if (!raw || typeof raw !== 'object') return def;
     const allocation = PRIMARY_ALLOCATION_OPTIONS[raw.allocation] ? raw.allocation : def.allocation;
-    const superdelegatePct = SUPERDELEGATE_OPTIONS.includes(Number(raw.superdelegatePct)) ? Number(raw.superdelegatePct) : def.superdelegatePct;
-    const eligibility = ELIGIBILITY_OPTIONS[raw.eligibility] ? raw.eligibility : def.eligibility;
+    const rawSuper = Number(raw.superdelegatePct);
+    const superdelegatePct = Number.isFinite(rawSuper) ? clamp(Math.round(rawSuper), SUPERDELEGATE_MIN, SUPERDELEGATE_MAX) : def.superdelegatePct;
+    const rawElig = raw.eligibility === 'semi_closed' ? 'semi_open' : raw.eligibility;
+    const eligibility = ELIGIBILITY_OPTIONS[rawElig] ? rawElig : def.eligibility;
+    const votingMethod = VOTING_METHOD_OPTIONS[raw.votingMethod] ? raw.votingMethod : def.votingMethod;
     const earlyStates = Array.isArray(raw.earlyStates) && raw.earlyStates.length === 4
       ? raw.earlyStates.map((s) => String(s).toUpperCase())
       : [...def.earlyStates];
@@ -304,6 +342,7 @@
       allocation,
       superdelegatePct,
       eligibility,
+      votingMethod,
       earlyStates,
       earlyStatesSwappedYear: raw.earlyStatesSwappedYear ?? null,
       lastUpdatedYear: raw.lastUpdatedYear ?? null,
@@ -410,37 +449,27 @@
       }
     }
 
-    // 2. Superdelegate % change (0, 15, or 25)
-    if (payload.superdelegatePct !== undefined && SUPERDELEGATE_OPTIONS.includes(Number(payload.superdelegatePct))) {
-      const nextPct = Number(payload.superdelegatePct);
+    // 2. Superdelegate % slider (0-40%, per-cycle faction happiness penalty starting at 10%)
+    if (payload.superdelegatePct !== undefined && Number.isFinite(Number(payload.superdelegatePct))) {
+      const nextPct = clamp(Math.round(Number(payload.superdelegatePct)), SUPERDELEGATE_MIN, SUPERDELEGATE_MAX);
       if (nextPct !== prevRules.superdelegatePct) {
-        const deltaPct = nextPct - prevRules.superdelegatePct;
-        // -5 populist happiness per +10% superdelegates
-        const populistDelta = Math.round((-5 * deltaPct) / 10);
-        partyFactions.forEach((f) => {
-          if (isPopulistOrInsurgentFaction(f)) {
-            setFactionHappiness(next, f, getFactionHappiness(next, f) + populistDelta);
-          }
-        });
         updatedRules.superdelegatePct = nextPct;
-        changes.push(`Superdelegates set to ${nextPct}% (${populistDelta >= 0 ? '+' : ''}${populistDelta} populist happiness)`);
+        const cycPen = getSuperdelegateCycleHappinessPenalty(nextPct);
+        changes.push(`Superdelegates set to ${nextPct}%${cycPen < 0 ? ` (${cycPen} faction happiness/cycle)` : ' (no cycle happiness penalty)'}`);
       }
     }
 
-    // 3. Eligibility change (closed, semi_open, open)
-    if (payload.eligibility && ELIGIBILITY_OPTIONS[payload.eligibility] && payload.eligibility !== prevRules.eligibility) {
-      const nextElig = payload.eligibility;
-      const rank = { closed: 0, semi_open: 1, open: 2 };
-      const stepDiff = rank[nextElig] - rank[prevRules.eligibility];
-      // open vs closed => +3 Independents Trust, -4 base happiness
-      const indTrustDelta = round(stepDiff * 1.5, 1);
-      const baseHapDelta = Math.round(stepDiff * -2);
-      next.trust.independents = round(clamp((next.trust.independents ?? 50) + indTrustDelta, 0, 100), 1);
-      partyFactions.forEach((f) => {
-        setFactionHappiness(next, f, getFactionHappiness(next, f) + baseHapDelta);
-      });
-      updatedRules.eligibility = nextElig;
-      changes.push(`Eligibility: ${ELIGIBILITY_OPTIONS[nextElig].label} (${indTrustDelta >= 0 ? '+' : ''}${indTrustDelta} Ind Trust, ${baseHapDelta >= 0 ? '+' : ''}${baseHapDelta} base happiness)`);
+    // 3. Eligibility change (closed = baseline, semi_open = Semi-Closed +1% reg & moderate randomness, open = +2.5% reg & heavy randomness)
+    const normPayloadElig = payload.eligibility === 'semi_closed' ? 'semi_open' : payload.eligibility;
+    if (normPayloadElig && ELIGIBILITY_OPTIONS[normPayloadElig] && normPayloadElig !== prevRules.eligibility) {
+      updatedRules.eligibility = normPayloadElig;
+      changes.push(`Eligibility: ${ELIGIBILITY_OPTIONS[normPayloadElig].label}`);
+    }
+
+    // 3b. Primary Voting Method (fptp, rcv, approval)
+    if (payload.votingMethod && VOTING_METHOD_OPTIONS[payload.votingMethod] && payload.votingMethod !== prevRules.votingMethod) {
+      updatedRules.votingMethod = payload.votingMethod;
+      changes.push(`Voting Method: ${VOTING_METHOD_OPTIONS[payload.votingMethod].label}`);
     }
 
     // 4. Early States Swap ($2M + 1 Action)
@@ -593,7 +622,7 @@
     if (superPct <= 0) return { revoltTriggered: false };
 
     const totalPledged = field.reduce((s, c) => s + Number(c.pledgedDelegates || 0), 0) || 3979;
-    const superPool = Math.round(totalPledged * (superPct / 100));
+    const superPool = computeSuperdelegatePool(totalPledged, superPct);
     if (superPool <= 0) return { revoltTriggered: false };
 
     // Superdelegates heavily favor Chair-backed candidate or highest-fame establishment candidate
@@ -1316,13 +1345,12 @@
           </div>
 
           <div class="v07-role-card" style="padding:12px">
-            <label for="cps-rule-superdelegates" style="font-size:12px;font-weight:700;display:block;margin-bottom:6px">Unpledged Superdelegates (%)</label>
-            <select id="cps-rule-superdelegates" class="input" style="width:100%" ${disabledAttr}>
-              ${SUPERDELEGATE_OPTIONS.map((pct) =>
-                `<option value="${pct}" ${Number(rules.superdelegatePct) === pct ? 'selected' : ''}>${pct}% ${pct === 0 ? '(None)' : pct === 15 ? '(+10 Chair Leverage, Revolt Risk)' : '(+17 Chair Leverage, High Revolt Risk)'}</option>`
-              ).join('')}
-            </select>
-            <div style="font-size:11.5px;opacity:0.75;margin-top:6px">-5 populist happiness per +10%; overturning pledged leader triggers REC-04 Revolt (-25 Hap).</div>
+            <label for="cps-rule-superdelegates" style="font-size:12px;font-weight:700;display:flex;justify-content:space-between;margin-bottom:6px">
+              <span>Unpledged Superdelegates (%)</span>
+              <span id="cps-rule-superdelegates-val" style="color:var(--gold)">${Number(rules.superdelegatePct || 0)}%</span>
+            </label>
+            <input type="range" id="cps-rule-superdelegates" min="${SUPERDELEGATE_MIN}" max="${SUPERDELEGATE_MAX}" step="1" value="${Number(rules.superdelegatePct || 0)}" style="width:100%;accent-color:var(--gold)" ${disabledAttr} />
+            <div style="font-size:11.5px;opacity:0.75;margin-top:6px">Raises total delegates so superdelegates match this share; reduces faction happiness per cycle starting at 10% (${getSuperdelegateCycleHappinessPenalty(rules.superdelegatePct)} Hap/cycle).</div>
           </div>
 
           <div class="v07-role-card" style="padding:12px">
@@ -1333,6 +1361,16 @@
               ).join('')}
             </select>
             <div style="font-size:11.5px;opacity:0.75;margin-top:6px">${safeHtml(ELIGIBILITY_OPTIONS[rules.eligibility]?.summary || '')}</div>
+          </div>
+
+          <div class="v07-role-card" style="padding:12px">
+            <label for="cps-rule-voting-method" style="font-size:12px;font-weight:700;display:block;margin-bottom:6px">Primary Voting Method</label>
+            <select id="cps-rule-voting-method" class="input" style="width:100%" ${disabledAttr}>
+              ${Object.values(VOTING_METHOD_OPTIONS).map((opt) =>
+                `<option value="${opt.id}" ${(rules.votingMethod || 'fptp') === opt.id ? 'selected' : ''}>${safeHtml(opt.label)}</option>`
+              ).join('')}
+            </select>
+            <div style="font-size:11.5px;opacity:0.75;margin-top:6px">${safeHtml(VOTING_METHOD_OPTIONS[rules.votingMethod || 'fptp']?.summary || '')}</div>
           </div>
         </div>
 
@@ -1356,6 +1394,8 @@
   function renderPatronageGridPanel(game) {
     const partyId = getPlayerPartyId(game);
     const cfg = getPatronageSlotsForParty(game, partyId);
+    // [v0.19.5] Opposition Shadow Cabinet removed
+    if (cfg.mode !== 'governing') return '';
     const appts = game?.patronageAppointments?.[partyId] || {};
     const candidates = getEligiblePatronageCandidates(game, partyId);
     const senateSeats = countPartySenateSeats(game, partyId);
@@ -1529,11 +1569,20 @@
   function bindEvents(game, dispatchAction, render) {
     if (typeof document === 'undefined' || typeof dispatchAction !== 'function') return;
 
+    const superSlider = document.querySelector('#cps-rule-superdelegates');
+    const superValEl = document.querySelector('#cps-rule-superdelegates-val');
+    if (superSlider && superValEl) {
+      superSlider.addEventListener('input', () => {
+        superValEl.textContent = `${Number(superSlider.value || 0)}%`;
+      });
+    }
+
     document.querySelector('#cps-save-rules-btn')?.addEventListener('click', () => {
       const allocation = document.querySelector('#cps-rule-allocation')?.value;
       const superdelegatePct = Number(document.querySelector('#cps-rule-superdelegates')?.value ?? 0);
       const eligibility = document.querySelector('#cps-rule-eligibility')?.value;
-      dispatchAction('update-primary-rules', { allocation, superdelegatePct, eligibility });
+      const votingMethod = document.querySelector('#cps-rule-voting-method')?.value || 'fptp';
+      dispatchAction('update-primary-rules', { allocation, superdelegatePct, eligibility, votingMethod });
       if (typeof render === 'function') render();
     });
 
@@ -1591,6 +1640,11 @@
     DIPLOMACY_UNLOCK_ERAS,
     seededHash,
     normalizeCoalitionPoliticsState,
+    VOTING_METHOD_OPTIONS,
+    computeSuperdelegatePool,
+    getSuperdelegateCycleHappinessPenalty,
+    getEligibilityVoterRegMultiplier,
+    getEligibilityRandomnessBonus,
     getPartyPrimaryRules,
     isPrimaryRulesEditable,
     updatePrimaryRules,

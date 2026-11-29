@@ -486,7 +486,7 @@ const MEMBERS = [
     effect: 'Tours add chapters and turnout in the South.',
   },
   {
-    id: 'whitmer', name: 'Gretchen Whitmer', title: 'Practical Governor', party: 'people', factionId: 'dem_neo_liberals', faction: 'frontier-suburban-moderates', legacyFaction: 'pragmatists',
+    id: 'whitmer', name: 'Gretchen Whitmer', formerOffice: 'governor', title: 'Practical Governor', party: 'people', factionId: 'dem_neo_liberals', faction: 'frontier-suburban-moderates', legacyFaction: 'pragmatists',
     traits: ['Polished', 'Disciplined', 'Rising Star'],
     skill: 5, quality: 8, fame: 84, happiness: 78, cost: 10, salary: 1.5,
     stateId: 'MI', region: 'Midwest', regions: ['Rust Belt', 'Great Lakes States'], portrait: '',
@@ -526,7 +526,7 @@ const MEMBERS = [
     effect: 'Improves the party’s rural and suburban reach.',
   },
   {
-    id: 'vance', name: 'J. D. Vance', title: 'County Organizer', party: 'heritage', factionId: 'gop_maga', faction: 'nationalist-populists', legacyFaction: 'organizers',
+    id: 'vance', name: 'J. D. Vance', office: 'vicePresident', formerOffice: 'vicePresident', title: 'County Organizer', party: 'heritage', factionId: 'gop_maga', faction: 'nationalist-populists', legacyFaction: 'organizers',
     traits: ['Rising Star', 'Rough'],
     skill: 5, quality: 8, fame: 94, happiness: 84, cost: 9, salary: 1.4,
     stateId: 'OH', region: 'Midwest', regions: ['Appalachia', 'Rust Belt', 'Great Lakes States'], portrait: '',
@@ -534,7 +534,7 @@ const MEMBERS = [
     effect: 'Builds a durable county-level field operation.',
   },
   {
-    id: 'haley', name: 'Nikki Haley', title: 'Business Coalition Lead', party: 'heritage', factionId: 'gop_neo_cons', faction: 'market-country-club', legacyFaction: 'pragmatists',
+    id: 'haley', name: 'Nikki Haley', formerOffice: 'governor', title: 'Business Coalition Lead', party: 'heritage', factionId: 'gop_neo_cons', faction: 'market-country-club', legacyFaction: 'pragmatists',
     traits: ['Established politician', 'Polished'],
     skill: 5, quality: 8, fame: 84, happiness: 70, cost: 11, salary: 1.7,
     stateId: 'SC', region: 'South', regions: ['Deep South'], portrait: '',
@@ -542,7 +542,7 @@ const MEMBERS = [
     effect: 'Makes the party more credible with persuadable voters.',
   },
   {
-    id: 'rubio', name: 'Marco Rubio', title: 'Community Outreach Lead', party: 'heritage', factionId: 'gop_faith_and_flag', faction: 'faith-flag-conservatives', legacyFaction: 'workers',
+    id: 'rubio', name: 'Marco Rubio', formerOffice: 'cabinet', title: 'Community Outreach Lead', party: 'heritage', factionId: 'gop_faith_and_flag', faction: 'faith-flag-conservatives', legacyFaction: 'workers',
     traits: ['Established politician', 'Polished'],
     skill: 4, quality: 8, fame: 83, happiness: 77, cost: 8, salary: 1.2,
     stateId: 'FL', region: 'South', regions: ['Deep South'], portrait: '',
@@ -550,12 +550,44 @@ const MEMBERS = [
     effect: 'Builds relationships with working and faith communities.',
   },
   {
-    id: 'youngkin', name: 'Glenn Youngkin', title: 'Local Leaders Liaison', party: 'heritage', factionId: 'gop_suburban_moderates', faction: 'heartland-institutionalists', legacyFaction: 'localists',
+    id: 'youngkin', name: 'Glenn Youngkin', formerOffice: 'governor', title: 'Local Leaders Liaison', party: 'heritage', factionId: 'gop_suburban_moderates', faction: 'heartland-institutionalists', legacyFaction: 'localists',
     traits: ['Polished', 'Disciplined'],
     skill: 4, quality: 8, fame: 73, happiness: 76, cost: 8, salary: 1.2,
     stateId: 'VA', region: 'South', regions: ['Appalachia'], portrait: '',
     ratings: { persuadability: 8, turnout: 7, debate: 7, charisma: 8, corruption: 2, fundraising: 9, fieldcraft: 7, experience: 7, mediaSavvy: 8, regionalStrength: 8 },
     effect: 'Strengthens state and county party leadership.',
+  },
+  {
+    id: 'newsom', name: 'Gavin Newsom', title: 'Former Governor', formerOffice: 'governor', party: 'people', factionId: 'dem_liberal_establishment', faction: 'establishment-liberals', legacyFaction: 'organizers',
+    traits: ['Established politician', 'Polished'],
+    skill: 5, quality: 8, fame: 88, happiness: 76, cost: 11, salary: 1.6,
+    stateId: 'CA', region: 'West', regions: ['West Coast'], portrait: '',
+    ratings: { persuadability: 7, turnout: 8, debate: 9, charisma: 9, corruption: 3, fundraising: 10, fieldcraft: 7, experience: 9, mediaSavvy: 10, regionalStrength: 9 },
+    effect: 'Raises major-donor funds and national media visibility.',
+  },
+  {
+    id: 'buttigieg', name: 'Pete Buttigieg', title: 'Former Cabinet Secretary', formerOffice: 'cabinet', party: 'people', factionId: 'dem_abundance', faction: 'frontier-suburban-moderates', legacyFaction: 'pragmatists',
+    traits: ['Rising Star', 'Polished', 'Disciplined'],
+    skill: 5, quality: 8, fame: 84, happiness: 78, cost: 9, salary: 1.3,
+    stateId: 'MI', region: 'Midwest', regions: ['Rust Belt', 'Great Lakes States'], portrait: '',
+    ratings: { persuadability: 9, turnout: 8, debate: 9, charisma: 9, corruption: 1, fundraising: 9, fieldcraft: 8, experience: 7, mediaSavvy: 10, regionalStrength: 8 },
+    effect: 'Sharpens national messaging and suburban persuasion.',
+  },
+  {
+    id: 'desantis', name: 'Ron DeSantis', title: 'Former Governor', formerOffice: 'governor', party: 'heritage', factionId: 'gop_blood_and_soil', faction: 'faith-flag-conservatives', legacyFaction: 'organizers',
+    traits: ['Established politician', 'Disciplined'],
+    skill: 5, quality: 8, fame: 86, happiness: 74, cost: 10, salary: 1.5,
+    stateId: 'FL', region: 'South', regions: ['Deep South'], portrait: '',
+    ratings: { persuadability: 7, turnout: 9, debate: 8, charisma: 7, corruption: 2, fundraising: 9, fieldcraft: 9, experience: 9, mediaSavvy: 8, regionalStrength: 10 },
+    effect: 'Drives conservative base turnout and state party infrastructure.',
+  },
+  {
+    id: 'kemp', name: 'Brian Kemp', title: 'Former Governor', formerOffice: 'governor', party: 'heritage', factionId: 'gop_suburban_moderates', faction: 'heartland-institutionalists', legacyFaction: 'pragmatists',
+    traits: ['Established politician', 'Disciplined'],
+    skill: 4, quality: 8, fame: 79, happiness: 78, cost: 9, salary: 1.3,
+    stateId: 'GA', region: 'South', regions: ['Deep South'], portrait: '',
+    ratings: { persuadability: 9, turnout: 8, debate: 7, charisma: 7, corruption: 2, fundraising: 9, fieldcraft: 9, experience: 9, mediaSavvy: 7, regionalStrength: 10 },
+    effect: 'Steadies suburban coalitions and battleground turnout.',
   },
   {
     id: 'cohen', name: 'Spike Cohen', title: 'Civil Liberties Organizer', party: 'liberty', factionId: 'lib_true_libertarians', faction: 'liberty-civil-hawks', legacyFaction: 'reformers',
@@ -2057,13 +2089,13 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, holding the White House, and a 1st-term incumbent President.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const playerPid = game.player?.baseTemplateId || 'people';
+      const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const term = game.incumbentTermNumber ?? 1;
       return isPresYear && holdsPres && term === 1;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       return outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
     },
   },
@@ -2078,13 +2110,13 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, holding the White House, and an outgoing 2nd-term President.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const playerPid = game.player?.baseTemplateId || 'people';
+      const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const term = game.incumbentTermNumber ?? 1;
       return isPresYear && holdsPres && term >= 2;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       return outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
     },
   },
@@ -2099,7 +2131,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, out-of-power status, and having held the presidency in the last 20 years.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const playerPid = game.player?.baseTemplateId || 'people';
+      const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const currentYear = game.year || 2028;
       const cutoff = currentYear - 20;
@@ -2110,7 +2142,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return isPresYear && !holdsPres && held20;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       return outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
     },
   },
@@ -2125,7 +2157,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, no presidency held in the last 20 years, and generic ballot polling >= 20%.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const playerPid = game.player?.baseTemplateId || 'people';
+      const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const currentYear = game.year || 2028;
       const cutoff = currentYear - 20;
@@ -2137,7 +2169,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return isPresYear && !holdsPres && !held20 && natShare >= 20;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       return outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
     },
   },
@@ -2152,7 +2184,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, out-of-power status, and party memberships under 100.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const playerPid = game.player?.baseTemplateId || 'people';
+      const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const mem = Number(game.memberships || 0);
       return isPresYear && !holdsPres && mem < 100;
@@ -2173,12 +2205,12 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win >= 218 House seats in the general election.',
     eligibilityRequirementText: 'Requires entering the election holding a House majority (>= 218 seats).',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = game.seats || 0;
       return houseSeats >= 218;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const seats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       return seats >= 218;
     },
@@ -2193,13 +2225,13 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Retain chamber majority across contested Senate classes (>= 50 seats + VP or >= 51).',
     eligibilityRequirementText: 'Requires entering the election holding a Senate majority (>= 50 seats).',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
@@ -2219,7 +2251,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return houseSeats >= 100 && houseSeats < 218;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const seats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       return seats >= 218;
     },
@@ -2234,13 +2266,13 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Flip chamber control by winning majority control (>= 51 seats or 50 + VP).',
     eligibilityRequirementText: 'Requires holding between 30 and 49 Senate seats entering the election.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 30 && senateSeats < 50;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
@@ -2256,14 +2288,14 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Defend both chambers and retain majorities in both the House and Senate simultaneously.',
     eligibilityRequirementText: 'Requires holding majorities in both chambers (>= 218 House seats and >= 50 Senate seats).',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = game.seats || 0;
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return houseSeats >= 218 && senateSeats >= 50;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
@@ -2281,7 +2313,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Presidential Election year, holding the White House, >= 218 House seats, and >= 50 Senate seats.',
     checkEligibility: (game) => {
       const isPresYear = (game.year || 2028) % 4 === 0;
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = game.seats || 0;
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
@@ -2289,7 +2321,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return isPresYear && holdsPres && houseSeats >= 218 && senateSeats >= 50;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const wonPres = outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
       const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       const sitting = game.sittingMembers || [];
@@ -2307,7 +2339,7 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win at least 1 state legislative chamber seat anywhere in the nation.',
     eligibilityRequirementText: 'Requires having 0 House seats and holding 0 state legislative chambers.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       const hasMajorLeg = legChambers.includes(pid);
       const houseSeats = game.seats || 0;
@@ -2332,13 +2364,13 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win at least 1 seat in the U.S. House of Representatives.',
     eligibilityRequirementText: 'Requires having 0 House seats and holding at least 1 state legislative chamber.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = game.seats || 0;
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       return houseSeats === 0 && legChambers.includes(pid);
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const seats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       return seats >= 1;
     },
@@ -2353,14 +2385,14 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win at least 1 U.S. Senate election.',
     eligibilityRequirementText: 'Requires having 0 Senate seats and holding at least 1 state legislative chamber.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       return senateSeats === 0 && legChambers.includes(pid);
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 1;
@@ -2376,13 +2408,13 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win at least 1 gubernatorial election in any state.',
     eligibilityRequirementText: 'Requires having 0 Governorships and holding at least 1 state legislative chamber.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const govCount = Object.values(game.governorships || {}).filter((w) => w === pid).length;
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       return govCount === 0 && legChambers.includes(pid);
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const govCount = Object.values(game.governorships || {}).filter((w) => w === pid).length;
       return govCount >= 1;
     },
@@ -2397,14 +2429,14 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Flip and control at least 1 full state legislative chamber.',
     eligibilityRequirementText: 'Requires holding 0 full state legislative chambers and holding at least 1 seat or sitting member.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       const sitting = game.sittingMembers || [];
       const hasAnySeat = legChambers.includes(pid) || sitting.some((m) => m.party === pid);
       return !legChambers.includes(pid) && hasAnySeat;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       return legChambers.includes(pid);
     },
@@ -2423,7 +2455,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return houseSeats >= 218;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const seats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       return seats >= 300;
     },
@@ -2438,13 +2470,13 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win >= 60 Senate seats (Filibuster-Proof Supermajority).',
     eligibilityRequirementText: 'Requires holding a Senate majority (>= 50 seats) entering the election.',
     checkEligibility: (game) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 60;
@@ -2461,7 +2493,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Requires a Midterm year, party not controlling White House, holding >= 45 Senate seats, and >= 200 House seats.',
     checkEligibility: (game) => {
       const isMidterm = (game.year || 2028) % 4 !== 0;
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === pid;
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
@@ -2469,7 +2501,7 @@ const OVERALL_PRIORITY_QUESTS = [
       return isMidterm && !holdsPres && senateSeats >= 45 && houseSeats >= 200;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.baseTemplateId || 'people';
+      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       const govParty = game.governingParty || 'heritage';
@@ -6317,7 +6349,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6354,7 +6386,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6391,7 +6423,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.5,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -6428,7 +6460,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 44,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -6465,7 +6497,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.2,
     "skill": 3,
-    "fame": 42,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 5,
@@ -6502,7 +6534,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.4,
     "skill": 3,
-    "fame": 40,
+    "fame": 14,
     "happiness": 72,
     "ratings": {
       "persuadability": 5,
@@ -6538,7 +6570,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -6574,7 +6606,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 5.8,
     "skill": 3,
-    "fame": 32,
+    "fame": 13,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6610,7 +6642,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 5.9,
     "skill": 3,
-    "fame": 33,
+    "fame": 13,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6647,7 +6679,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -6684,7 +6716,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -6721,7 +6753,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6758,7 +6790,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -6795,7 +6827,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.0,
     "skill": 3,
-    "fame": 35,
+    "fame": 14,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -6832,7 +6864,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -6868,7 +6900,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.5,
     "skill": 3,
-    "fame": 44,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -6904,7 +6936,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.3,
     "skill": 3,
-    "fame": 42,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -6941,7 +6973,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -6978,7 +7010,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.4,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7015,7 +7047,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7051,7 +7083,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7087,7 +7119,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.3,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7124,7 +7156,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 40,
+    "fame": 14,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7161,7 +7193,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.4,
     "skill": 3,
-    "fame": 42,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7197,7 +7229,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.0,
     "skill": 3,
-    "fame": 36,
+    "fame": 14,
     "happiness": 72,
     "ratings": {
       "persuadability": 5,
@@ -7233,7 +7265,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -7270,7 +7302,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 76,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7307,7 +7339,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7344,7 +7376,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7381,7 +7413,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7418,7 +7450,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7455,7 +7487,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.0,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7492,7 +7524,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7529,7 +7561,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7566,7 +7598,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7602,7 +7634,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7638,7 +7670,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7674,7 +7706,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7711,7 +7743,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7748,7 +7780,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7785,7 +7817,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 44,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -7821,7 +7853,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 42,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7858,7 +7890,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -7894,7 +7926,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.1,
     "skill": 4,
-    "fame": 78,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -7931,7 +7963,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -7968,7 +8000,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -8005,7 +8037,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8042,7 +8074,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8079,7 +8111,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 84,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8116,7 +8148,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8152,7 +8184,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8189,7 +8221,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8226,7 +8258,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8263,7 +8295,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8300,7 +8332,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -8336,7 +8368,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8372,7 +8404,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.5,
     "skill": 3,
-    "fame": 44,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8409,7 +8441,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8446,7 +8478,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8483,7 +8515,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -8520,7 +8552,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 74,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8556,7 +8588,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8593,7 +8625,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8630,7 +8662,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 74,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8667,7 +8699,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.4,
     "skill": 3,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8703,7 +8735,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.5,
     "skill": 3,
-    "fame": 45,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 5,
@@ -8739,7 +8771,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8776,7 +8808,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8812,7 +8844,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -8848,7 +8880,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8885,7 +8917,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.1,
     "skill": 4,
-    "fame": 75,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8922,7 +8954,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -8959,7 +8991,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 82,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -8995,7 +9027,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -9032,7 +9064,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9069,7 +9101,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9105,7 +9137,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9141,7 +9173,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9177,7 +9209,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9214,7 +9246,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9250,7 +9282,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9287,7 +9319,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 76,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9323,7 +9355,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -9359,7 +9391,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9396,7 +9428,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9433,7 +9465,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9469,7 +9501,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9505,7 +9537,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9542,7 +9574,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -9579,7 +9611,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9616,7 +9648,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 74,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9653,7 +9685,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -9690,7 +9722,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9727,7 +9759,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 80,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9763,7 +9795,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.1,
     "skill": 4,
-    "fame": 82,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9800,7 +9832,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.0,
     "skill": 4,
-    "fame": 85,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9837,7 +9869,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9873,7 +9905,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9910,7 +9942,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -9946,7 +9978,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 76,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -9982,7 +10014,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -10017,7 +10049,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -10053,7 +10085,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10090,7 +10122,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10127,7 +10159,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10164,7 +10196,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -10200,7 +10232,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10237,7 +10269,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10273,7 +10305,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10309,7 +10341,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10345,7 +10377,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10380,7 +10412,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10416,7 +10448,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10451,7 +10483,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -10488,7 +10520,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10524,7 +10556,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10560,7 +10592,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10596,7 +10628,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10631,7 +10663,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10668,7 +10700,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10704,7 +10736,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10740,7 +10772,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10776,7 +10808,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10812,7 +10844,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -10848,7 +10880,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -10884,7 +10916,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10920,7 +10952,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -10956,7 +10988,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -10992,7 +11024,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.3,
     "skill": 4,
-    "fame": 92,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11029,7 +11061,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.1,
     "skill": 4,
-    "fame": 75,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11066,7 +11098,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11103,7 +11135,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.2,
     "skill": 4,
-    "fame": 88,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -11140,7 +11172,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.0,
     "skill": 4,
-    "fame": 78,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -11176,7 +11208,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11213,7 +11245,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11249,7 +11281,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -11285,7 +11317,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.0,
     "skill": 4,
-    "fame": 75,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11322,7 +11354,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11359,7 +11391,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11396,7 +11428,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -11431,7 +11463,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11467,7 +11499,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -11503,7 +11535,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11539,7 +11571,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -11575,7 +11607,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -11611,7 +11643,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11646,7 +11678,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 45,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11682,7 +11714,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -11719,7 +11751,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.0,
     "skill": 4,
-    "fame": 78,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11755,7 +11787,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 74,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -11792,7 +11824,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -11828,7 +11860,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11865,7 +11897,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11902,7 +11934,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.1,
     "skill": 4,
-    "fame": 76,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11937,7 +11969,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -11973,7 +12005,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12010,7 +12042,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 82,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12046,7 +12078,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12082,7 +12114,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12118,7 +12150,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12154,7 +12186,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12190,7 +12222,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12227,7 +12259,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12263,7 +12295,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -12299,7 +12331,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12336,7 +12368,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12373,7 +12405,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -12410,7 +12442,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12447,7 +12479,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 55,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12483,7 +12515,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12520,7 +12552,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12556,7 +12588,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12592,7 +12624,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12628,7 +12660,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12664,7 +12696,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12700,7 +12732,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.8,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12736,7 +12768,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12772,7 +12804,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12808,7 +12840,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -12844,7 +12876,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.6,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -12879,7 +12911,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12915,7 +12947,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 46,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -12951,7 +12983,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -12987,7 +13019,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -13023,7 +13055,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13059,7 +13091,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13096,7 +13128,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 8.3,
     "skill": 4,
-    "fame": 90,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13133,7 +13165,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 92,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13170,7 +13202,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13206,7 +13238,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 66,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13243,7 +13275,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 74,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -13279,7 +13311,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13315,7 +13347,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -13351,7 +13383,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13387,7 +13419,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13423,7 +13455,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -13459,7 +13491,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 48,
+    "fame": 15,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13496,7 +13528,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -13532,7 +13564,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13568,7 +13600,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.1,
     "skill": 4,
-    "fame": 52,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13604,7 +13636,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13641,7 +13673,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13678,7 +13710,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 78,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13715,7 +13747,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 76,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13752,7 +13784,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.7,
     "skill": 4,
-    "fame": 70,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13788,7 +13820,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.8,
     "skill": 4,
-    "fame": 72,
+    "fame": 19,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -13824,7 +13856,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 64,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -13861,7 +13893,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.6,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13897,7 +13929,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -13933,7 +13965,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -13969,7 +14001,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 58,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14005,7 +14037,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.0,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14041,7 +14073,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.5,
     "skill": 4,
-    "fame": 65,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 9,
@@ -14077,7 +14109,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -14113,7 +14145,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.9,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14149,7 +14181,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 60,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -14185,7 +14217,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.9,
     "skill": 4,
-    "fame": 78,
+    "fame": 20,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14221,7 +14253,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -14258,7 +14290,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 6.7,
     "skill": 3,
-    "fame": 50,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 6,
@@ -14294,7 +14326,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 68,
+    "fame": 18,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14330,7 +14362,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.3,
     "skill": 4,
-    "fame": 56,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14366,7 +14398,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.2,
     "skill": 4,
-    "fame": 54,
+    "fame": 16,
     "happiness": 72,
     "ratings": {
       "persuadability": 7,
@@ -14402,7 +14434,7 @@ const STARTING_STATEWIDE_OFFICERS = [
     ],
     "quality": 7.4,
     "skill": 4,
-    "fame": 62,
+    "fame": 17,
     "happiness": 72,
     "ratings": {
       "persuadability": 8,
@@ -14709,7 +14741,7 @@ function getStatePartyPlatform(gameOrStateId, stateIdOrPartyId, partyIdOrNull) {
   let stateId, partyId, customPlatform = null;
   if (typeof gameOrStateId === 'object' && gameOrStateId !== null) {
     stateId = stateIdOrPartyId;
-    partyId = partyIdOrNull || gameOrStateId?.player?.baseTemplateId || 'people';
+    partyId = partyIdOrNull || (gameOrStateId?.player?.custom ? 'player' : (gameOrStateId?.player?.baseTemplateId || 'people'));
     if (gameOrStateId?.player?.custom && gameOrStateId?.platform) {
       customPlatform = gameOrStateId.platform;
     }

@@ -95,6 +95,8 @@
     // [v0.18.5 CAMPAIGN-EVENTS]
     lift += Number(c.eventStatePolls?.[stateId] || 0);
     lift += Number(c.finalBlitzEffects?.[stateId] || 0);
+    // [v0.19.5.2] Viral Telethon backfire nationwide vote penalty (0.1%-1.0%)
+    lift -= Number(c.telethonBackfirePenalty || 0);
     lift += Number(c.themePersuasionLift || 0) * 0.45;
     lift += Number(c.debatePersuasionLift || 0) * 0.45;
     lift += Number(c.debateTurnoutLift || 0) * 0.35;
@@ -1156,7 +1158,7 @@
     if (month > 3) return { ...game, lastNote: 'Opposition research can only be commissioned in Months 1–3.' };
     if ((c.monthlyActionsLeft ?? 0) < 1) return { ...game, lastNote: 'No campaign actions remaining this month.' };
 
-    const targetPartyId = payload.partyId || (game.player?.baseTemplateId === 'people' ? 'heritage' : 'people');
+    const targetPartyId = payload.partyId || ((!game.player?.custom && game.player?.baseTemplateId === 'people') ? 'heritage' : 'people');
     const stateId = payload.stateId || 'PA';
     const tierCost = payload.raceTier === 'presidential' ? 3.0 : 1.5;
     if ((game.treasury || 0) < tierCost) return { ...game, lastNote: `Need $${tierCost.toFixed(1)}M to commission opposition research.` };
@@ -1294,7 +1296,7 @@
     const nextFC = { ...(game.factionConfidence || {}) };
     const nextFH = { ...(game.factionHappiness || {}) };
     let unityNote = '';
-    const simYear = game.simulatedPrimaries?.[game.year]?.[game.player?.baseTemplateId || 'people'];
+    const simYear = game.simulatedPrimaries?.[game.year]?.[game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people')];
     const wasPrimaryRival = simYear && (simYear.candidates || []).some((cand) => cand.name === sur.name && cand.id !== simYear.nomineeId);
     if (wasPrimaryRival && sur.factionId && (nextFH[sur.factionId] ?? 50) >= 40) {
       nextFC[sur.factionId] = clamp(round((nextFC[sur.factionId] ?? 50) + 2, 1), 0, 100);
@@ -1626,19 +1628,24 @@
       const f1 = payload.factionA || sortedUnhappy[0]?.id;
       const f2 = payload.factionB || sortedUnhappy[1]?.id;
       const nextFH = { ...(game.factionHappiness || {}) };
-      [f1, f2].filter(Boolean).forEach((fid) => {
-        const curH = nextFH[fid] ?? 50;
-        nextFH[fid] = global.PartyChairEngine?.applyScaledFactionHappinessDelta
+      const nextFS = { ...(game.factionStandings || {}) };
+      const chosenIds = [...new Set([f1, f2].filter(Boolean))];
+      chosenIds.forEach((fid) => {
+        const curH = nextFH[fid] ?? nextFS[fid] ?? 50;
+        const nextVal = global.PartyChairEngine?.applyScaledFactionHappinessDelta
           ? global.PartyChairEngine.applyScaledFactionHappinessDelta(curH, 5)
           : clamp(round(curH + 5, 1), 0, 100);
+        nextFH[fid] = nextVal;
+        nextFS[fid] = nextVal;
       });
-      const clearedUlt = c.pendingUltimatum && [f1, f2].includes(c.pendingUltimatum.factionId)
+      const clearedUlt = c.pendingUltimatum && chosenIds.includes(c.pendingUltimatum.factionId)
         ? { ...c.pendingUltimatum, resolved: true, choice: 'summit' }
         : c.pendingUltimatum;
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
       return {
         ...game,
         factionHappiness: nextFH,
+        factionStandings: nextFS,
         trust: {
           ...(game.trust || { supporters: 65, independents: 40, opponents: 12 }),
           independents: clamp(round((game.trust?.independents ?? 40) - 1, 1), 0, 100),
@@ -1691,8 +1698,14 @@
       };
     }
 
-    // 5. Grassroots Viral Livestream / Small-Dollar Telethon (Fundraising + Membership, NOT turnout)
+    // 5. Grassroots Viral Livestream / Small-Dollar Telethon (Tier 4+ only; 10% chance to backfire for -0.1% to -1.0% nationwide)
     if (actionId === 'campaign-viral-telethon') {
+      const playerTier = global.PartyChairEngine?.getPartyInstitutionalTier
+        ? global.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
+        : (isPlayerMajorParty(game) ? 5 : 1);
+      if (playerTier < 4) {
+        return { ...game, lastNote: 'Viral Livestream Telethon requires Tier 4 or higher.' };
+      }
       if (c.telethonUsedMonth === month) {
         return { ...game, lastNote: 'Grassroots Viral Livestream can only be run once per month.' };
       }
@@ -1701,6 +1714,28 @@
       const pol = [...(game.sittingMembers || []), ...(game.politicians || [])].find((p) => p && p.name === nomineeName);
       const mediaSavvy = Number(pol?.ratings?.mediaSavvy ?? 6);
       const isRisingStar = Array.isArray(pol?.traits) && pol.traits.includes('Rising Star');
+      const backfireRoll = typeof payload._testBackfireRoll === 'number'
+        ? payload._testBackfireRoll
+        : hashFloat(`telethon-backfire:${game.seed || 2028}:${game.year || 2028}:m${month}:${pId}:${c.monthlyActionsLeft ?? 8}`);
+      const didBackfire = backfireRoll < 0.10;
+      const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      if (didBackfire) {
+        const magRoll = typeof payload._testBackfireMag === 'number'
+          ? payload._testBackfireMag
+          : hashFloat(`telethon-backfire-mag:${game.seed || 2028}:${game.year || 2028}:m${month}:${pId}:${c.monthlyActionsLeft ?? 8}`);
+        const voteLoss = round(0.1 + clamp(magRoll, 0, 1) * 0.9, 2); // 0.1% - 1.0%
+        return {
+          ...game,
+          campaign: {
+            ...c,
+            monthlyActionsLeft: remAct,
+            weeklyActionsLeft: remAct,
+            telethonUsedMonth: month,
+            telethonBackfirePenalty: round(Number(c.telethonBackfirePenalty || 0) + voteLoss, 2),
+          },
+          lastNote: `Viral Livestream Telethon backfired (-${voteLoss.toFixed(2)}% in all races nationwide).`,
+        };
+      }
       const cashRaised = round(clamp(2.0 + (mediaSavvy / 10) * 2.5 + (isRisingStar ? 0.8 : 0), 2.0, 5.0), 2);
       const memBoost = Math.round(4 + (mediaSavvy / 10) * 5 + (isRisingStar ? 2 : 0)); // Boosts membership, NOT turnout
       return {
@@ -1709,8 +1744,8 @@
         memberships: Math.round((game.memberships || 50) + memBoost),
         campaign: {
           ...c,
-          monthlyActionsLeft: Math.max(0, (c.monthlyActionsLeft ?? 1) - 1),
-        weeklyActionsLeft: Math.max(0, (c.monthlyActionsLeft ?? 1) - 1),
+          monthlyActionsLeft: remAct,
+          weeklyActionsLeft: remAct,
           telethonUsedMonth: month,
         },
         lastNote: `Grassroots Viral Livestream raised $${cashRaised.toFixed(2)}M and added +${memBoost} party memberships!`,

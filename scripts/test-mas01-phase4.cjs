@@ -108,6 +108,10 @@ function loadScript(relPath) {
   'party-systems-robots.js',
   'party-systems-engine.js',
   'party-systems-ui.js',
+  'campaign-overhaul.js',
+  'campaign-events-system.js',
+  'off-cycle-interlude.js',
+  'election-night-engine.js',
   'engine.js',
   'app.js',
 ].forEach(loadScript);
@@ -419,6 +423,435 @@ async function runTests() {
     forbiddenPatterns.forEach((pat) => {
       assert(!pat.test(allUiSamples), `Phase 4 UI output free of forbidden technical leak matching ${pat}`);
     });
+  }
+
+  console.log('\n--- SUITE 7: Actions Regression, Save/Load Persistence, Presidential Spoiler & Off-Cycle ---');
+  {
+    // 7.1 Organizing actions work (fundraise, chapter, voter-registration-drive)
+    const gOrg = Engine.createGame({ baseTemplateId: 'people' });
+    const gFund = Engine.takeAction(gOrg, 'fundraise', {});
+    assert(gFund.treasury > gOrg.treasury && gFund.actionsLeft === gOrg.actionsLeft - 1, 'Organizing fundraise action increases treasury and decrements actions');
+    const gChap = Engine.takeAction(gOrg, 'chapter', { stateId: 'WY' });
+    assert(gChap.treasury < gOrg.treasury, 'Organizing chapter action deducts treasury');
+    const gReg = Engine.takeAction(gOrg, 'voter-registration-drive', { stateId: 'PA' });
+    assert(gReg.actionsLeft === gOrg.actionsLeft - 1, 'Organizing voter-registration-drive decrements actions');
+
+    // 7.2 Campaign actions work & persist identically across save/reload (no action reset or effect reversal)
+    let gCamp = Engine.createGame({ baseTemplateId: 'people' });
+    gCamp.year = 2026;
+    gCamp.primariesResolved = true;
+    gCamp = Engine.takeAction(gCamp, 'start-campaign', {});
+    assert(gCamp.phase === 'general-campaign' && gCamp.campaign.monthlyActionsLeft === 8, 'Campaign phase enters with 8 monthly actions');
+    const gCamp1 = Engine.takeAction(gCamp, 'campaign-town-hall-barnstorm', { stateId: 'PA' });
+    assert(gCamp1.campaign.monthlyActionsLeft === 7 && gCamp1.campaign.weeklyActionsLeft === 7 && gCamp1.treasury < gCamp.treasury && Number(gCamp1.campaign.actionStateEffects?.PA || 0) > 0, 'Campaign Town Hall Barnstorm deducts 1 action, spends treasury, and applies state effect');
+    const gCamp2 = Engine.takeAction(gCamp1, 'campaign-statehouse-blitz', { stateId: 'PA' });
+    assert(gCamp2.campaign.monthlyActionsLeft === 6 && gCamp2.campaign.weeklyActionsLeft === 6 && Number(gCamp2.campaign.generalPersuasionStateBoosts?.PA || 0) > 0, 'Campaign General Persuasion Boost deducts 1 action and applies state boost');
+
+    const compacted = Engine.compactGameForSave(gCamp2);
+    const reloaded = Engine.normalizeGame(JSON.parse(JSON.stringify(compacted)));
+    assert(reloaded.campaign.monthlyActionsLeft === 6 && reloaded.campaign.weeklyActionsLeft === 6, `Save/reload preserves spent campaign actions (got monthly=${reloaded.campaign.monthlyActionsLeft}, weekly=${reloaded.campaign.weeklyActionsLeft})`);
+    assert(reloaded.treasury === gCamp2.treasury && Number(reloaded.campaign.actionStateEffects?.PA || 0) === Number(gCamp2.campaign.actionStateEffects?.PA || 0), 'Save/reload preserves treasury and campaign action state effects without reversal');
+
+    // 7.3 Stale pendingEvent on old save is cleared on normalizeGame
+    const gStale = JSON.parse(JSON.stringify(gCamp2));
+    gStale.campaignEvents = { pendingEvent: { id: 'stale_ev', resolved: false } };
+    const gClean = Engine.normalizeGame(gStale);
+    assert(gClean.campaignEvents?.pendingEvent === null, 'normalizeGame clears stale pendingEvent while campaign events are disabled');
+
+    // 7.4 Presidential spoiler applies even in home stronghold state for Tier < 4 custom party, while Independent Pres is immune
+    const gPresSp = Engine.createGame({
+      baseTemplateId: 'people',
+      customName: 'VT Prog',
+      customOrigin: 'not_major_movement',
+      customValues: { economic: -0.8, social: -0.8 },
+      customFactionName: 'Prog Wing',
+      customFactionStateAllocations: { VT: 70000, NH: 30000 },
+    });
+    const spOut = Engine.applyDuvergerDefectionToShares(gPresSp, { people: 48, heritage: 20, player: 22, independent: 10 }, 'VT', 'presidential', { raceKey: 'presidential:VT' });
+    assert(spOut.shares.player < 22 && spOut.shares.independent === 10, `Presidential spoiler reduces custom party in VT (${spOut.shares.player}%) while leaving Independent Pres untouched (${spOut.shares.independent}%)`);
+
+    // 7.5 Off-cycle interlude awards seat-win rewards on entry (no double-pay in startNextCycle) & hides Skip button while actions remain
+    const ocSys = sandbox.window.OffCycleInterludeSystem;
+    const gOc = Engine.createGame({ baseTemplateId: 'people' });
+    gOc.phase = 'complete';
+    gOc.year = 2028;
+    gOc.treasury = 10;
+    gOc.stateHouseSeatCounts = { VT: { people: 20 } }; // $1.0M
+    gOc.stateSenateSeatCounts = { VT: { people: 5 } }; // $0.5M
+    gOc.lastElection = { year: 2028, type: 'presidential', presidentialWinner: 'people', legislature: { districts: [{ winner: 'people' }] }, senate: [{ winner: 'people' }], governors: [{ winner: 'people' }], statewideResults: [{ winner: 'people' }] };
+    // Expected reward: 1.0 + 0.5 + 0.1 + 0.5 + 1.0 + 1.0 + 100.0 = 104.1M -> treasury 114.1M
+    const enteredOc = ocSys.initializeOffCycleInterlude(gOc, 2029);
+    assert(Math.abs(enteredOc.treasury - 114.1) < 0.01 && enteredOc.seatWinRewardPaidYear === 2028, `Off-cycle entry credits seat-win reward directly to treasury (got $${enteredOc.treasury}M)`);
+    const ocHtml = ocSys.renderScreen(enteredOc);
+    assert(!ocHtml.includes('Skip / Resolve Off-Cycle Now'), 'Off-cycle screen does not show Skip button while actions remain');
+
+    // 7.6 v0.19.5.2: Viral Telethon blocked below Tier 4, 10% backfire applies nationwide penalty at Tier 4+, Coalition Unity Summit picks factions
+    let gLow = Engine.createGame({ baseTemplateId: 'liberty' });
+    gLow.year = 2026; gLow.primariesResolved = true; gLow.partyTiers = { ...gLow.partyTiers, liberty: 2 };
+    gLow = Engine.takeAction(gLow, 'start-campaign', {});
+    const lowTel = Engine.takeAction(gLow, 'campaign-viral-telethon', {});
+    assert(lowTel.treasury === gLow.treasury && lowTel.campaign.monthlyActionsLeft === gLow.campaign.monthlyActionsLeft, 'Viral Telethon is blocked for parties below Tier 4');
+
+    let gHigh = Engine.createGame({ baseTemplateId: 'people' });
+    gHigh.year = 2026; gHigh.primariesResolved = true;
+    gHigh = Engine.takeAction(gHigh, 'start-campaign', {});
+    const backfired = Engine.takeAction(gHigh, 'campaign-viral-telethon', { _testBackfireRoll: 0.05, _testBackfireMag: 0.5 });
+    assert(Number(backfired.campaign.telethonBackfirePenalty || 0) >= 0.5 && backfired.treasury === gHigh.treasury, `Viral Telethon 10% backfire applies nationwide vote penalty (${backfired.campaign.telethonBackfirePenalty}%)`);
+
+    const pFacs = (gHigh.factions || []).filter((f) => f && f.partyId === 'people');
+    if (pFacs.length >= 2) {
+      const fA = pFacs[0].id; const fB = pFacs[1].id;
+      const beforeA = gHigh.factionHappiness?.[fA] ?? 50;
+      const summ = Engine.takeAction(gHigh, 'campaign-coalition-unity-summit', { factionA: fA, factionB: fB });
+      assert((summ.factionHappiness?.[fA] ?? 50) > beforeA, 'Coalition Unity Summit boosts user-selected factions');
+    }
+
+    // 7.7 Month 5 -> Election Night transition succeeds cleanly
+    gHigh.campaign.week = 5; gHigh.campaign.month = 5;
+    const gEN = Engine.advanceCampaignWeek(gHigh);
+    assert(gEN.phase === 'election-night' && Boolean(gEN.electionNight?.active), 'Proceed to General Election Night transitions cleanly from Month 5');
+
+    // 7.8 v0.19.5.3: Election Night 3rd-party Senate, Governor holdovers, Pres candidate %, Close Race + Flip Counter + Offices Up, Restart, Dark flips, Forecast Map white stripes
+    const enMod = sandbox.window.ElectionNightEngine;
+    assert(Boolean(enMod && gEN.electionNight?.timeline), 'Election Night timeline built on transition');
+    const snapStart = enMod.evaluateElectionNightAt(gEN.electionNight.timeline, 0);
+    const snapEnd = enMod.evaluateElectionNightAt(gEN.electionNight.timeline, 540);
+    const govStartTotal = (snapStart.scoreboard.governors.people || 0) + (snapStart.scoreboard.governors.heritage || 0) + (snapStart.scoreboard.governors.third || 0);
+    const govEndTotal = (snapEnd.scoreboard.governors.people || 0) + (snapEnd.scoreboard.governors.heritage || 0) + (snapEnd.scoreboard.governors.third || 0);
+    assert(govStartTotal > 0 && govEndTotal >= govStartTotal, `Governor tracker includes holdovers at t=0 (${govStartTotal}) and reaches total control at end (${govEndTotal})`);
+    assert(Number(snapEnd.totalOfficesUp || 0) >= 400, `totalOfficesUp reports cycle contested offices (${snapEnd.totalOfficesUp})`);
+    assert(snapEnd.flips && typeof snapEnd.flips.total === 'number' && typeof snapEnd.flips.house === 'number' && typeof snapEnd.flips.senate === 'number' && typeof snapEnd.flips.governors === 'number', 'Flip counter tracks total, house, senate, and governor flips');
+
+    // Verify 3rd-party Senate holdover + called seat tracking (not collapsed to caucus)
+    const mockGame3P = {
+      year: 2028,
+      seed: 'test3p',
+      activeSenateClass: 3,
+      governorships: { CA: 'people', TX: 'heritage', VT: 'green' },
+      priorGovernorships: { CA: 'people', TX: 'heritage', VT: 'people' },
+      sittingMembers: [
+        { office: 'senate', stateId: 'VT', senateClass: 1, party: 'green', caucus: 'people' },
+        { office: 'senate', stateId: 'ME', senateClass: 1, party: 'independent', caucus: 'people' },
+        { office: 'senate', stateId: 'OH', senateClass: 3, party: 'heritage', caucus: 'heritage' },
+      ],
+      priorSittingMembers: [
+        { office: 'senate', stateId: 'OH', senateClass: 3, party: 'heritage', caucus: 'heritage' },
+        { office: 'house', stateId: 'PA', districtId: 'PA-1', party: 'heritage', caucus: 'heritage' },
+      ],
+    };
+    const mockElec3P = {
+      year: 2028,
+      type: 'presidential',
+      presidential: {
+        byState: {
+          PA: { winner: 'people', margin: 2.0, ev: 19, shares: { people: 49.0, heritage: 47.0, green: 4.0 } },
+        },
+      },
+      senate: [{ stateId: 'OH', winner: 'people', margin: 1.5, shares: { people: 50.5, heritage: 49.0, green: 0.5 } }],
+      governors: [{ stateId: 'VT', winner: 'green', margin: 4.0, shares: { green: 52.0, people: 48.0 } }],
+      representatives: [{ districtId: 'PA-1', stateId: 'PA', partyId: 'people', margin: 3.0 }],
+    };
+    const tl3P = enMod.buildElectionNightTimeline(mockGame3P, mockElec3P);
+    const snap3PEnd = enMod.evaluateElectionNightAt(tl3P, 540);
+    assert(snap3PEnd.scoreboard.senate.third === 2 && snap3PEnd.scoreboard.senate.byParty.green === 1 && snap3PEnd.scoreboard.senate.byParty.independent === 1, `Senate tracks 3rd parties without collapsing to caucus (third=${snap3PEnd.scoreboard.senate.third})`);
+    assert(snap3PEnd.scoreboard.governors.people === 1 && snap3PEnd.scoreboard.governors.heritage === 1 && snap3PEnd.scoreboard.governors.third === 1, 'Governor tracker combines holdovers (CA, TX) with called 3rd-party win (VT)');
+    assert(snap3PEnd.flips.president === 1 && snap3PEnd.flips.senate === 1 && snap3PEnd.flips.house === 1 && snap3PEnd.flips.governors === 1 && snap3PEnd.flips.total === 4, `Flips detected accurately across all 4 chambers (total=${snap3PEnd.flips.total})`);
+    assert(Array.isArray(snap3PEnd.presidentialPopularPct) && snap3PEnd.presidentialPopularPct.length >= 3, `Presidential popular percentages computed for all candidates (${snap3PEnd.presidentialPopularPct.length} candidates)`);
+
+    // Verify app.js contains v0.19.5.3 UI elements & forecast map white-stripe patterns
+    const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    assert(appSrc.includes('id="desk-btn-restart"') && appSrc.includes('id="desk-close-race-tracker"') && appSrc.includes('data-en-pres-candidate-pcts') && appSrc.includes('registerFlipStripePattern') && appSrc.includes('darkenHexColor'), 'app.js renders Restart button, Close Race & Flip Tracker, Pres candidate %, dark flips, and Forecast Map white stripes');
+    assert(!appSrc.includes("{ id: 'statewide_executive', label: 'Statewide Exec' }"), 'Statewide Exec tracker tab removed from Election Night');
+
+    // 7.9 v0.19.6: Inter-Cycle Realignment custom party, Skip-to-Federal removed, Off-Cycle actions/tracks/caps/costs/rename/courting demand/250 voters per pct
+    assert(!appSrc.includes('id="start-next-cycle"'), 'Skip to Federal Cycle button removed below Inter-Cycle Electorate Realignment');
+
+    let gCustRealign = Engine.createGame({ mode: 'custom', customParty: { name: 'Vermont Progressive Party', short: 'VPP', color: '#10b981', economic: -0.6, social: -0.5 } }); gCustRealign.player.custom = true; gCustRealign.player.name = 'Vermont Progressive Party';
+    gCustRealign.year = 2028;
+    const heldCust = Engine.holdElection(gCustRealign);
+    assert(Boolean(heldCust.lastRealignment?.parties?.some((p) => p.partyId === 'player' && p.name === 'Vermont Progressive Party')), 'Inter-Cycle Electorate Realignment includes custom party row');
+
+    // Off-Cycle actions = 5 + Party Tier
+    let gTier1 = Engine.createGame({ baseTemplateId: 'liberty' });
+    gTier1.partyTiers = { ...gTier1.partyTiers, liberty: 1 };
+    const ocT1 = ocSys.initializeOffCycleInterlude(gTier1, 2029);
+    assert(ocT1.offCycle.maxActions === 6 && ocT1.offCycle.actionsRemaining === 6, `Tier 1 party gets 5 + 1 = 6 off-cycle actions (got ${ocT1.offCycle.maxActions})`);
+
+    let gTier5 = Engine.createGame({ baseTemplateId: 'people' });
+    const ocT5 = ocSys.initializeOffCycleInterlude(gTier5, 2029);
+    assert(ocT5.offCycle.maxActions === 10 && ocT5.offCycle.actionsRemaining === 10, `Tier 5 party gets 5 + 5 = 10 off-cycle actions (got ${ocT5.offCycle.maxActions})`);
+
+    const ocT5Html = ocSys.renderScreen(ocT5);
+    assert(!ocT5Html.includes('Choose Your 2029 Off-Cycle Posture') && !ocT5Html.includes('Track A: Party Building') && ocT5Html.includes('Build relationships with media'), 'Formal posture tracks removed and Media Infrastructure Buildout renamed to Build relationships with media');
+    assert(ocT5Html.indexOf('Opposition Research Dump') < ocT5Html.indexOf('oc-faction-recruitment'), 'Coalitions & Defections placed at the bottom of the unified off-cycle sidebar');
+
+    // Free actions & uncapped actions
+    let gOcAct = { ...ocT5, treasury: 50 };
+    const startTreas = gOcAct.treasury;
+    const raceId0 = gOcAct.offCycle.races[0].id;
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-media-buildout', { channel: 'digital' });
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-faction-mend', {});
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-federal-scout', { stateId: 'PA', office: 'senate' });
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-turnout-surge', { raceId: raceId0 });
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-oppo-drop', { raceId: raceId0 });
+    assert(gOcAct.treasury === startTreas, `All 5 newly-free off-cycle actions cost $0M (treasury stayed $${gOcAct.treasury}M)`);
+
+    // Uncapped Oppo Dump (2nd & 3rd use), Donor Retreat (3 uses), Ad Blitz (3 uses)
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-oppo-drop', { raceId: raceId0 });
+    gOcAct = ocSys.handleAction(gOcAct, 'oc-oppo-drop', { raceId: raceId0 });
+    assert((gOcAct.offCycle.races[0].oppoCount || 0) === 3, `Opposition Research Dump is uncapped (used ${gOcAct.offCycle.races[0].oppoCount} times)`);
+
+    let gUncap = { ...ocT5, treasury: 100 };
+    gUncap = ocSys.handleAction(gUncap, 'oc-donor-retreat', {});
+    gUncap = ocSys.handleAction(gUncap, 'oc-donor-retreat', {});
+    gUncap = ocSys.handleAction(gUncap, 'oc-donor-retreat', {});
+    assert(gUncap.offCycle.donorRetreatsUsed === 3, `Early Donor & Bundler Retreat is uncapped (${gUncap.offCycle.donorRetreatsUsed} uses)`);
+    gUncap = ocSys.handleAction(gUncap, 'oc-ad-blitz', { raceId: raceId0 });
+    gUncap = ocSys.handleAction(gUncap, 'oc-ad-blitz', { raceId: raceId0 });
+    gUncap = ocSys.handleAction(gUncap, 'oc-ad-blitz', { raceId: raceId0 });
+    assert((gUncap.offCycle.races[0].adBuys || 0) === 3, `Special-Election Ad Blitz is uncapped (${gUncap.offCycle.races[0].adBuys} uses)`);
+
+    // Courted politician closer to another faction than player triggers role demand; Decline refunds action, Accept grants role
+    let gDemand = { ...ocT5 };
+    const pSliders = Engine.getPartyEconSocialSliders(gDemand, 'player');
+    const otherFac = (gDemand.factions || []).find((f) => f && f.partyId !== 'people' && f.sliders);
+    const mockTarget = {
+      id: 'sen-test-demand-1',
+      name: 'Sen. Jordan Hale',
+      office: 'senate',
+      stateId: 'PA',
+      party: 'heritage',
+      caucus: 'heritage',
+      factionId: 'dem_fake_own_fac',
+      faction: 'Fake Own Faction',
+      happiness: 15,
+    };
+    gDemand.factions = [
+      ...(gDemand.factions || []),
+      { id: 'dem_fake_own_fac', name: 'Fake Own Faction', partyId: 'heritage', sliders: { economic: pSliders.economic + 1.5, social: pSliders.social + 1.5 } },
+      { id: 'other_closer_fac', name: 'Closer Rival Faction', partyId: 'heritage', sliders: { economic: pSliders.economic + 1.4, social: pSliders.social + 1.4 } },
+    ];
+    gDemand.sittingMembers = [...(gDemand.sittingMembers || []), mockTarget];
+    const actsBeforeCourt = gDemand.offCycle.actionsRemaining;
+    const gPending = ocSys.handleAction(gDemand, 'oc-court-politician', { memberId: mockTarget.id });
+    assert(Boolean(gPending.offCycle.pendingCourtDemand) && gPending.offCycle.actionsRemaining === actsBeforeCourt - 1, 'Courting politician closer to another faction triggers role demand');
+    const gDeclined = ocSys.handleAction(gPending, 'oc-court-demand-decline', {});
+    assert(!gDeclined.offCycle.pendingCourtDemand && gDeclined.offCycle.actionsRemaining === actsBeforeCourt, 'Declining role demand clears prompt and refunds off-cycle action');
+    const gAccepted = ocSys.handleAction(gPending, 'oc-court-demand-accept', {});
+    const demandedRoleId = gPending.offCycle.pendingCourtDemand.roleId;
+    const defectedMember = (gAccepted.sittingMembers || []).find((m) => m.id === mockTarget.id);
+    assert(!gAccepted.offCycle.pendingCourtDemand && defectedMember?.party === 'people' && gAccepted.leadershipRoles?.player?.[demandedRoleId] === mockTarget.id, 'Accepting role demand switches politician to player party and grants demanded role');
+
+    // Statewide off-cycle elections award 250 voters per percentage point (NOT house_special)
+    let gVoterTest = ocSys.initializeOffCycleInterlude(Engine.createGame({ baseTemplateId: 'people' }), 2029);
+    const vaBefore = gVoterTest.voterModel.states.find((s) => (s.stateId || s.id) === 'VA').representedVoters;
+    const resolvedVoterTest = ocSys.resolveOffCycleInterlude(gVoterTest);
+    const vaGovRace = resolvedVoterTest.offCycle.races.find((r) => r.kind === 'governor' && r.stateId === 'VA');
+    const houseSpecRace = resolvedVoterTest.offCycle.races.find((r) => r.kind === 'house_special');
+    const expectedVaGovDemVoters = Math.round((vaGovRace.result.shares.people || 0) * 250);
+    assert(vaGovRace.result.voterRewards?.people === expectedVaGovDemVoters && expectedVaGovDemVoters > 0, `Statewide off-cycle election awards 250 voters per pct point (VA Gov Dem +${expectedVaGovDemVoters})`);
+    assert(!houseSpecRace?.result?.voterRewards, 'House special election does NOT award statewide 250 voters/pct reward');
+    const vaAfter = resolvedVoterTest.voterModel.states.find((s) => (s.stateId || s.id) === 'VA').representedVoters;
+    assert(vaAfter > vaBefore, `VA voterModel representedVoters increased after statewide off-cycle races (${vaBefore} -> ${vaAfter})`);
+
+    // 7.10 v0.19.6 additions: State Leg Slate Pool + Assign Randomly + Convert Action->Slates + Directory Misc/Notable + Starting Fame calibration
+    let gPool = Engine.createGame({ baseTemplateId: 'liberty' });
+    assert(gPool.stateLegSlatePool === 10, `Tier 1 party starts with 10 slates in stateLegSlatePool (got ${gPool.stateLegSlatePool})`);
+    const autoAssignedSum = Object.values(gPool.contestedStateHouseSlates || {}).reduce((a, b) => a + Number(b || 0), 0)
+      + Object.values(gPool.contestedStateSenateSlates || {}).reduce((a, b) => a + Number(b || 0), 0);
+    assert(autoAssignedSum === 0, `Starting tier slates go into pool rather than auto-assigning (autoAssigned=${autoAssignedSum})`);
+
+    const actsPreSlate = gPool.actionsLeft;
+    gPool = Engine.takeAction(gPool, 'set-state-legislative-slate-tier', { stateId: 'PA', chamber: 'house', delta: 1 });
+    assert(gPool.stateLegSlatePool === 9 && gPool.contestedStateHouseSlates.PA === 1 && gPool.actionsLeft === actsPreSlate, 'Assigning a state leg slate draws from pool without costing an action');
+
+    // Convert 1 action -> slates by tier: T0:+1, T1:+2, T2:+3, T3:+5, T4:+10, T5 disabled
+    assert(Engine.getSlatesAddedPerAction(0) === 1 && Engine.getSlatesAddedPerAction(1) === 2 && Engine.getSlatesAddedPerAction(2) === 3 && Engine.getSlatesAddedPerAction(3) === 5 && Engine.getSlatesAddedPerAction(4) === 10 && Engine.getSlatesAddedPerAction(5) === 0, 'Slates-per-action scaling matches Tier 0..5 spec (1, 2, 3, 5, 10, 0)');
+    const gConv = Engine.takeAction(gPool, 'convert-action-to-state-leg-slates', {});
+    assert(gConv.stateLegSlatePool === 11 && gConv.actionsLeft === actsPreSlate - 1, `Tier 1 convert action adds +2 slates to pool (${gConv.stateLegSlatePool}) and costs 1 action`);
+    const gRand = Engine.takeAction(gConv, 'assign-state-leg-slates-randomly', {});
+    assert(gRand.stateLegSlatePool === 0 && gRand.actionsLeft === gConv.actionsLeft, 'Assign Randomly distributes entire slate pool without costing an action');
+
+    const gT5Blocked = Engine.takeAction(Engine.createGame({ baseTemplateId: 'people' }), 'convert-action-to-state-leg-slates', {});
+    assert(gT5Blocked.lastNote.includes('Tier 5'), 'Convert action to slates is disabled for Tier 5 parties');
+
+    // Politicians Directory has Misc. and Notable Party Members sections
+    const pDir = sandbox.window.PoliticiansDirectoryUI || require(path.join(__dirname, '..', 'politicians-directory-ui.js'));
+    assert(pDir.ELECTION_TABS.some((t) => t.id === 'misc' && t.label === 'Misc.') && pDir.ELECTION_TABS.some((t) => t.id === 'notable-party-members' && t.label === 'Notable Party Members'), 'Politicians Directory includes Misc. and Notable Party Members tabs');
+
+    // Starting Fame calibration: minor statewide mean ~20 (SD ~5), 3rd-party max <= 25
+    const gFame = Engine.createGame({ baseTemplateId: 'people' });
+    const allPolsFame = [...(gFame.sittingMembers || []), ...(gFame.politicians || [])];
+    const swPols = allPolsFame.filter((p) => p && String(p.office || '').toLowerCase() === 'statewide_executive');
+    if (swPols.length > 0) {
+      const swMean = swPols.reduce((s, p) => s + Number(p.fame || 0), 0) / swPols.length;
+      const swSd = Math.sqrt(swPols.reduce((s, p) => s + Math.pow(Number(p.fame || 0) - swMean, 2), 0) / swPols.length);
+      const swMax = swPols.reduce((mx, p) => Math.max(mx, Number(p.fame || 0)), 0);
+      const swMin = swPols.reduce((mn, p) => Math.min(mn, Number(p.fame || 0)), 100);
+      assert(swMax <= 20 && swMin >= 8, `Minor statewide starting fame capped at <= 20 (min=${swMin}, max=${swMax}, mean=${swMean.toFixed(1)}, n=${swPols.length})`);
+    }
+    const thirdPols = allPolsFame.filter((p) => p && !['people', 'heritage', 'd', 'r'].includes(String(p.party || p.partyId || '').toLowerCase()));
+    const max3PFame = thirdPols.reduce((mx, p) => Math.max(mx, Number(p.fame || 0)), 0);
+    assert(thirdPols.length > 0 && max3PFame <= 25 && max3PFame >= 15, `3rd-party politicians starting fame maxes out at <= 25 while preserving scale (max=${max3PFame}, n=${thirdPols.length})`);
+
+    // 7.11 v0.19.6.4: Superdelegate slider & p/(1-p) math, live assignment + backlash, Eligibility reg/randomness, Voting Method, Silent Kickoff States buff
+    const cpsMod = sandbox.window.CoalitionPoliticsSystem || require(path.join(__dirname, '..', 'coalition-politics-system.js')); sandbox.window.CoalitionPoliticsSystem = cpsMod;
+    assert(cpsMod.computeSuperdelegatePool(800, 20) === 200, `Superdelegate pool raises total so 20% of 1000 = 200 (got ${cpsMod.computeSuperdelegatePool(800, 20)})`);
+    assert(cpsMod.getSuperdelegateCycleHappinessPenalty(9) === 0 && cpsMod.getSuperdelegateCycleHappinessPenalty(10) < 0 && cpsMod.getSuperdelegateCycleHappinessPenalty(25) < cpsMod.getSuperdelegateCycleHappinessPenalty(10), 'Superdelegate per-cycle happiness penalty starts at 10% and scales up');
+
+    let gRules = Engine.createGame({ baseTemplateId: 'people' });
+    gRules.year = 2030; // midterm organizing so rules are editable
+    gRules = Engine.takeAction(gRules, 'update-primary-rules', { superdelegatePct: 20, eligibility: 'open', votingMethod: 'rcv' });
+    const rSaved = cpsMod.getPartyPrimaryRules(gRules, 'people');
+    assert(rSaved.superdelegatePct === 20 && rSaved.eligibility === 'open' && rSaved.votingMethod === 'rcv', 'Rules & Bylaws saves slider superdelegatePct, eligibility, and votingMethod');
+    assert(cpsMod.getEligibilityVoterRegMultiplier(gRules, 'people') === 1.025 && cpsMod.getEligibilityRandomnessBonus(gRules, 'people') === 20, 'Open primary grants +2.5% voter reg multiplier and heavy nomination randomness');
+
+    gRules = Engine.takeAction(gRules, 'update-primary-rules', { eligibility: 'semi_open' });
+    assert(cpsMod.getEligibilityVoterRegMultiplier(gRules, 'people') === 1.01 && cpsMod.getEligibilityRandomnessBonus(gRules, 'people') === 8, 'Semi-Closed primary grants +1% voter reg multiplier and moderate nomination randomness');
+
+    const rulesHtml = cpsMod.renderPrimaryRulesPanel(gRules);
+    assert(rulesHtml.includes('type="range"') && rulesHtml.includes('id="cps-rule-voting-method"') && rulesHtml.includes('Ranked Choice Voting') && rulesHtml.includes('Approval Voting'), 'Rules & Bylaws UI renders superdelegate slider and FPTP/RCV/Approval Voting Method selector');
+
+    // Live superdelegate assignment during presidential primary + faction backlash when >40% goes to one faction
+    let gPrim = Engine.createGame({ baseTemplateId: 'people' });
+    gPrim.year = 2028;
+    gPrim.primaryRules.people.superdelegatePct = 20;
+    gPrim = Engine.startPresidentialPrimary(gPrim);
+    const pp0 = gPrim.activePresidentialPrimary;
+    assert(pp0.superdelegatePool === Math.round(pp0.pledgedTotal * (20 / 80)) && pp0.totalDelegates === pp0.pledgedTotal + pp0.superdelegatePool, 'startPresidentialPrimary sets superdelegatePool using p/(1-p) formula');
+    const c0 = pp0.candidates[0];
+    const otherPrimFac = (gPrim.factions || []).find((f) => f && f.partyId === 'people' && f.id !== c0.factionId);
+    const otherHapBefore = gPrim.factionHappiness[otherPrimFac.id];
+    const assignAmt = Math.ceil(pp0.superdelegatePool * 0.6);
+    const gAssigned = Engine.takeAction(gPrim, 'assign-primary-superdelegates', { candidateId: c0.id, amount: assignAmt });
+    assert(gAssigned.activePresidentialPrimary.superdelegatesRemaining === pp0.superdelegatePool - assignAmt && gAssigned.factionHappiness[otherPrimFac.id] < otherHapBefore, 'Assigning >40% of superdelegates to one faction updates delegates and upsets other factions');
+
+    // Silent kickoff states voter buff (Tier 1 = 1x baseline: 1000/1000/600/400 per EV)
+    let gKick = Engine.createGame({ baseTemplateId: 'liberty' });
+    gKick.year = 2028;
+    gKick.partyTiers = { ...gKick.partyTiers, liberty: 1 };
+    gKick.primaryRules.liberty.earlyStates = ['IA', 'NH', 'NV', 'SC'];
+    const iaBefore = gKick.voterModel.states.find((s) => s.stateId === 'IA').affiliations.liberty || 0;
+    const gKickAfter = Engine.applyKickoffStateVoterBuff(gKick, 'liberty');
+    const iaAfter = gKickAfter.voterModel.states.find((s) => s.stateId === 'IA').affiliations.liberty || 0;
+    assert(iaAfter > iaBefore && gKickAfter.lastNote === gKick.lastNote, `Kickoff states silently add registered voters in IA (${iaBefore} -> ${iaAfter}) without player-facing notice`);
+
+    // 7.12 Bonus Slates floor (capped at 5) & Clear all button
+    let gBonus = Engine.createGame({ baseTemplateId: 'liberty' });
+    gBonus.bonusStateHouseSlates = { VT: 2 };
+    gBonus.contestedStateHouseSlates = { ...gBonus.contestedStateHouseSlates, VT: 3, PA: 2 };
+    gBonus.stateLegSlatePool = 5;
+    // Try reducing VT below its bonus floor (2)
+    let gRed = Engine.takeAction(gBonus, 'set-state-legislative-slate-tier', { stateId: 'VT', chamber: 'house', delta: -1 });
+    assert(gRed.contestedStateHouseSlates.VT === 2 && gRed.stateLegSlatePool === 6, 'Reducing above bonus floor refunds 1 slate to pool');
+    const gRedBlocked = Engine.takeAction(gRed, 'set-state-legislative-slate-tier', { stateId: 'VT', chamber: 'house', delta: -1 });
+    assert(gRedBlocked.contestedStateHouseSlates.VT === 2 && gRedBlocked.stateLegSlatePool === 6, 'Bonus slates cannot be reduced below their bonus number');
+    // Clear all refunds PA (2) and VT non-bonus (1) -> +3 to pool (5 -> 8), preserving VT at bonus floor 2
+    const gCleared = Engine.takeAction(gBonus, 'clear-all-state-leg-slates', {});
+    assert(gCleared.contestedStateHouseSlates.VT === 2 && gCleared.contestedStateHouseSlates.PA === 0 && gCleared.stateLegSlatePool === 8, `Clear all refunds non-bonus slates (pool=${gCleared.stateLegSlatePool}) while preserving bonus slates (VT=${gCleared.contestedStateHouseSlates.VT})`);
+    const appSrc2 = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    assert(appSrc2.includes('id="btn-clear-all-slates"'), 'Step 4 legislative slate screen includes Clear all button');
+
+    // 7.12 v0.19.6.4: Multi-cycle transition (startNextCycleInternal) with CoalitionPoliticsSystem loaded does not throw ReferenceError
+    let gTrans = Engine.createGame({ baseTemplateId: 'people' });
+    gTrans.primaryRules.people.superdelegatePct = 20;
+    const ocMod2 = sandbox.window.OffCycleInterludeSystem || require(path.join(__dirname, '..', 'off-cycle-interlude.js'));
+    let gOcTrans = ocMod2.initializeOffCycleInterlude(gTrans, 2029);
+    gOcTrans = ocMod2.resolveOffCycleInterlude(gOcTrans);
+    const gNextCyc = Engine.advanceYear({ ...gOcTrans, phase: 'off-cycle-interlude' });
+    assert(gNextCyc && gNextCyc.year === 2030 && gNextCyc.phase === 'organizing', `Advancing from off-cycle to next cycle succeeds with superdelegate penalty applied (year=${gNextCyc?.year}, phase=${gNextCyc?.phase})`);
+
+    // oc-complete ("Proceed to Federal Cycle ->") works end-to-end
+    const gOcComp = ocMod2.handleAction(gOcTrans, 'oc-complete', {});
+    assert(gOcComp && gOcComp.year === 2030 && gOcComp.phase === 'organizing', 'Off-cycle oc-complete ("Proceed to Federal Cycle") advances cleanly to next federal cycle');
+
+    // State Voting Reform is Free ($0M) and allowed with Trifecta OR 2/3 supermajority in both chambers (or NE unicameral)
+    const baMod2 = sandbox.window.BallotAccess || require(path.join(__dirname, '..', 'ballot-access.js'));
+    let gVRef = Engine.createGame({ baseTemplateId: 'people' });
+    gVRef.treasury = 0; // $0M proves it is completely free
+    gVRef.actionsLeft = 3;
+    gVRef.governorships = { ...(gVRef.governorships || {}), PA: 'heritage', NE: 'heritage', OH: 'heritage' };
+    gVRef.stateLegislatures = { ...(gVRef.stateLegislatures || {}), PA: ['people', 'people'], OH: ['people', 'people'] };
+    gVRef.stateHouseSeatCounts = { ...(gVRef.stateHouseSeatCounts || {}), PA: { people: 136, heritage: 67, total: 203 }, OH: { people: 60, heritage: 39, total: 99 } };
+    gVRef.stateSenateSeatCounts = { ...(gVRef.stateSenateSeatCounts || {}), PA: { people: 34, heritage: 16, total: 50 }, OH: { people: 25, heritage: 8, total: 33 }, NE: { people: 33, heritage: 16, total: 49, chamber: 'unicameral' } };
+    assert(baMod2.hasPartyStateSupermajority(gVRef, 'PA', 'people') === true, 'PA qualifies via 2/3 supermajority in both chambers without Governor');
+    assert(baMod2.hasPartyStateSupermajority(gVRef, 'NE', 'people') === true, 'NE qualifies via 2/3 supermajority in unicameral legislature without Governor');
+    assert(baMod2.hasPartyStateSupermajority(gVRef, 'OH', 'people') === false, 'OH blocked when lower chamber is below 2/3 and Governor is rival');
+    assert(baMod2.canEnactStateVotingLaw(gVRef, 'PA', 'universal-vote-by-mail', 'people') === true, 'State Voting Reform is allowed at $0 treasury with 2/3 supermajority');
+    const gVRefAfter = baMod2.enactStateVotingLaw(gVRef, { stateId: 'PA', billId: 'universal-vote-by-mail', partyId: 'people' });
+    assert((gVRefAfter.stateVotingLaws?.PA || []).includes('universal-vote-by-mail') && gVRefAfter.treasury === 0, 'Enacting State Voting Reform succeeds for $0M');
+
+    // 3rd-party loaded save backfills sitting incumbents (non-term-limited) and free tier auto-candidates
+    loadScript('v0185-playtest-fixes.js');
+    let g3pSave = Engine.createGame({ baseTemplateId: 'liberty' });
+    g3pSave.sittingMembers = (g3pSave.sittingMembers || []).map((m) =>
+      (m && m.office === 'house' && (m.districtId === 'NH-1' || m.district === 'NH-1'))
+        ? { ...m, name: 'Alex Liberty', party: 'liberty', partyId: 'liberty', factionId: 'lib_true_libertarians', isIncumbent: true, retired: false, termLimited: false }
+        : m
+    );
+    g3pSave.year = 2030;
+    g3pSave.representatives = (g3pSave.representatives || []).map((r) => (r && (r.districtId === 'NH-1' || r.id === 'NH-1')) ? { ...r, name: 'Alex Liberty', party: 'liberty', partyId: 'liberty' } : r);
+    if (Array.isArray(g3pSave.houseResults)) g3pSave.houseResults = g3pSave.houseResults.map((r) => (r && (r.id === 'NH-1' || r.districtId === 'NH-1')) ? { ...r, party: 'liberty' } : r);
+    g3pSave.primaryFields = {}; // Simulate loaded save missing primaryFields even though autoCandidatesGeneratedYear === year
+    g3pSave.autoCandidatesGeneratedYear = g3pSave.year;
+    const g3pLoaded = Engine.normalizeGame(g3pSave);
+    const incFiled = (g3pLoaded.primaryFields?.['house:NH-1']?.liberty || []).some((c) => c.name === 'Alex Liberty' && c.isIncumbent);
+    const totalLibAuto = Object.values(g3pLoaded.primaryFields || {}).filter((f) => Array.isArray(f?.liberty) && f.liberty.length > 0).length;
+    assert(incFiled, `Loaded 3rd-party save automatically files non-term-limited sitting incumbent for re-election (nh1=${JSON.stringify(g3pLoaded.primaryFields?.['house:NH-1']?.liberty?.map(c=>c.name))}, v185=${Boolean(sandbox.window.V0185PlaytestFixes)}, autoYr=${g3pLoaded.autoCandidatesGeneratedYear}, yr=${g3pLoaded.year}, sitting=${g3pLoaded.sittingMembers?.find(m=>m.districtId==='NH-1')?.party})`);
+    assert(totalLibAuto > 5, `Loaded 3rd-party save populates free tier auto-candidates (count=${totalLibAuto})`);
+
+    // 7.13 v0.19.6.4 triage fix: 3rd-party triage funding boosts VT Governor forecast immediately & boosts 3rd-party vote share in general election
+    let gTri = Engine.createGame({ baseTemplateId: 'liberty' });
+    gTri = { ...gTri, treasury: 50, phase: 'general-campaign', campaign: { ...(gTri.campaign || {}), active: true, week: 1, maxWeeks: 5, monthlyActionsLeft: 8, weeklyActionsLeft: 8 } };
+    gTri.ballotAccess = gTri.ballotAccess || {};
+    gTri.ballotAccess.liberty = gTri.ballotAccess.liberty || { senate: {}, governor: {}, house: {}, leg: {}, presidential: {} };
+    gTri.ballotAccess.liberty.governor.VT = true;
+    gTri.primaryResults = [...(gTri.primaryResults || []), { raceId: 'governor:VT', partyId: 'liberty', winnerName: 'VT Liberty Gov', quality: 7 }];
+    gTri.candidateFunding = { ...(gTri.candidateFunding || {}), 'governor:VT': { raceKey: 'governor:VT', candidateName: 'VT Liberty Gov', kind: 'Governor', baseline: 2, allocated: 0, happiness: 65, unhappy: false } };
+    gTri.forecasters = Engine.buildForecasters ? Engine.buildForecasters(gTri, { deferDistricts: true }) : gTri.forecasters;
+    const vtShareBefore = Number(gTri.forecasters?.polling?.['governor:VT']?.shares?.liberty || 0);
+    const gTriAfter = Engine.allocateCandidateFunds(gTri, 'governor:VT', 4);
+    const vtShareAfter = Number(gTriAfter.forecasters?.polling?.['governor:VT']?.shares?.liberty || 0);
+    assert(vtShareAfter > vtShareBefore + 1.0, `Allocating $4M triage to VT Governor immediately boosts 3rd-party forecast share (${vtShareBefore.toFixed(1)}% -> ${vtShareAfter.toFixed(1)}%)`);
+
+    // 7.14 v0.19.6.4 Duverger fix: In a close MA Senate race (Lib 42% vs Dem 38.3%, Rep collapsed to 9.5%), Green 7.8% is NOT shielded by collapsed Rep and siphons to Dem
+    let gMa = Engine.createGame({ baseTemplateId: 'liberty' });
+    const maVm = gMa.voterModel.states.find((s) => (s.stateId || s.id) === 'MA');
+    if (maVm && maVm.affiliations) {
+      maVm.affiliations.liberty = 1470000;
+      maVm.affiliations.people = 1340000;
+      maVm.affiliations.heritage = 330000;
+      maVm.affiliations.green = 275000;
+      maVm.affiliations.socialist = 28000;
+    }
+    const maRaw = { player: 42.0, people: 38.3, heritage: 9.5, green: 7.8, socialist: 0.8 };
+    const maDuv = Engine.applyDuvergerDefectionToShares(gMa, maRaw, 'MA', 'senate', { raceKey: 'senate:MA' });
+    assert(maDuv.shares.green < 4.0 && maDuv.shares.people > 42.0, `MA Senate close race siphons Green votes to Democrats instead of bypassing via collapsed Rep (Green: 7.8% -> ${maDuv.shares.green}%, Dem: 38.3% -> ${maDuv.shares.people}%, Lib: ${maDuv.shares.player}%)`);
+
+    // 7.15 v0.19.6.4: Annual population growth preserves st.affiliations (no 13.5x AR Dem / +700K CA Green overwrite) & Duverger uses polling shares instead of open-state registration
+    let gPop = Engine.createGame({ baseTemplateId: 'liberty' });
+    const arBeforePop = gPop.voterModel.states.find((s) => (s.stateId || s.id) === 'AR');
+    const arDemBefore = Number(arBeforePop.affiliations.people || 0);
+    const arIndBefore = Number(arBeforePop.affiliations.independent || 0);
+    const caBeforePop = gPop.voterModel.states.find((s) => (s.stateId || s.id) === 'CA');
+    const caGrnBefore = Number(caBeforePop.affiliations.green || 0);
+    const demoMod = require(path.join(__dirname, '..', 'demographics-0.9.js'));
+    const gPopNext = demoMod.applyAnnualStatePopulationGrowth(
+      JSON.parse(JSON.stringify(gPop.voterModel)),
+      { fromYear: 2028, toYear: 2030, seed: gPop.seed || 2028, gameFactions: gPop.factions }
+    );
+    const arAfterPop = gPopNext.states.find((s) => (s.stateId || s.id) === 'AR');
+    const caAfterPop = gPopNext.states.find((s) => (s.stateId || s.id) === 'CA');
+    const arAffSumAfter = ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist', 'other', 'player']
+      .reduce((s, k) => s + Number(arAfterPop.affiliations[k] || 0), 0);
+    assert(arAfterPop.affiliations.people < arDemBefore * 1.3 && arAfterPop.affiliations.independent > arIndBefore, `AR population growth preserves registration ratios without faction overwrite (Dem: ${arDemBefore} -> ${arAfterPop.affiliations.people}, Ind: ${arIndBefore} -> ${arAfterPop.affiliations.independent})`);
+    assert(caAfterPop.affiliations.green < caGrnBefore * 1.3, `CA Green registration grows smoothly without +700K spike (${caGrnBefore} -> ${caAfterPop.affiliations.green})`);
+    assert(Math.abs(arAffSumAfter - arAfterPop.representedVoters) / arAfterPop.representedVoters < 0.02, `AR affiliations sum cleanly to ~100% of representedVoters (${arAffSumAfter} vs ${arAfterPop.representedVoters})`);
+
+    // Open-state registration (AR GOP 8.4% formal reg) does NOT falsely trigger Reverse-Duverger onto Libertarians when GOP actually polls 55%
+    const arPollRaw = { people: 32.0, heritage: 55.0, player: 11.0, green: 1.0 };
+    const arDuv = Engine.applyDuvergerDefectionToShares(gPop, arPollRaw, 'AR', 'senate', { raceKey: 'senate:AR' });
+    assert(arDuv.shares.heritage >= 55.0 && arDuv.shares.player < 11.0, `AR open-state GOP (55% poll, 8.4% formal reg) does NOT bleed Reverse-Duverger votes to Libertarians (GOP=${arDuv.shares.heritage}%, Lib=${arDuv.shares.player}%)`);
   }
 
   console.log('\n====================================================================');

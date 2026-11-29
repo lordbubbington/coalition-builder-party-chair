@@ -387,7 +387,7 @@
     }
 
     const governingParty = game.governingParty || game.lastElection?.presidentialWinner || 'people';
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const vulnCheck = evaluateIncumbentVulnerability(game);
 
     const primaryFieldByParty = {};
@@ -738,7 +738,7 @@
       primaries.stage = 'convention';
 
       // Check player's party nomination
-      const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+      const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
       // [v0.18.4 COALITION-POLITICS] Superdelegates & REC-04 Convention Revolt check
       if (cps?.evaluateSuperdelegateAndConventionRevolt) {
         cps.evaluateSuperdelegateAndConventionRevolt(game, playerParty, primaries);
@@ -779,7 +779,7 @@
   function applyChairPrimaryAction(game, actionType, payload = {}) {
     if (!game.presidentialPrimaries || !game.presidentialPrimaries.active) return game;
     const primaries = game.presidentialPrimaries;
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const field = primaries.primaryFieldByParty[playerParty] || [];
     const factions = (game.factions || []).filter((f) => f.partyId === playerParty);
 
@@ -1028,7 +1028,7 @@
     }
 
     // Faction Happiness delta: Winning faction +7, losing faction -4
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const factions = (game.factions || []).filter((f) => f.partyId === playerParty);
     factions.forEach((f) => {
       const curH = Number(game.factionStandings?.[f.id] ?? f.happiness ?? 60);
@@ -1096,7 +1096,7 @@
     conv.selectedVpId = vp.id;
     conv.selectedVp = vp;
 
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     game.presidentialPrimaries.vpSelectionByParty[playerParty] = vp.name;
 
     // Factional Balancing: If runner-up selected, cancel Bruised Incumbent penalty and award +12 Happiness
@@ -1136,7 +1136,7 @@
     }
 
     // +6 Faction Standing & +2.0% National general election enthusiasm boost
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const factions = (game.factions || []).filter((f) => f.partyId === playerParty);
     factions.forEach((f) => {
       if (f.id === speaker.factionId) {
@@ -1157,7 +1157,7 @@
     if (!game.presidentialPrimaries?.conventionData) return game;
     const primaries = game.presidentialPrimaries;
     const conv = primaries.conventionData;
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const field = primaries.primaryFieldByParty[playerParty] || [];
     const sorted = [...field].sort((a, b) => (b.delegates || 0) - (a.delegates || 0));
 
@@ -1219,7 +1219,7 @@
   function finalizeConventionAndCrownNominee(game) {
     if (!game.presidentialPrimaries) return game;
     const primaries = game.presidentialPrimaries;
-    const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';
+    const playerParty = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const field = primaries.primaryFieldByParty[playerParty] || [];
     const sorted = [...field].sort((a, b) => (b.delegates || 0) - (a.delegates || 0));
     const nominee = field.find((c) => c.id === primaries.presumptiveNomineeId) || sorted[0];

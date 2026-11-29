@@ -607,7 +607,7 @@
         history: Array.isArray(game.campaignEvents.history) ? game.campaignEvents.history.slice(-MAX_HISTORY) : [],
         firedEventIds: Array.isArray(game.campaignEvents.firedEventIds) ? game.campaignEvents.firedEventIds.slice(-120) : [],
         activeArcs: Array.isArray(game.campaignEvents.activeArcs) ? game.campaignEvents.activeArcs : [],
-        pendingEvent: game.campaignEvents.pendingEvent || null,
+        pendingEvent: null, // [v0.19.5.1] Clear stale pending events while campaign events are disabled
         jackpotTriggered: Boolean(game.campaignEvents.jackpotTriggered),
         jackpotYear: game.campaignEvents.jackpotYear ?? null,
         rivalReactions: Array.isArray(game.campaignEvents.rivalReactions) ? game.campaignEvents.rivalReactions.slice(-10) : [],
@@ -1127,7 +1127,8 @@
      UI Renderers: Breaking News Desk Modal & 5-Month Campaign Timeline Strip
      ------------------------------------------------------------------------ */
   function renderCampaignTimelineStrip(game) {
-    if (!game?.campaign?.active) return '';
+    // [v0.19.5] Campaign events temporarily disabled
+    return '';
     normalizeCampaignEvents(game);
     const yr = Number(game.year || 2028);
     const curM = Number(game.campaign.month || game.campaign.week || 1);
@@ -1225,7 +1226,8 @@
   }
 
   function renderOverlays(game) {
-    return renderBreakingNewsModal(game);
+    // [v0.19.5] Campaign events temporarily disabled
+    return '';
   }
 
   const _uiBridge = { game: null, hooks: {} };
