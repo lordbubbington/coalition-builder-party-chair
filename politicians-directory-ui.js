@@ -340,9 +340,9 @@
                   <td>${safe(p.officeLabel)}</td>
                   <td>${safe(p.stateId || '—')}</td>
                   <td>${safe(p.factionLabel)}</td>
-                  <td style="text-align:right;font-family:Consolas,monospace">${p.quality != null ? `${Math.round(p.quality)}/10` : '—'}</td>
-                  <td style="text-align:right;font-family:Consolas,monospace">${p.fame != null ? Math.round(p.fame) : '—'}</td>
-                  <td style="text-align:right;font-family:Consolas,monospace">${p.happiness != null ? `${Math.round(p.happiness)}/100` : '—'}</td>
+                  <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${p.quality != null ? `${Math.round(p.quality)}/10` : '—'}</td>
+                  <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${p.fame != null ? Math.round(p.fame) : '—'}</td>
+                  <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${p.happiness != null ? `${Math.round(p.happiness)}/100` : '—'}</td>
                   <td>${p.traits.length ? p.traits.map((t) => `<span class="v07-mini-badge">${safe(t)}</span>`).join(' ') : '<span style="color:var(--muted)">—</span>'}</td>
                   <td><small style="color:var(--muted)">${safe(p.status)}</small></td>
                 </tr>

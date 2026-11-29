@@ -2372,7 +2372,11 @@
           ${(() => {
             const pTier = getPartyTier(working, 'player');
             const pPid = resolvePlayerPartyId(working);
-            const allNonPlayer = (working.sittingMembers || []).filter((m) => m && !m.vacant && m.party !== pPid);
+            const engCompat = getEngine();
+            const isCompat = (m) => (engCompat && typeof engCompat.isPoliticianIdeologicallyCompatibleForDefection === 'function')
+              ? engCompat.isPoliticianIdeologicallyCompatibleForDefection(working, m, 2.0)
+              : true;
+            const allNonPlayer = (working.sittingMembers || []).filter((m) => m && !m.vacant && m.party !== pPid && isCompat(m));
             const unhappyLawmakers = (pTier < 3
               ? allNonPlayer.filter((m) => Number(m.happiness ?? 50) <= 10)
               : allNonPlayer.filter((m) => m.party === 'independent' || Number(m.happiness ?? 50) <= 40)

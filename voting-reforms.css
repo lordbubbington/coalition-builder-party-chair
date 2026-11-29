@@ -103,7 +103,7 @@
 
 .vr-tile-label {
   fill: #f4f7fa;
-  font: 800 11px Consolas, monospace;
+  font: 800 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
@@ -168,7 +168,7 @@
 }
 
 .vr-field label {
-  font: 700 11px Consolas, monospace;
+  font: 700 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   color: var(--muted, #a0afbd);
   text-transform: uppercase;
 }
@@ -192,7 +192,7 @@
   border-radius: 9px;
   border: 1px solid var(--line, #ffffff17);
   background: #101923;
-  font: 700 12.5px Consolas, monospace;
+  font: 700 12.5px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 .vr-trifecta-status.active {
@@ -284,7 +284,7 @@
   border-radius: 6px;
   background: #1b2a3b;
   color: #9dc2eb;
-  font: 700 11px Consolas, monospace;
+  font: 700 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 .vr-action-btn {

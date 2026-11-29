@@ -164,11 +164,11 @@
     const maxDrop = isHouseDistrict ? 2500 : 10000;
     const minDrop = isHouseDistrict ? 150 : 100;
 
-    while (left > maxDrop) {
+    while (left > maxDrop && idx < 5000) {
       const u = fnv1aUnit(`${seedKey}|size|${idx}`);
       // Log-uniform in [minDrop, maxDrop]
       const raw = Math.round(minDrop * Math.pow(maxDrop / minDrop, u));
-      const size = Math.max(minDrop, Math.min(maxDrop, left - minDrop, raw));
+      const size = Math.max(1, Math.max(minDrop, Math.min(maxDrop, left - minDrop, raw)));
       sizes.push(size);
       left -= size;
       idx++;
@@ -253,7 +253,7 @@
           const available = parties.filter((p) => remaining[p] > 0);
           available.sort((a, b) => remaining[b] - remaining[a]);
           let aIdx = 0;
-          while (unallocated > 0 && available.length > 0) {
+          while (unallocated > 0 && available.length > 0 && aIdx < 50000) {
             const p = available[aIdx % available.length];
             if (remaining[p] > 0) {
               allocatedThisDrop[p] += 1;
@@ -261,7 +261,7 @@
               unallocated -= 1;
             }
             aIdx++;
-            if (available.every((cand) => remaining[cand] === 0)) break;
+            if (available.every((cand) => !(remaining[cand] > 0))) break;
           }
         }
       }
@@ -1313,8 +1313,11 @@
         shares.people = peopleShare;
         shares.heritage = heritageShare;
         shares[playerIdentity] = playerShare;
+        if (typeof window !== 'undefined' && typeof window.PartyChairEngine?.applyTierPollingMissUnderperformance === 'function') {
+          Object.assign(shares, window.PartyChairEngine.applyTierPollingMissUnderperformance(game, shares));
+        }
         if (typeof window !== 'undefined' && typeof window.PartyChairEngine?.applyDuvergerDefectionToShares === 'function') {
-          const defOut = window.PartyChairEngine.applyDuvergerDefectionToShares(game, shares, office.stateId, 'statewide');
+          const defOut = window.PartyChairEngine.applyDuvergerDefectionToShares(game, shares, office.stateId, 'statewide', { raceKey });
           if (defOut && defOut.shares) {
             Object.assign(shares, defOut.shares);
           }

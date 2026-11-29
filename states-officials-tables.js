@@ -95,6 +95,7 @@
   let selectedStatewideOfficeState = null;
   let selectedLegInspectorState = { lower: 'PA', upper: 'PA' };
   let selectedLegInspectorSort = { lower: 'closest', upper: 'closest' };
+  const showAllLegInspectorSeats = { lower: false, upper: false };
   const sortStateByView = {
     'senate-seats': { col: 'stateId', dir: 'asc' },
     'house-seats': { col: 'stateId', dir: 'asc' },
@@ -767,7 +768,9 @@
       `<option value="${esc(s.id)}" ${s.id === stId ? 'selected' : ''}>${esc(s.name)} (${esc(s.id)})</option>`
     ).join('');
 
-    const rowsHtml = seats.map((seat) => {
+    const showAll = Boolean(showAllLegInspectorSeats[chKey]);
+    const visibleSeats = (!showAll && seats.length > 50) ? seats.slice(0, 50) : seats;
+    const rowsHtml = visibleSeats.map((seat) => {
       const topParties = Object.entries(seat.shares || {})
         .sort((a, b) => b[1] - a[1])
         .slice(0, 3)
@@ -786,9 +789,9 @@
       return `<tr>
         <td><b>${esc(seat.districtId)}</b></td>
         <td>${partyPillMarkup(seat.winner, game)}</td>
-        <td style="text-align:right;font-family:Consolas,monospace">${res.playerContested ? `${Number(seat.playerPct || 0).toFixed(1)}%` : '—'}</td>
-        <td style="text-align:right;font-family:Consolas,monospace">${Number(seat.leaderPct || 0).toFixed(1)}%</td>
-        <td style="text-align:right;font-family:Consolas,monospace">${marginBadge}</td>
+        <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${res.playerContested ? `${Number(seat.playerPct || 0).toFixed(1)}%` : '—'}</td>
+        <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${Number(seat.leaderPct || 0).toFixed(1)}%</td>
+        <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${marginBadge}</td>
         <td style="font-size:11.5px;color:var(--muted)">${topParties}</td>
       </tr>`;
     }).join('');
@@ -809,7 +812,7 @@
             <button type="button" class="button button-small ${sortMode === 'number' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:number" style="padding:4px 8px;font-size:11.5px">Seat #</button>
           </div>
         </div>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-family:Consolas,monospace;color:var(--gold);margin-bottom:10px">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;color:var(--gold);margin-bottom:10px">
           <span><b>${esc(playerLabel)} Projected:</b> ${playerWins}/${res.total}</span>
           <span><b>Within 5%:</b> ${within5}</span>
           <span><b>Within 10%:</b> ${within10}</span>
@@ -830,6 +833,11 @@
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>
+        ${seats.length > 50 ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:var(--muted)">
+            <span>Showing ${visibleSeats.length} of ${seats.length} seats</span>
+            <button type="button" class="button button-small" data-sot-leg-toggle-all="${chKey}">${showAll ? 'Show Top 50' : `Show All ${seats.length} Seats`}</button>
+          </div>` : ''}
       </div>`;
   }
 
@@ -856,7 +864,7 @@
       };
     });
 
-    return renderStateLegDistrictInspector(game, 'lower', ctx) + renderSeatMatrixTable({
+    return renderSeatMatrixTable({
       subviewId: 'state-house-seats',
       rows,
       showControlCheck: true,
@@ -892,7 +900,7 @@
       };
     });
 
-    return renderStateLegDistrictInspector(game, 'upper', ctx) + renderSeatMatrixTable({
+    return renderSeatMatrixTable({
       subviewId: 'state-senate-seats',
       rows,
       showControlCheck: true,
@@ -939,6 +947,7 @@
       sel.addEventListener('change', () => {
         const ch = sel.dataset.sotLegState === 'upper' ? 'upper' : 'lower';
         selectedLegInspectorState[ch] = sel.value;
+        showAllLegInspectorSeats[ch] = false;
         onUpdate();
       });
     });
@@ -949,6 +958,15 @@
         if (idx > 0) {
           const ch = raw.slice(0, idx) === 'upper' ? 'upper' : 'lower';
           selectedLegInspectorSort[ch] = raw.slice(idx + 1);
+          onUpdate();
+        }
+      });
+    });
+    document.querySelectorAll('[data-sot-leg-toggle-all]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ch = btn.getAttribute('data-sot-leg-toggle-all');
+        if (ch) {
+          showAllLegInspectorSeats[ch] = !showAllLegInspectorSeats[ch];
           onUpdate();
         }
       });
@@ -967,6 +985,7 @@
     renderHouseSeats,
     renderStateHouseSeats,
     renderStateSenateSeats,
+    renderStateLegDistrictInspector,
     attachListeners,
   };
 

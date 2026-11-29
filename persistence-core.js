@@ -440,9 +440,13 @@
     delete copy._forecastOptions;
     delete copy._forecastCacheHits;
 
-    // Clear completed or inactive electionNight frame timelines
-    if (copy.electionNight && (copy.phase !== 'election-night' || copy.electionNight.completed || !copy.electionNight.active)) {
-      copy.electionNight = null;
+    // Clear completed/inactive electionNight state, and ALWAYS strip the heavy ephemeral timeline (rebuilt in ~60ms from lastElection)
+    if (copy.electionNight) {
+      if (copy.phase !== 'election-night' || copy.electionNight.completed || !copy.electionNight.active) {
+        copy.electionNight = null;
+      } else if (copy.electionNight.timeline) {
+        copy.electionNight = { ...copy.electionNight, timeline: null };
+      }
     }
 
     // [QA-BATCH4-FIX] B4-01: prune stale prior-cycle primary blobs & slim archived elections older than 3 cycles to keep saves lean

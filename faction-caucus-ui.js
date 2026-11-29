@@ -150,7 +150,7 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -182,7 +182,7 @@
   color: var(--muted, #a0afbd);
 }
 .v188-strength-label strong {
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   color: var(--text, hsl(42 25% 92%));
 }
 .v188-caucus-protections {
@@ -198,7 +198,7 @@
   border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 .v188-prot-poach {
   background: rgba(226, 189, 112, 0.14);
@@ -238,7 +238,7 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   font-size: 11px;
   font-weight: 600;
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -338,7 +338,7 @@
   gap: 8px;
 }
 .v188-digest-tag {
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;

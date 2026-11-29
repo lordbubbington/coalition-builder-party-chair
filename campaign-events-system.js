@@ -1199,7 +1199,7 @@
             <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${accent}26;border:1px solid ${accent};color:${accent};font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase">${safeHtml(badgeText)}</span>
             <span style="font-size:12px;color:#94a3b8">${safeHtml(ev.context?.stateId || 'US')} · ${safeHtml(ev.context?.region || 'National')} · Treasury: $${Number(game.treasury || 0).toFixed(1)}M</span>
           </div>
-          <h2 style="margin:0 0 10px;font-size:24px;color:#fff;font-family:'Iowan Old Style',Palatino,Georgia,serif">${safeHtml(ev.title)}</h2>
+          <h2 style="margin:0 0 10px;font-size:24px;color:#fff;font-family:'Spectral',Georgia,serif">${safeHtml(ev.title)}</h2>
           <p style="margin:0 0 14px;font-size:14.5px;line-height:1.58;color:#cbd5e1">${safeHtml(ev.body)}</p>
           ${jackpotGrid}
           <div style="display:grid;gap:10px;margin-top:14px">

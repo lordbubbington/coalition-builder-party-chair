@@ -695,7 +695,7 @@
       pills.push(
         `<g class="reform-system-badge" data-map-state="${safeAttr(id)}" data-reform-badge="${safeAttr(badge)}" transform="translate(${tx},${ty})" pointer-events="none">` +
         `<rect x="0" y="0" width="${pillWidth.toFixed(1)}" height="${pillHeight}" rx="3.5" fill="${palette.bg}" stroke="${palette.border}" stroke-width="1.1"></rect>` +
-        `<text x="${(pillWidth / 2).toFixed(1)}" y="9.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="${palette.text}" font-family="ui-sans-serif, system-ui, sans-serif">${safeAttr(badge)}</text>` +
+        `<text x="${(pillWidth / 2).toFixed(1)}" y="9.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="${palette.text}" font-family="Spectral, Georgia, serif">${safeAttr(badge)}</text>` +
         `</g>`
       );
     });

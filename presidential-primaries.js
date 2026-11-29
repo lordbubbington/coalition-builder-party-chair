@@ -1128,7 +1128,12 @@
     if (!speaker) return game;
 
     conv.keynoteSpeakerSelectedId = speaker.id;
-    speaker.fame = Math.min(100, (speaker.fame || 50) + 5);
+    const isMajorKeynote = window.PartyChairEngine?.isMajorParty
+      ? window.PartyChairEngine.isMajorParty(game, 'player')
+      : ['people', 'heritage'].includes(game.player?.baseTemplateId);
+    if (isMajorKeynote) {
+      speaker.fame = Math.min(100, (speaker.fame || 50) + 5);
+    }
 
     // +6 Faction Standing & +2.0% National general election enthusiasm boost
     const playerParty = game.player?.baseTemplateId || game.player?.id || 'people';

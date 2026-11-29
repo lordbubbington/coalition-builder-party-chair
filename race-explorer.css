@@ -47,7 +47,7 @@
   border-radius: 999px;
   background: #e2bd7016;
   color: var(--gold, #e2bd70);
-  font: 700 12px Consolas, monospace;
+  font: 700 12px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 .re-chamber-counts {
@@ -55,7 +55,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font: 700 13px Consolas, monospace;
+  font: 700 13px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 .re-count-pill {
@@ -78,7 +78,7 @@
 .re-flip-badge {
   padding: 3px 9px;
   border-radius: 999px;
-  font: 800 12px Consolas, monospace;
+  font: 800 12px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   background: #1b2836;
   border: 1px solid #ffffff24;
 }
@@ -166,7 +166,7 @@
 
 .re-select-group label {
   color: var(--muted, #a0afbd);
-  font: 700 11px Consolas, monospace;
+  font: 700 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -193,7 +193,7 @@
 
 .re-filter-label {
   color: var(--dim, #708090);
-  font: 700 11px Consolas, monospace;
+  font: 700 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   text-transform: uppercase;
   margin-right: 4px;
 }
@@ -227,7 +227,7 @@
   padding: 1px 5px;
   border-radius: 999px;
   background: #ffffff14;
-  font: 700 11px Consolas, monospace;
+  font: 700 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 /* --- 1. Interactive Chamber Lean & Tipping-Point Spectrum Strip --- */
@@ -307,7 +307,7 @@
 .re-spectrum-legend {
   display: flex;
   justify-content: space-between;
-  font: 11px Consolas, monospace;
+  font: 11px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   color: var(--dim, #708090);
 }
 
@@ -355,7 +355,7 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: 999px;
-  font: 700 11.5px Consolas, monospace;
+  font: 700 11.5px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   border: 1px solid #ffffff22;
   background: #172331;
   color: #cdd8e2;
@@ -470,14 +470,14 @@
 }
 
 .re-poll-pct {
-  font: 800 16px Consolas, monospace;
+  font: 800 16px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   color: #edf3f7;
 }
 
 .re-q-badge {
   padding: 3px 8px;
   border-radius: 6px;
-  font: 800 12px Consolas, monospace;
+  font: 800 12px 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
   border: 1px solid transparent;
 }
 
@@ -529,7 +529,7 @@
 
 .re-milestone-item b {
   color: var(--gold, #e2bd70);
-  font-family: Consolas, monospace;
+  font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;
 }
 
 @media (max-width: 820px) {

@@ -583,7 +583,8 @@ function getStatePollingBreakdown(stateObj, districtObj = null, raceId = null) {
     if (['presidential', 'senate', 'governor', 'house'].includes(rk)) {
       const shareMap = {};
       rows.forEach((r) => { shareMap[r.id] = r.share; });
-      const defOut = window.PartyChairEngine.applyDuvergerDefectionToShares(game, shareMap, fullState.id, rk);
+      const effectiveRk = raceId || (districtObj ? `house:${districtObj.id}` : `${rk}:${fullState.id}`);
+      const defOut = window.PartyChairEngine.applyDuvergerDefectionToShares(game, shareMap, fullState.id, rk, { raceKey: effectiveRk });
       if (defOut && defOut.shares) {
         rows.forEach((r) => {
           if (defOut.shares[r.id] !== undefined) r.share = Number(defOut.shares[r.id]);
@@ -1502,7 +1503,7 @@ function customPlatformMarkup() {
       <article class="issue-row custom-setup-issue" style="margin-bottom:8px;padding:9px 12px;background:#0e1721;border:1px solid var(--line);border-radius:8px">
         <div class="issue-title" style="display:flex;justify-content:space-between;align-items:center">
           <b>${safe(issue.label)}</b>
-          <output for="custom-issue-${issue.id}" id="custom-output-${issue.id}" aria-live="polite" style="font-family:Consolas,monospace;font-weight:700;color:var(--gold);font-size:13px">${val}/10</output>
+          <output for="custom-issue-${issue.id}" id="custom-output-${issue.id}" aria-live="polite" style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-weight:700;color:var(--gold);font-size:13px">${val}/10</output>
         </div>
         <div class="issue-range" style="display:flex;align-items:center;gap:10px;margin:5px 0">
           <span style="font-size:11.5px;color:var(--muted);width:32%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${safe(issue.low)}">${safe(issue.low)}</span>
@@ -1525,24 +1526,24 @@ function customPlatformMarkup() {
       <div class="v07-platform-summary-box" style="margin:10px 0 12px;padding:10px 12px;background:#0d1520;border:1px solid var(--line);border-radius:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span class="eyebrow" style="font-size:11px">Live Calculated Ideological Profile</span>
-          <span style="font-size:11px;color:var(--gold);font-family:Consolas,monospace">Weighted from ${(window.PartyChairData?.VERSION_021_ISSUES || []).length} issues</span>
+          <span style="font-size:11px;color:var(--gold);font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">Weighted from ${(window.PartyChairData?.VERSION_021_ISSUES || []).length} issues</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px">
           <div style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#152230">
             <small style="color:var(--muted);display:block;font-size:10.5px">Economic</small>
-            <b id="custom-axis-economic" style="font-size:12.5px;font-family:Consolas,monospace">${formatAxisValue(axes.economic)}</b>
+            <b id="custom-axis-economic" style="font-size:12.5px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${formatAxisValue(axes.economic)}</b>
           </div>
           <div style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#152230">
             <small style="color:var(--muted);display:block;font-size:10.5px">Social</small>
-            <b id="custom-axis-social" style="font-size:12.5px;font-family:Consolas,monospace">${formatAxisValue(axes.social)}</b>
+            <b id="custom-axis-social" style="font-size:12.5px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${formatAxisValue(axes.social)}</b>
           </div>
           <div style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#152230">
             <small style="color:var(--muted);display:block;font-size:10.5px">Climate</small>
-            <b id="custom-axis-climate" style="font-size:12.5px;font-family:Consolas,monospace">${formatAxisValue(axes.climate)}</b>
+            <b id="custom-axis-climate" style="font-size:12.5px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${formatAxisValue(axes.climate)}</b>
           </div>
           <div style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#152230">
             <small style="color:var(--muted);display:block;font-size:10.5px">Party Structure</small>
-            <b id="custom-axis-local" style="font-size:12.5px;font-family:Consolas,monospace">${formatAxisValue(axes.local)}</b>
+            <b id="custom-axis-local" style="font-size:12.5px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${formatAxisValue(axes.local)}</b>
           </div>
         </div>
       </div>
@@ -1671,7 +1672,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 0.19.4.1</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 0.19.4.10</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1699,7 +1700,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 0.19.4.1 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 0.19.4.10 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -2163,7 +2164,7 @@ function questSelectionModalMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px">
           <div>
             <div class="eyebrow">Strategic Quests Catalog · Slot ${questModalTargetSlot + 1}</div>
-            <h2 style="margin:2px 0;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:26px">Select Major Priority Quest</h2>
+            <h2 style="margin:2px 0;font-family:'Spectral',Georgia,serif;font-size:26px">Select Major Priority Quest</h2>
             <p style="margin:4px 0 0;color:var(--muted);font-size:13.5px">
               Choose an overarching national strategic quest for your party this cycle. Displays requirements, immediate acceptance bonuses, and victory rewards.
             </p>
@@ -2723,7 +2724,7 @@ function step4StateLegMarkup() {
           const curTier = tierForChamber(ch);
           const spec = tierMatrix[curTier] || { label: 'Uncontested', voteCap: 0, turnoutPenalty: 1 };
           const nextCycleLabel = ch.nextElectionYear % 4 === 0 ? 'Presidential' : 'Midterms';
-          const votersGained = curTier * 1000;
+          const voterShiftPct = (curTier * 0.1).toFixed(1);
           const activeCoattail = curTier > 0 ? coattailPerChamber : 0;
           return `
             <div class="v165-chamber-card ${ch.isOnCycle ? '' : 'v165-chamber-offcycle'} ${curTier > 0 ? 'is-active' : ''}">
@@ -2740,7 +2741,7 @@ function step4StateLegMarkup() {
                 <div class="v165-offcycle-badge">🔒 Off-Cycle in ${year} (Next Election: ${ch.nextElectionYear} ${nextCycleLabel})</div>
               ` : `
                 <div class="v165-yield-row">
-                  <small>${safe(spec.label)}</small>
+                  <small>${safe(spec.label)}${curTier > 0 ? ` · +${voterShiftPct}% state voters (locks after recruitment)` : ''}</small>
                 </div>
                 <div class="v165-stepper">
                   <button type="button" class="button button-small" data-slate-step="-1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier <= 0 ? 'disabled' : ''}>−</button>
@@ -3855,7 +3856,7 @@ function wavePendulumMarkup() {
       <div class="section-heading">
         <div>
           <div class="eyebrow">20-Point National Environment & Wave Gauge</div>
-          <h2 style="margin:2px 0;font-size:20px;font-family:'Iowan Old Style',Palatino,Georgia,serif">National Tug-of-War Momentum (±20 Scale)</h2>
+          <h2 style="margin:2px 0;font-size:20px;font-family:'Spectral',Georgia,serif">National Tug-of-War Momentum (±20 Scale)</h2>
         </div>
         <span class="turnout-chip" style="border-color:${partyColor};color:${partyColor}">${waveLabel}</span>
       </div>
@@ -3998,7 +3999,7 @@ function forecastersMarkup() {
           <h3 style="color:var(--gold)">Consensus Forecast</h3>
           <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">“Synthesizing Cooked, Sallow, and Upside Elections into fine-grained continuous tiers.”</p>
           ${isPresYear ? `
-            <div style="font-family:Consolas,monospace;font-size:12px;color:var(--gold);margin-bottom:8px">
+            <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;color:var(--gold);margin-bottom:8px">
               <b>Projected EVs:</b> Dem ${consensusTally.demEv} · Toss-Up ${consensusTally.tossEv} · Rep ${consensusTally.repEv}${consensusTally.thirdEv ? ` · 3rd Party ${consensusTally.thirdEv}` : ''}
             </div>
           ` : `<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px"><b>Midterm Cycle:</b> Presidential inactive; Senate & House active.</div>`}
@@ -4021,7 +4022,7 @@ function forecastersMarkup() {
           <h3>${safe(outlets.cooked || 'The Cooked Political Report')}</h3>
           <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">“Serving cautious qualitative ratings straight from the beltway kitchen.”</p>
           ${isPresYear ? `
-            <div style="font-family:Consolas,monospace;font-size:12px;color:var(--gold);margin-bottom:8px">
+            <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;color:var(--gold);margin-bottom:8px">
               <b>Projected EVs:</b> Dem ${cookedTally.demEv} · Toss-Up ${cookedTally.tossEv} · Rep ${cookedTally.repEv}${cookedTally.thirdEv ? ` · 3rd Party ${cookedTally.thirdEv}` : ''}
             </div>
           ` : `<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px"><b>Midterm Cycle:</b> Presidential inactive; Senate & House active.</div>`}
@@ -4045,7 +4046,7 @@ function forecastersMarkup() {
           <h3>${safe(outlets.sallow || "Sallow's Crystal Ball")}</h3>
           <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">“Consulting the mystic crystal ball to pick winners without false precision.”</p>
           ${isPresYear ? `
-            <div style="font-family:Consolas,monospace;font-size:12px;color:var(--gold);margin-bottom:8px">
+            <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;color:var(--gold);margin-bottom:8px">
               <b>Projected EVs:</b> Dem ${sallowTally.demEv} · Toss-Up ${sallowTally.tossEv} · Rep ${sallowTally.repEv}${sallowTally.thirdEv ? ` · 3rd Party ${sallowTally.thirdEv}` : ''}
             </div>
           ` : `<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px"><b>Midterm Cycle:</b> Presidential inactive; Senate & House active.</div>`}
@@ -4069,7 +4070,7 @@ function forecastersMarkup() {
           <h3>${safe(outlets.inside || 'Upside Elections')}</h3>
           <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">“Candidate fundamentals and district mechanics tracked without sugar-coating.”</p>
           ${isPresYear ? `
-            <div style="font-family:Consolas,monospace;font-size:12px;color:var(--gold);margin-bottom:8px">
+            <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;color:var(--gold);margin-bottom:8px">
               <b>Projected EVs:</b> Dem ${insideTally.demEv} · Toss-Up ${insideTally.tossEv} · Rep ${insideTally.repEv}${insideTally.thirdEv ? ` · 3rd Party ${insideTally.thirdEv}` : ''}
             </div>
           ` : `<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px"><b>Midterm Cycle:</b> Presidential inactive; Senate & House active.</div>`}
@@ -4088,7 +4089,15 @@ function forecastersMarkup() {
       <!-- Interactive Forecast Projections Container -->
       ${(() => {
         const effectiveForecastChamber = (!isPresYear && forecastMapChamber === 'presidential') ? 'senate' : (forecastMapChamber || 'presidential');
-        const forecastMap = nationalMapSvg(effectiveForecastChamber, { forecaster: true, chamberClass: activeSenateRoman });
+        const isStateLegDropdownChamber = effectiveForecastChamber === 'stateHouse' || effectiveForecastChamber === 'stateSenate';
+        const forecastMap = isStateLegDropdownChamber
+          ? {
+              view: window.StatesOfficialsTables?.renderStateLegDistrictInspector
+                ? window.StatesOfficialsTables.renderStateLegDistrictInspector(game, effectiveForecastChamber === 'stateSenate' ? 'upper' : 'lower', { activeStateId: mapState })
+                : '<p class="quiet-note">State legislative projections unavailable.</p>',
+              legend: '',
+            }
+          : nationalMapSvg(effectiveForecastChamber, { forecaster: true, chamberClass: activeSenateRoman });
         const isPollingSource = forecasterMapSource === 'polling';
         const activeOutletData = forecasterMapSource === 'consensus'
           ? (game.forecasters?.consensus || {})
@@ -4175,9 +4184,9 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">Gubernatorial Projections (${activeGovStates.length} Races · ${game?.year || 2028})</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">Gubernatorial Projections (${activeGovStates.length} Races · ${game?.year || 2028})</h4>
                 </div>
-                <div style="font-family:Consolas,monospace;font-size:13px;color:var(--gold)">
+                <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold)">
                   <b>Projected Governors:</b> Dem ${demGov} · Toss-Up ${tossGov} · Rep ${repGov}${thirdGov ? ` · 3rd Party ${thirdGov}` : ''}
                 </div>
               </div>
@@ -4225,9 +4234,9 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:#7ee3d4">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">${safe(chamberHeadline)}</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">${safe(chamberHeadline)}</h4>
                 </div>
-                <div style="font-family:Consolas,monospace;font-size:13px;color:var(--gold)">
+                <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold)">
                   ${chamberMetric}
                 </div>
               </div>
@@ -4265,9 +4274,9 @@ function forecastersMarkup() {
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                   <div>
                     <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                    <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">${game?.year || 2028} Presidential Electoral Projection</h4>
+                    <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">${game?.year || 2028} Presidential Electoral Projection</h4>
                   </div>
-                  <div style="font-family:Consolas,monospace;font-size:13px;color:var(--gold)">
+                  <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold)">
                     <b>Projected EVs:</b> Dem ${demEv} · Toss-Up ${tossEv} · Rep ${repEv}
                   </div>
                 </div>
@@ -4299,7 +4308,7 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">U.S. Senate Projection (Class ${activeSenateRoman} · ${game?.year || 2028})</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">U.S. Senate Projection (Class ${activeSenateRoman} · ${game?.year || 2028})</h4>
                 </div>
               </div>
               ${forecasterMapSource === 'consensus' ? `
@@ -4330,7 +4339,7 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">U.S. House District Projections (435 Districts)</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">U.S. House District Projections (435 Districts)</h4>
                 </div>
               </div>
               ${forecasterMapSource === 'consensus' ? `
@@ -4365,9 +4374,9 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">State Legislature Control Projections (50 States)</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">State Legislature Control Projections (50 States)</h4>
                 </div>
-                <div style="font-family:Consolas,monospace;font-size:13px;color:var(--gold)">
+                <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold)">
                   <b>Projected Statehouses:</b> Dem-Led ${demLeg} · Split/Toss-Up ${tossLeg} · GOP-Led ${repLeg}${thirdLeg ? ` · 3rd Party ${thirdLeg}` : ''} · NE Nonpartisan
                 </div>
               </div>
@@ -4397,10 +4406,12 @@ function forecastersMarkup() {
                 <button type="button" data-forecast-map-chamber="governors" class="${effectiveForecastChamber === 'governors' ? 'selected' : ''}">Governors (${activeGovStates.length})</button>
                 <button type="button" data-forecast-map-chamber="house" class="${effectiveForecastChamber === 'house' ? 'selected' : ''}">U.S. House (435 Districts)</button>
                 <button type="button" data-forecast-map-chamber="stateLeg" class="${effectiveForecastChamber === 'stateLeg' ? 'selected' : ''}">State Legislatures (50 States)</button>
+                <button type="button" data-forecast-map-chamber="stateHouse" class="${effectiveForecastChamber === 'stateHouse' ? 'selected' : ''}">State House Projections</button>
+                <button type="button" data-forecast-map-chamber="stateSenate" class="${effectiveForecastChamber === 'stateSenate' ? 'selected' : ''}">State Senate Projections</button>
               </div>
             </div>
 
-            <div class="map-subtabs v08-pundit-selector-bar" style="margin-bottom:12px" aria-label="Forecaster Projection Model Switcher">
+            ${isStateLegDropdownChamber ? '' : `<div class="map-subtabs v08-pundit-selector-bar" style="margin-bottom:12px" aria-label="Forecaster Projection Model Switcher">
               <span style="font-size:12px;font-weight:700;color:var(--gold);display:flex;align-items:center;padding:0 6px">Projection Model:</span>
               <button type="button" data-forecaster-source="consensus" class="${forecasterMapSource === 'consensus' ? 'selected' : ''}">
                 Consensus Forecast
@@ -4417,9 +4428,9 @@ function forecastersMarkup() {
               <button type="button" data-forecaster-source="polling" class="${forecasterMapSource === 'polling' ? 'selected' : ''}">
                 Polling Average <small>(Live Sim)</small>
               </button>
-            </div>
+            </div>`}
 
-            ${forecastScoreboard}
+            ${isStateLegDropdownChamber ? '' : forecastScoreboard}
             ${forecastMap.view}
             ${forecastMap.legend}
           </section>
@@ -4428,7 +4439,7 @@ function forecastersMarkup() {
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:20px 0 10px">
         <div>
-          <b style="font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">Battleground Race Ratings Comparison · U.S. Senate Projection (Class ${activeSenateRoman})</b>
+          <b style="font-size:16px;font-family:'Spectral',Georgia,serif">Battleground Race Ratings Comparison · U.S. Senate Projection (Class ${activeSenateRoman})</b>
           <span style="display:block;font-size:12px;color:var(--muted)">Individual forecasters provide discrete ratings; Consensus blends them into fine-grained continuous tiers.</span>
         </div>
         <div class="v07-filter-tabs">
@@ -4557,7 +4568,7 @@ function electionHistoryMarkup() {
             return `
               <article class="v08-history-card">
                 <span class="v08-history-badge v08-badge-player">Simulated Cycle · ${cycle.year}</span>
-                <h3 style="margin:4px 0 6px;font-size:17px;font-family:'Iowan Old Style',Palatino,Georgia,serif">
+                <h3 style="margin:4px 0 6px;font-size:17px;font-family:'Spectral',Georgia,serif">
                   ${cycle.year} General Election · ${safe(winnerName)} (${winnerParty})
                 </h3>
                 <div class="v08-history-stats">
@@ -4586,7 +4597,7 @@ function electionHistoryMarkup() {
             return `
               <article class="v08-history-card ${cardCls}">
                 <span class="v08-history-badge ${badgeCls}">${badgeLabel}</span>
-                <h3 style="margin:4px 0 6px;font-size:17px;font-family:'Iowan Old Style',Palatino,Georgia,serif">
+                <h3 style="margin:4px 0 6px;font-size:17px;font-family:'Spectral',Georgia,serif">
                   ${safe(entry.label || `${entry.year} Election`)} · ${safe(entry.winnerName)}
                 </h3>
                 <div class="v08-history-stats">
@@ -4658,7 +4669,7 @@ function leaderDeploymentModalMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px">
           <div>
             <div class="eyebrow">Surrogate Deployment</div>
-            <h2 style="margin:2px 0;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:26px">Weekly National Leader Deployment Map</h2>
+            <h2 style="margin:2px 0;font-family:'Spectral',Georgia,serif;font-size:26px">Weekly National Leader Deployment Map</h2>
             <p style="margin:4px 0 0;color:var(--muted);font-size:13.5px">
               Deploy your active national party leaders to critical battleground states each week. Each surrogate deployment grants a flat <b>+1 boost to all races in the assigned state</b>.
             </p>
@@ -4675,7 +4686,7 @@ function leaderDeploymentModalMarkup() {
           <span><b>Lean Shading:</b> Blue = Dem Lean · Red = Rep Lean · Slate = Toss-Up</span>
         </div>
 
-        <h3 style="margin:16px 0 8px;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:18px">Active National Surrogates & Assignments</h3>
+        <h3 style="margin:16px 0 8px;font-family:'Spectral',Georgia,serif;font-size:18px">Active National Surrogates & Assignments</h3>
         <div class="v08-leaders-deploy-list">
           ${activeLeaders.map((leader) => {
             const assignedStateId = deployments[leader.id] || '';
@@ -5011,7 +5022,7 @@ function superPacsPanelMarkup() {
         <div class="section-heading">
           <div>
             <div class="eyebrow">Post-Citizens United Campaign Finance Regime</div>
-            <h3 style="margin:2px 0 4px;font-size:18px;font-family:'Iowan Old Style',Palatino,Georgia,serif">Super PACs Dissolved Nationwide</h3>
+            <h3 style="margin:2px 0 4px;font-size:18px;font-family:'Spectral',Georgia,serif">Super PACs Dissolved Nationwide</h3>
           </div>
           <span class="v09-pac-pool-pill" style="border-color:#059669;color:#6ee7b7">Grassroots & Public Matching Active</span>
         </div>
@@ -5028,7 +5039,7 @@ function superPacsPanelMarkup() {
         <div class="section-heading">
           <div>
             <div class="eyebrow">Independent & Grassroots Campaign</div>
-            <h3 style="margin:2px 0 4px;font-size:17px;font-family:'Iowan Old Style',Palatino,Georgia,serif">Grassroots Campaign Financing</h3>
+            <h3 style="margin:2px 0 4px;font-size:17px;font-family:'Spectral',Georgia,serif">Grassroots Campaign Financing</h3>
           </div>
         </div>
         <p style="margin:0;color:var(--text-muted);font-size:13px;line-height:1.5">
@@ -5114,7 +5125,7 @@ function campaignPollingMapMarkup() {
 
   const prevSource = forecasterMapSource;
   const prevSenateClass = senateMapClass;
-  forecasterMapSource = 'consensus';
+  forecasterMapSource = 'polling';
   senateMapClass = activeRoman;
 
   const effectiveTab = (!campaignPollingTab || (campaignPollingTab === 'presidential' && !isPresYear))
@@ -5124,10 +5135,83 @@ function campaignPollingMapMarkup() {
   if (effectiveTab === 'presidential' && isPresYear) mapMode = 'presidential';
   else if (effectiveTab === 'house') mapMode = 'house';
   else if (effectiveTab === 'governor') mapMode = 'governors';
-  else if (effectiveTab === 'stateLeg') mapMode = 'state-legislatures';
+  else if (effectiveTab === 'stateLeg') mapMode = 'stateLeg';
   else mapMode = 'senate';
 
-  const mapResult = nationalMapSvg(mapMode);
+  const mapResult = nationalMapSvg(mapMode, { forecaster: true, chamberClass: activeRoman });
+
+  // Live Polling & Projections readout for active chamber tab
+  const natPoll = nationalPoll(game) || {};
+  const pollParties = partyList(game).map((p) => {
+    const canonicalId = (p.id === 'player' && !p.custom) ? (p.baseTemplateId || 'people') : p.id;
+    const share = Number(natPoll[p.id] ?? natPoll[canonicalId] ?? 0);
+    return { id: p.id, canonicalId, name: p.name, color: p.color || '#8b5cf6', share };
+  }).filter((r) => r.share > 0).sort((a, b) => b.share - a.share);
+
+  let projectionSummary = '';
+  if (effectiveTab === 'presidential' && isPresYear) {
+    let dEv = 0, rEv = 0, tEv = 0, oEv = 0;
+    STATES.forEach((s) => {
+      const bd = getStatePollingBreakdown(s);
+      const ev = game?.federalReforms?.electoralVotesByState?.[s.id] ?? s.ev ?? 3;
+      if (bd.margin < 3.0) tEv += ev;
+      else if (bd.leader.canonicalId === 'people') dEv += ev;
+      else if (bd.leader.canonicalId === 'heritage') rEv += ev;
+      else oEv += ev;
+    });
+    projectionSummary = `<b>Projected EVs:</b> Dem ${dEv} · Close (&lt;3%) ${tEv} · Rep ${rEv}${oEv ? ` · 3rd Party ${oEv}` : ''}`;
+  } else if (effectiveTab === 'senate') {
+    const activeSenateList = game?.activeSenateRaces || (window.PartyChairEngine?.getActiveSenateRaces ? window.PartyChairEngine.getActiveSenateRaces(game, game?.year || 2028) : []);
+    let dLead = 0, rLead = 0, close = 0, oLead = 0;
+    activeSenateList.forEach((r) => {
+      const st = STATES.find((s) => s.id === (r.stateId || r.state));
+      if (!st) return;
+      const bd = getStatePollingBreakdown(st, null, `senate:${st.id}`);
+      if (bd.margin < 3.0) close += 1;
+      else if (bd.leader.canonicalId === 'people') dLead += 1;
+      else if (bd.leader.canonicalId === 'heritage') rLead += 1;
+      else oLead += 1;
+    });
+    projectionSummary = `<b>Class ${activeRoman} Senate Projections:</b> Dem ${dLead} · Close (&lt;3%) ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
+  } else if (effectiveTab === 'governor') {
+    const activeGovs = game?.activeGubernatorialStates || (window.PartyChairEngine?.getActiveGubernatorialStates ? window.PartyChairEngine.getActiveGubernatorialStates(game?.year || 2028) : []);
+    let dLead = 0, rLead = 0, close = 0, oLead = 0;
+    activeGovs.forEach((stId) => {
+      const st = STATES.find((s) => s.id === stId);
+      if (!st) return;
+      const bd = getStatePollingBreakdown(st, null, `governor:${stId}`);
+      if (bd.margin < 3.0) close += 1;
+      else if (bd.leader.canonicalId === 'people') dLead += 1;
+      else if (bd.leader.canonicalId === 'heritage') rLead += 1;
+      else oLead += 1;
+    });
+    projectionSummary = `<b>Governor Projections (${activeGovs.length} Races):</b> Dem ${dLead} · Close (&lt;3%) ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
+  } else if (effectiveTab === 'house') {
+    const activeHouseMap = (game?.currentHouseMap?.modelDistricts?.length ? game.currentHouseMap.modelDistricts : (game?.currentHouseMap?.districts?.length ? game.currentHouseMap.districts : null));
+    const houseDists = activeHouseMap || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
+    let dLead = 0, rLead = 0, close = 0, oLead = 0;
+    houseDists.forEach((d) => {
+      const stId = d.stateId || String(d.id || '').split('-')[0];
+      const st = STATES.find((s) => s.id === stId);
+      if (!st) return;
+      const bd = getStatePollingBreakdown(st, d, `house:${d.id}`);
+      if (bd.margin < 3.0) close += 1;
+      else if (bd.leader.canonicalId === 'people') dLead += 1;
+      else if (bd.leader.canonicalId === 'heritage') rLead += 1;
+      else oLead += 1;
+    });
+    projectionSummary = `<b>U.S. House Projections:</b> Dem ${dLead} · Close (&lt;3%) ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
+  } else if (effectiveTab === 'stateLeg') {
+    let dLead = 0, rLead = 0, close = 0, oLead = 0;
+    STATES.filter((s) => s.id !== 'DC' && s.id !== 'NE').forEach((st) => {
+      const bd = getStatePollingBreakdown(st, null, `state-leg:${st.id}`);
+      if (bd.margin < 3.0) close += 1;
+      else if (bd.leader.canonicalId === 'people') dLead += 1;
+      else if (bd.leader.canonicalId === 'heritage') rLead += 1;
+      else oLead += 1;
+    });
+    projectionSummary = `<b>State Legislature Projections:</b> Dem ${dLead} · Close (&lt;3%) ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
+  }
 
   forecasterMapSource = prevSource;
   senateMapClass = prevSenateClass;
@@ -5146,6 +5230,12 @@ function campaignPollingMapMarkup() {
           <button type="button" class="tab-btn ${effectiveTab === 'house' ? 'selected' : ''}" data-camp-poll-tab="house">House</button>
           <button type="button" class="tab-btn ${effectiveTab === 'governor' ? 'selected' : ''}" data-camp-poll-tab="governor">Governor</button>
           <button type="button" class="tab-btn ${effectiveTab === 'stateLeg' ? 'selected' : ''}" data-camp-poll-tab="stateLeg">State Legislature</button>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;margin-bottom:12px;background:#101924;border:1px solid var(--line);border-radius:8px;font-size:12.5px">
+        <div style="color:var(--gold);font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums">${projectionSummary}</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          ${pollParties.slice(0, 6).map((r) => `<span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${r.color};margin-right:4px"></i><b>${safe(r.name)}</b> ${r.share.toFixed(1)}%</span>`).join('')}
         </div>
       </div>
       <div class="v08-campaign-map-container" style="min-height:360px">
@@ -5178,7 +5268,7 @@ function commissionPollModalMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px">
           <div>
             <div class="eyebrow">Strategic Polling Operations · Campaign Month ${game?.campaign?.week || 1} of 5</div>
-            <h2 style="margin:2px 0;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:24px">Commission Battleground Race Poll</h2>
+            <h2 style="margin:2px 0;font-family:'Spectral',Georgia,serif;font-size:24px">Commission Battleground Race Poll</h2>
             <p style="margin:4px 0 0;color:var(--muted);font-size:13px">
               Direct field survey operations ($1.0M treasury) to uncover internal likely voter preference with ±3.5% margin of error.
             </p>
@@ -5242,7 +5332,7 @@ function commissionedPollsModalMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px">
           <div>
             <div class="eyebrow">Polling Archive · Campaign ${game?.year || 2028}</div>
-            <h2 style="margin:2px 0;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:24px">Commissioned Internal Surveys Archive</h2>
+            <h2 style="margin:2px 0;font-family:'Spectral',Georgia,serif;font-size:24px">Commissioned Internal Surveys Archive</h2>
             <p style="margin:4px 0 0;color:var(--muted);font-size:13px">
               Review historical survey tracking and top-line margins across battleground races polled by your campaign.
             </p>
@@ -5275,7 +5365,7 @@ function commissionedPollsModalMarkup() {
                   const pillColor = p.margin >= 0 ? '#4caf50' : '#f44336';
                   return `
                     <tr>
-                      <td><span style="font-family:Consolas,monospace;font-size:12px;background:#182534;padding:3px 7px;border-radius:4px">Month ${p.month}</span></td>
+                      <td><span style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;background:#182534;padding:3px 7px;border-radius:4px">Month ${p.month}</span></td>
                       <td><b>${safe(p.title || p.raceKey)}</b> <small style="display:block;color:var(--muted)">${safe(p.raceKey)}</small></td>
                       <td><b style="color:var(--gold);font-size:14px">${p.playerShare}%</b></td>
                       <td><span style="font-size:14px">${p.rivalShare}%</span></td>
@@ -5388,7 +5478,7 @@ function campaignDashboardMarkup() {
         : isOctoberSurpriseWeek && c.octoberSurpriseResolved && currentEvent
           ? `<section class="v08-october-surprise" style="border-color:#75c89a;background:linear-gradient(135deg,#13221a,#121a24);animation:none">
               <span class="v08-breaking-tag" style="background:#75c89a;color:#0e1713">OCTOBER SURPRISE RESOLVED</span>
-              <h3 style="margin:4px 0 6px;font-size:20px;font-family:'Iowan Old Style',Palatino,Georgia,serif">${safe(currentEvent.title)}</h3>
+              <h3 style="margin:4px 0 6px;font-size:20px;font-family:'Spectral',Georgia,serif">${safe(currentEvent.title)}</h3>
               <p style="margin:0;font-size:13.5px;color:var(--muted)">Strategic crisis response enacted and recorded in campaign history.</p>
             </section>`
         : currentEvent && !c.eventResolved
@@ -5396,7 +5486,7 @@ function campaignDashboardMarkup() {
               <div class="section-heading">
                 <div>
                   <div class="eyebrow">Campaign Event · Month ${week} of ${maxWeeks}</div>
-                  <h3 style="margin:2px 0 4px;font-size:20px;font-family:'Iowan Old Style',Palatino,Georgia,serif">${safe(currentEvent.title)}</h3>
+                  <h3 style="margin:2px 0 4px;font-size:20px;font-family:'Spectral',Georgia,serif">${safe(currentEvent.title)}</h3>
                 </div>
                 <span class="turnout-chip warning">Decision Required</span>
               </div>
@@ -5418,7 +5508,7 @@ function campaignDashboardMarkup() {
               <div class="section-heading">
                 <div>
                   <div class="eyebrow">Resolved Campaign Event · Month ${week}</div>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Iowan Old Style',Palatino,Georgia,serif">${safe(currentEvent.title)}</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">${safe(currentEvent.title)}</h4>
                 </div>
                 <span class="turnout-chip" style="background:#1b3829;color:#84db9f">Enacted ✓</span>
               </div>
@@ -5496,7 +5586,7 @@ function campaignDashboardMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
             <div class="eyebrow">Surrogate Deployment</div>
-            <h3 style="margin:2px 0;font-family:'Iowan Old Style',Palatino,Georgia,serif;font-size:20px">National Leader Deployment Command</h3>
+            <h3 style="margin:2px 0;font-family:'Spectral',Georgia,serif;font-size:20px">National Leader Deployment Command</h3>
             <p style="margin:4px 0 0;color:var(--muted);font-size:13px">
               Active surrogates provide a flat <b>+1 boost to all races</b> in their assigned state.
             </p>
@@ -5571,7 +5661,7 @@ function campaignDashboardMarkup() {
                     <small style="display:block;color:var(--accent);font-size:11px">(+${lift.toFixed(1)}% in polls)</small>
                   </td>
                   <td>
-                    <span style="font-family:Consolas,monospace;font-size:12px">${cand.happiness ?? 60}/100</span>
+                    <span style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px">${cand.happiness ?? 60}/100</span>
                     <div class="meter" style="width:70px;height:4px;margin-top:3px"><i style="width:${cand.happiness ?? 60}%;--meter:${(cand.happiness ?? 60) < 45 ? '#e8887e' : '#75c89a'}"></i></div>
                   </td>
                   <td>
@@ -5594,6 +5684,69 @@ function campaignDashboardMarkup() {
           `;
         })()}
       </section>
+
+      ${(() => {
+        const isMajor = isMajorParty(game, 'player');
+        const year = game.year || 2028;
+        const allChambers = window.PartyChairData?.getBicameralChambersForYear
+          ? window.PartyChairData.getBicameralChambersForYear(year)
+          : [];
+        const tierMatrix = window.PartyChairData?.SLATE_TIER_MATRIX || {};
+        const houseMap = game.contestedStateHouseSlates || {};
+        const senateMap = game.contestedStateSenateSlates || {};
+        const activeSlates = isMajor
+          ? allChambers.filter((ch) => ch.isOnCycle).map((ch) => {
+              const surgeKey = `${ch.stateId}:${ch.chamber === 'house' ? 'house' : (ch.stateId === 'NE' ? 'unicameral' : 'senate')}`;
+              return { ...ch, tier: 5, surged: Boolean(game.majorSlateSurges?.[surgeKey]) };
+            })
+          : allChambers.filter((ch) => {
+              if (!ch.isOnCycle) return false;
+              const t = Number((ch.chamber === 'house' ? houseMap[ch.stateId] : senateMap[ch.stateId]) || 0);
+              return t > 0;
+            }).map((ch) => ({
+              ...ch,
+              tier: Number((ch.chamber === 'house' ? houseMap[ch.stateId] : senateMap[ch.stateId]) || 0),
+              surged: false,
+            }));
+        return `
+          <section class="panel section-panel">
+            <div class="section-heading">
+              <div>
+                <div class="eyebrow">Locked-In State Legislative Slates (${year})</div>
+                <h2>State Legislative Slates</h2>
+              </div>
+              <span class="turnout-chip">${isMajor ? `${activeSlates.length} On-Cycle Chambers (Tier 5)` : `${activeSlates.length} Contested Chambers`}</span>
+            </div>
+            ${activeSlates.length ? `
+              <details>
+                <summary style="cursor:pointer;font-size:13px;color:var(--gold);font-weight:600">View Active State Legislative Slates (${activeSlates.length} chambers)</summary>
+                <div class="v165-chamber-grid" style="margin-top:12px">
+                  ${activeSlates.map((ch) => {
+                    const spec = tierMatrix[ch.tier] || { label: `Tier ${ch.tier}` };
+                    const shiftLabel = isMajor
+                      ? (ch.surged ? '+0.1% voter shift locked' : 'Automatic Tier 5')
+                      : `+${(ch.tier * 0.1).toFixed(1)}% state voters locked`;
+                    return `
+                      <div class="v165-chamber-card is-active">
+                        <div class="v165-chamber-head">
+                          <div>
+                            <b>${safe(ch.label)}</b>
+                            <small>${ch.seatsUp} of ${ch.totalSeats} seats up in ${year}</small>
+                          </div>
+                          <span class="v14-slate-status v14-slate-contested">Tier ${ch.tier} / 5</span>
+                        </div>
+                        <div class="v165-yield-row">
+                          <small>${safe(spec.label)} · ${shiftLabel}</small>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </details>
+            ` : `<p class="quiet-note">No state legislative slates were locked in during recruitment for ${year}.</p>`}
+          </section>
+        `;
+      })()}
 
       ${superPacsPanelMarkup()}
 
@@ -7208,7 +7361,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 0.19.4.1 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 0.19.4.10 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -7439,9 +7592,10 @@ function statesTabMarkup() {
     mapState = filteredStates[0].id;
   }
   const activeState = STATES.find((s) => s.id === mapState) || filteredStates[0] || STATES[0];
-  const activeRegions = stateOverlappingRegions(activeState.id);
-  const support = supportByState(game, activeState);
-  const presMargin = presidentialStateMargin(game, activeState.id);
+  const _isTableSubview = stateSubview !== 'directory';
+  const activeRegions = _isTableSubview ? [] : stateOverlappingRegions(activeState.id);
+  const support = _isTableSubview ? {} : supportByState(game, activeState);
+  const presMargin = _isTableSubview ? 0 : presidentialStateMargin(game, activeState.id);
   const stateLeg = game.stateLegislatures?.[activeState.id] || ['heritage', 'heritage'];
   const billEligible = V07 ? V07.canIntroduceBillInState(game, activeState.id, identity) : false;
   const seatBreakdown = game.stateHouseSeatCounts?.[activeState.id] || {};
@@ -7570,7 +7724,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
       ${stateSubview === 'registration'
         ? renderStateVoterRegistrationTable(game)
         : (['statewide-offices', 'senate-seats', 'house-seats', 'state-house-seats', 'state-senate-seats'].includes(stateSubview) && window.StatesOfficialsTables?.renderSubview)
-          ? window.StatesOfficialsTables.renderSubview(stateSubview, game, { activeStateId: activeState.id, senators: allUniversalSenateSeats() })
+          ? window.StatesOfficialsTables.renderSubview(stateSubview, game, { activeStateId: activeState.id, senators: stateSubview === 'senate-seats' ? allUniversalSenateSeats() : [] })
           : `
       <div class="v07-filter-tabs">
         ${filterRegions.map((reg) => `<button type="button" data-state-region="${safe(reg)}" class="${stateRegionFilter === reg ? 'selected' : ''}">${safe(reg)}</button>`).join('')}
@@ -8025,9 +8179,15 @@ function step1LeadershipAndBylawsMarkup() {
           <!-- 1. National Convention Keynote Speaker -->
           <div class="action-card v07-keynote-card">
             <div class="action-head"><i>★</i><b>National Convention Keynote Speaker</b><span>Free · 1x Cycle</span></div>
-            <p>${currentKeynote
-              ? `Keynote Delivered by <b>${safe(currentKeynote.name)}</b> (+25 Fame, +8 faction confidence, +2.0 turnout in ${(game.keynoteRegions || []).join(', ')}).`
-              : `Select 1 appointed Party Leader for +25 Fame, +8 faction confidence, and +2.0 turnout across their home overlapping region.`}</p>
+            <p>${(() => {
+              const isMajorKeynote = window.PartyChairEngine?.isMajorParty
+                ? window.PartyChairEngine.isMajorParty(game, 'player')
+                : ['people', 'heritage'].includes(game.player?.baseTemplateId);
+              const fameBit = isMajorKeynote ? '+25 Fame, ' : '';
+              return currentKeynote
+                ? `Keynote Delivered by <b>${safe(currentKeynote.name)}</b> (${fameBit}+8 faction confidence, +2.0 turnout in ${(game.keynoteRegions || []).join(', ')}).`
+                : `Select 1 appointed Party Leader for ${fameBit}+8 faction confidence, and +2.0 turnout across their home overlapping region.`;
+            })()}</p>
             <div class="inline-controls">
               ${keynotePool.length ? `
                 <select id="keynote-speaker-2" data-dup-id="keynote-speaker">
@@ -8510,8 +8670,8 @@ function factionsTabMarkup() {
               <tr>
                 <td><b>${safe(f.name)}</b></td>
                 <td><small class="v15-mini-tag">${f.type === 'racial' ? 'Racial' : 'Ideology'}</small></td>
-                <td style="text-align:right;font-family:monospace;font-weight:600">${f.voters.toLocaleString()}</td>
-                <td style="text-align:right;font-family:monospace;color:var(--muted)">${f.pct}%</td>
+                <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-weight:600">${f.voters.toLocaleString()}</td>
+                <td style="text-align:right;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;color:var(--muted)">${f.pct}%</td>
               </tr>
             `).join('')}
           </tbody>
@@ -8724,7 +8884,7 @@ function summitModalMarkup() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px">
           <div>
             <div class="eyebrow" style="color:var(--gold)">Coalition Summit & Negotiation · Organizing Phase</div>
-            <h2 id="summit-dialog-title" style="font-family:'Iowan Old Style',Palatino,Georgia,serif;color:hsl(42, 25%, 92%);font-size:24px;margin:4px 0 6px">${safe(f.name)}</h2>
+            <h2 id="summit-dialog-title" style="font-family:'Spectral',Georgia,serif;color:hsl(42, 25%, 92%);font-size:24px;margin:4px 0 6px">${safe(f.name)}</h2>
             <div style="font-size:12.5px;color:var(--text-muted)">${f.type === 'racial' ? 'Racial Demographic' : 'Ideological Wing'} · <b>${natVoters.toLocaleString()}</b> voters (${(natVoters / 1_000_000).toFixed(2)}M) · Tier: <b style="text-transform:uppercase;color:#38bdf8">${demands.tier}</b></div>
           </div>
           <button type="button" class="button button-gold" data-close-summit="true">✕</button>
@@ -9991,7 +10151,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 0.19.4.1</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 0.19.4.10</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${game.organizingActionsRemaining ?? 20} recruitment actions remaining before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -10062,7 +10222,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V0.19.4.1</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V0.19.4.10</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -10621,7 +10781,8 @@ function renderElectionNightScreen() {
     ? (game.statewideOfficesHistory?.[game.year] || (window.ElectionNightEngine?.resolveStatewideOffices ? window.ElectionNightEngine.resolveStatewideOffices(game, game.year).results : []))
     : [];
   const activeTabRaces = snapshot.theCountRaces.filter((r) => r.raceKind === activeTab);
-  const theCountMarkup = activeTabRaces.length > 0 ? activeTabRaces.map((r) => {
+  const visibleTabRaces = activeTabRaces.length > 60 ? activeTabRaces.slice(0, 60) : activeTabRaces;
+  const theCountMarkup = visibleTabRaces.length > 0 ? visibleTabRaces.map((r) => {
     const isCalled = r.isCalled;
     const leaderColor = getElectionPartyColor(r.liveLeader);
     const leaderShort = getElectionPartyShort(r.liveLeader);
@@ -10955,9 +11116,8 @@ function bindElectionNightControls() {
   });
 
   document.querySelector('#desk-btn-complete')?.addEventListener('click', () => {
-    dispatchAction('election-night-complete');
     stopElectionNightPlayback();
-    if (game && typeof saveGame === 'function') saveGame(game);
+    dispatchAction('election-night-complete');
     render();
   });
 }
@@ -12583,14 +12743,24 @@ function bind() {
   }));
 
   // Campaign Phase: Advance Week & October Surprise (REQ-39 & REQ-41)
-  document.querySelector('#advance-campaign-week')?.addEventListener('click', () => {
+  document.querySelector('#advance-campaign-week')?.addEventListener('click', (ev) => {
     // [v0.18.5 CAMPAIGN-EVENTS] Must-resolve gate for pending Breaking News event
     if (game?.campaignEvents?.pendingEvent && !game.campaignEvents.pendingEvent.resolved) { render(); return; }
+    const btn = ev?.currentTarget || document.querySelector('#advance-campaign-week');
+    if (btn?.disabled) return;
     if (window.PartyChairEngine?.advanceCampaignWeek) {
-      game = window.PartyChairEngine.advanceCampaignWeek(game);
-      if (V07 && game) game = V07.hydrateV07GameState(game);
-      if (game && typeof saveGame === 'function') saveGame(game);
-      render();
+      if (btn) btn.disabled = true;
+      setTimeout(() => {
+        try {
+          game = window.PartyChairEngine.advanceCampaignWeek(game);
+          if (V07 && game) game = V07.hydrateV07GameState(game);
+          if (game && typeof saveGame === 'function') saveGame(game);
+          render();
+        } catch (err) {
+          console.error('[PartyChair] Error advancing campaign week:', err);
+          if (btn) btn.disabled = false;
+        }
+      }, 16);
     }
   });
   document.querySelectorAll('[data-campaign-event-choice]').forEach((btn) => btn.addEventListener('click', () => {

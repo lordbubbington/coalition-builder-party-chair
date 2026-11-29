@@ -462,17 +462,6 @@
       }
       const sameOrder = uniqueValid.every((st, idx) => st === prevRules.earlyStates[idx]);
       if (!sameOrder) {
-        const curTreasury = Number(next.treasury ?? 0);
-        const curActions = Number(next.organizingActionsRemaining ?? next.actionsLeft ?? 0);
-        if (curTreasury < 2.0) {
-          return { ...next, error: 'Swapping early kickoff states requires $2.0M treasury.' };
-        }
-        if (curActions < 1) {
-          return { ...next, error: 'Swapping early kickoff states requires 1 Organizing Action.' };
-        }
-        next.treasury = round(curTreasury - 2.0, 2);
-        if (next.organizingActionsRemaining !== undefined) next.organizingActionsRemaining = Math.max(0, curActions - 1);
-        if (next.actionsLeft !== undefined) next.actionsLeft = Math.max(0, Number(next.actionsLeft) - 1);
         updatedRules.earlyStates = uniqueValid;
         updatedRules.earlyStatesSwappedYear = next.year || 2030;
 
@@ -1355,7 +1344,7 @@
               <select id="cps-early-swap-out" class="input" style="width:auto" ${disabledAttr}>${swapOutOptions}</select>
               <span style="font-size:12px">with</span>
               <select id="cps-early-swap-in" class="input" style="width:auto" ${disabledAttr}>${swapInOptions}</select>
-              <button type="button" class="button button-small" id="cps-swap-early-btn" ${disabledAttr}>Swap Kickoff State ($2M + 1 Act)</button>
+              <button type="button" class="button button-small" id="cps-swap-early-btn" ${disabledAttr}>Swap Kickoff State (Free)</button>
             </div>
           </div>
           <button type="button" class="button button-gold button-small" id="cps-save-rules-btn" ${disabledAttr}>Save Primary Rules</button>

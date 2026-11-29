@@ -118,7 +118,7 @@
 
     const activeSenate = game.activeSenateRaces || data.VERSION_01_SENATE_RACES || [];
     const activeGovs = game.activeGubernatorialStates || data.VERSION_01_GUBERNATORIAL_ELECTIONS || [];
-    const houseDistricts = data.VERSION_01_HOUSE_DISTRICTS || [];
+    const houseDistricts = (Array.isArray(game.currentHouseMap?.modelDistricts) && game.currentHouseMap.modelDistricts.length) ? game.currentHouseMap.modelDistricts : (data.VERSION_01_HOUSE_DISTRICTS || []);
     const seoRegistry = data.STATEWIDE_OFFICES_REGISTRY || [];
     const isSeoOnCycle = typeof data.isStatewideOfficeOnCycle === 'function'
       ? data.isStatewideOfficeOnCycle
@@ -203,6 +203,7 @@
       primaryFields: nextPrimaryFields,
       ballotAccess: nextBallotAccess,
       contestedStatewideOffices: nextContestedStatewide,
+      autoCandidatesGeneratedYear: year,
     };
   }
 
