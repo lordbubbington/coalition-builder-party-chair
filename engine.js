@@ -705,6 +705,76 @@ function petitionBallotAccess(game, payload = {}) {
 }
 
 // [v0.18.9 STAGE 1 FIX #2] Check if party holds ANY office in a state (Minor Statewide, State Leg, House, Senate, Governor)
+// [v0.19.7.2 PERF] WeakMap indexes for O(1) office-holder & state lookups
+const _repsByStatePartyCache = new WeakMap();
+const _sittingByStatePartyCache = new WeakMap();
+const _vmStatesByIdCache = new WeakMap();
+let _statesByIdMapCache = null;
+
+function getStateByIdFast(stateId) {
+  if (!_statesByIdMapCache && typeof STATES !== 'undefined' && Array.isArray(STATES)) {
+    _statesByIdMapCache = new Map();
+    for (let i = 0; i < STATES.length; i++) {
+      const s = STATES[i];
+      if (s && s.id) _statesByIdMapCache.set(s.id, s);
+    }
+  }
+  return _statesByIdMapCache ? _statesByIdMapCache.get(stateId) : null;
+}
+
+function getVoterModelStateFast(game, stateId) {
+  const states = game?.voterModel?.states;
+  if (!Array.isArray(states) || !stateId) return null;
+  let entry = _vmStatesByIdCache.get(states);
+  if (!entry || entry.len !== states.length) {
+    const map = new Map();
+    for (let i = 0; i < states.length; i++) {
+      const s = states[i];
+      if (!s) continue;
+      const id = s.stateId || s.id;
+      if (id && !map.has(id)) map.set(id, s);
+    }
+    entry = { len: states.length, map };
+    _vmStatesByIdCache.set(states, entry);
+  }
+  return entry.map.get(stateId) || null;
+}
+
+function getMemberStatePartyIndex(arr, cache, isSitting) {
+  let entry = cache.get(arr);
+  if (!entry || entry.len !== arr.length) {
+    const byState = new Map();
+    const addKey = (st, p) => {
+      if (!st || !p) return;
+      let set = byState.get(st);
+      if (!set) {
+        set = new Set();
+        byState.set(st, set);
+      }
+      set.add(p);
+    };
+    for (let i = 0; i < arr.length; i++) {
+      const m = arr[i];
+      if (!m || m.vacant) continue;
+      const p = isSitting ? (m.party || m.partyId || m.caucus) : (m.partyId || m.party);
+      if (!p) continue;
+      if (m.stateId) addKey(m.stateId, p);
+      if (m.state && m.state !== m.stateId) addKey(m.state, p);
+      if (m.districtId) {
+        const dStr = String(m.districtId);
+        const dash = dStr.indexOf('-');
+        if (dash > 0) {
+          const pref = dStr.slice(0, dash);
+          if (pref !== m.stateId && pref !== m.state) addKey(pref, p);
+        }
+      }
+    }
+    entry = { len: arr.length, byState };
+    cache.set(arr, entry);
+  }
+  return entry.byState;
+}
+
 function partyHoldsAnyOfficeInState(game, partyId, stateId) {
   if (!game || !partyId || !stateId) return false;
   const isPlayerArg = partyId === 'player' || (game.player && (partyId === game.player.id || partyId === game.player.baseTemplateId));
@@ -723,16 +793,36 @@ function partyHoldsAnyOfficeInState(game, partyId, stateId) {
   const legs = game.stateLegislatures?.[stateId];
   if (Array.isArray(legs) && legs.some((c) => matchesParty(c))) return true;
   const shRow = game.stateHouseSeatCounts?.[stateId];
-  if (shRow && Object.entries(shRow).some(([k, v]) => k !== 'total' && k !== 'slateShares' && matchesParty(k) && Number(v || 0) > 0)) return true;
-  const ssRow = game.stateSenateSeatCounts?.[stateId];
-  if (ssRow && Object.entries(ssRow).some(([k, v]) => k !== 'total' && k !== 'slateShares' && matchesParty(k) && Number(v || 0) > 0)) return true;
-  // 3. U.S. House representatives
-  if (Array.isArray(game.representatives) && game.representatives.some((r) => r && !r.vacant && (r.stateId === stateId || r.state === stateId || String(r.districtId || '').startsWith(`${stateId}-`)) && matchesParty(r.partyId || r.party))) {
-    return true;
+  if (shRow) {
+    for (const k in shRow) {
+      if (k !== 'total' && k !== 'slateShares' && matchesParty(k) && Number(shRow[k] || 0) > 0) return true;
+    }
   }
-  // 4. Sitting Members (House, Senate, Governor, Minor Statewide Executive, State Leg)
-  if (Array.isArray(game.sittingMembers) && game.sittingMembers.some((m) => m && !m.vacant && (m.stateId === stateId || m.state === stateId || String(m.districtId || '').startsWith(`${stateId}-`)) && matchesParty(m.party || m.partyId || m.caucus))) {
-    return true;
+  const ssRow = game.stateSenateSeatCounts?.[stateId];
+  if (ssRow) {
+    for (const k in ssRow) {
+      if (k !== 'total' && k !== 'slateShares' && matchesParty(k) && Number(ssRow[k] || 0) > 0) return true;
+    }
+  }
+  const checkSet = (partySet) => {
+    if (!partySet) return false;
+    if (partySet.has(resolved) || partySet.has(partyId)) return true;
+    if (isPlayerArg) {
+      if (partySet.has('player')) return true;
+      if (game.player?.id && partySet.has(game.player.id)) return true;
+      if (!game.player?.custom && game.player?.baseTemplateId && partySet.has(game.player.baseTemplateId)) return true;
+    }
+    return false;
+  };
+  // 3. U.S. House representatives (O(1) indexed lookup)
+  if (Array.isArray(game.representatives) && game.representatives.length > 0) {
+    const repIndex = getMemberStatePartyIndex(game.representatives, _repsByStatePartyCache, false);
+    if (checkSet(repIndex.get(stateId))) return true;
+  }
+  // 4. Sitting Members (House, Senate, Governor, Minor Statewide Executive, State Leg — O(1) indexed lookup)
+  if (Array.isArray(game.sittingMembers) && game.sittingMembers.length > 0) {
+    const smIndex = getMemberStatePartyIndex(game.sittingMembers, _sittingByStatePartyCache, true);
+    if (checkSet(smIndex.get(stateId))) return true;
   }
   return false;
 }
@@ -901,9 +991,7 @@ function partyHasStateFoothold(game, partyId, stateId) {
   if (isPlayerParty && Number(game.stateChapters?.[stateId] || 0) >= 3) return true;
   if (!isPlayerParty && Number(game.stateOrganizations?.[stateId]?.[resolved]?.chapters || 0) >= 3) return true;
 
-  const vmSt = Array.isArray(game.voterModel?.states)
-    ? game.voterModel.states.find((s) => (s.stateId || s.id) === stateId)
-    : null;
+  const vmSt = getVoterModelStateFast(game, stateId);
   if (vmSt?.affiliations) {
     const aff = vmSt.affiliations;
     const keys = ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist', 'other', 'player'];
@@ -11252,7 +11340,7 @@ function supportByState(game, state, options = {}) {
       return legShares;
     }
   }
-  const stateObj = STATES.find((s) => s.id === stateId) || state;
+  const stateObj = getStateByIdFast(stateId) || state;
   const stateRegions = stateObj.regions || (window.PartyChairV07 ? window.PartyChairV07.regionsForState(stateId, stateObj.region) : [stateObj.region]);
   const stateOrg = game.stateOrganizations?.[stateId]?.[player.custom ? 'player' : player.baseTemplateId];
   const playerStateChapters = game.stateChapters?.[stateId] ?? stateOrg?.chapters ?? org.chapters[state.region] ?? 0;
@@ -11261,9 +11349,7 @@ function supportByState(game, state, options = {}) {
   const moraleLift = (Object.values(game.factionStandings).reduce((a, b) => a + b, 0) / Math.max(1, Object.keys(game.factionStandings).length) - 55) * 0.035;
   const rivals = game.rivals;
   const parties = [player, ...rivals];
-  const vmStateSup = Array.isArray(game?.voterModel?.states)
-    ? game.voterModel.states.find((x) => (x.stateId || x.id) === stateId)
-    : null;
+  const vmStateSup = getVoterModelStateFast(game, stateId);
   const vmAffSup = vmStateSup?.affiliations || null;
   const vmKnownKeysSup = ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist', 'other', 'player'];
   const vmTotalAffSup = vmAffSup
@@ -11332,9 +11418,13 @@ function supportByState(game, state, options = {}) {
     const regionalPriorityLift = matchingPriorities * 1.4;
 
     // State-targeted policy bills (+4.5 support in target state)
-    const stateBillLift = sameAsPlayer
-      ? (game.passedBills || []).filter((b) => b.stateId === stateId).reduce((sum, b) => sum + (b.boost || 4.5), 0)
-      : 0;
+    let stateBillLift = 0;
+    if (sameAsPlayer && Array.isArray(game.passedBills) && game.passedBills.length > 0) {
+      for (let bi = 0; bi < game.passedBills.length; bi++) {
+        const b = game.passedBills[bi];
+        if (b && b.stateId === stateId) stateBillLift += (b.boost || 4.5);
+      }
+    }
 
     // Leadership role passive support bonuses
     const roles = game.leadershipRoles?.[sameAsPlayer ? 'player' : party.id] || {};

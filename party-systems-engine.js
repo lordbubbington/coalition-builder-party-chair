@@ -137,7 +137,9 @@
     if (ERA_PLUGINS.has(eraId)) return ERA_PLUGINS.get(eraId);
     const meta = getEraMetadata(eraId);
     if (!meta) return null;
-    return buildDefaultPluginHooks(meta);
+    const built = buildDefaultPluginHooks(meta);
+    ERA_PLUGINS.set(eraId, built);
+    return built;
   }
 
   function getActiveEraPlugin(game) {

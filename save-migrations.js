@@ -169,9 +169,9 @@
     return next;
   }
 
-  function migrateV016ToV0182(raw) {
+  function migrateV016ToV0182(raw, inPlace = false) {
     if (!isPlainObject(raw)) return raw;
-    const out = cloneSafe(raw);
+    const out = inPlace ? raw : cloneSafe(raw);
 
     // Bridge legacy partyChairGame.save.v16.2 envelope / field names
     if (out.saveKey === 'partyChairGame.save.v16.2' || out._legacyKey === 'partyChairGame.save.v16.2') {
@@ -237,9 +237,9 @@
     return mapObj;
   }
 
-  function migrateV0182ToV0183(raw) {
+  function migrateV0182ToV0183(raw, inPlace = false) {
     if (!isPlainObject(raw)) return raw;
-    const out = cloneSafe(raw);
+    const out = inPlace ? raw : cloneSafe(raw);
 
     // Fix 'custom' vs 'player' party IDs across player, maps, rosters, voterModel
     const isCustom = Boolean(out.player?.custom || out.player?.baseTemplateId === 'custom' || out.player?.id === 'custom');
@@ -341,9 +341,9 @@
   // STEP 3: v0.18.3 -> v0.18.4+
   // Safely backfills all v0.18.4+ subsystems WITHOUT clobbering existing values.
   // --------------------------------------------------------------------------
-  function migrateV0183ToV0184(raw) {
+  function migrateV0183ToV0184(raw, inPlace = false) {
     if (!isPlainObject(raw)) return raw;
-    const out = cloneSafe(raw);
+    const out = inPlace ? raw : cloneSafe(raw);
     const ms = global.MediaShocksSystem || null;
 
     // 1. mediaEcosystem
@@ -412,9 +412,9 @@
   // --------------------------------------------------------------------------
   // MIGRATION: v8 -> v9 (v0.18.8 CAUCUS & DYNAMIC FACTION HOOK)
   // --------------------------------------------------------------------------
-  function migrateV8ToV9(game) {
+  function migrateV8ToV9(game, inPlace = false) {
     if (!isPlainObject(game)) return game;
-    const out = cloneSafe(game);
+    const out = inPlace ? game : cloneSafe(game);
 
     // 1. usedFactionNames deduplication pool
     if (!Array.isArray(out.usedFactionNames)) {
@@ -472,9 +472,9 @@
   // --------------------------------------------------------------------------
   // CORRUPTION & SANITY GUARDRAILS: validateAndRepairSave(game)
   // --------------------------------------------------------------------------
-  function validateAndRepairSave(game) {
+  function validateAndRepairSave(game, inPlace = false) {
     if (!isPlainObject(game)) return game;
-    const out = cloneSafe(game);
+    const out = inPlace ? game : cloneSafe(game);
     const pKey = resolvePlayerPartyKey(out);
 
     // 1. Repair missing/NaN treasury
@@ -596,13 +596,14 @@
   // --------------------------------------------------------------------------
   // MASTER MIGRATION PIPELINE (IDEMPOTENT)
   // --------------------------------------------------------------------------
-  function migrateSaveObject(raw) {
+  function migrateSaveObject(raw, options = {}) {
     if (!isPlainObject(raw)) return raw;
-    let state = migrateV016ToV0182(raw);
-    state = migrateV0182ToV0183(state);
-    state = migrateV0183ToV0184(state);
-    state = migrateV8ToV9(state);
-    state = validateAndRepairSave(state);
+    let state = options?.inPlace ? raw : cloneSafe(raw);
+    state = migrateV016ToV0182(state, true);
+    state = migrateV0182ToV0183(state, true);
+    state = migrateV0183ToV0184(state, true);
+    state = migrateV8ToV9(state, true);
+    state = validateAndRepairSave(state, true);
     return state;
   }
 
