@@ -590,7 +590,7 @@
     // [PERF-STRESS-FIX] B3-02: do not enter off-cycle interlude if party has already collapsed
     if (!game || typeof game !== 'object' || game.gameOver) return game;
     const fromYear = Number(game.year || 2028);
-    const resolvedOddYear = Number.isFinite(Number(oddYear)) ? Number(oddYear) : (fromYear + 1);
+    const resolvedOddYear = (oddYear != null && Number.isFinite(Number(oddYear)) && Number(oddYear) > 0) ? Number(oddYear) : (fromYear + 1);
     const nextFederalYear = fromYear + 2;
 
     // Section 4.2 Future-Proofing Hook: honor TimeEngine.getOddYearRaces if non-empty
@@ -634,6 +634,7 @@
       ...baseWithRewards,
       phase: 'off-cycle-interlude',
       activeAutopsyModal: false,
+      ...(baseWithRewards.redistrictingWarRoom ? { redistrictingWarRoom: { ...baseWithRewards.redistrictingWarRoom, active: false } } : {}),
       offCycle,
       lastNote: `${resolvedOddYear} Off-Cycle Interlude begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
     };
@@ -935,9 +936,16 @@
     const playerPid = resolvePlayerPartyId(game);
     const rivalPid = resolvePrimaryRivalId(game);
     const cashCost = getActionCashCost(game, actionId, playerPid);
-    const check = checkActionBudgetAndPosture(game, 'election', cashCost);
-    if (!check.ok) {
-      return { ...game, lastNote: check.reason };
+    const isFreeActionBlitz = actionId === 'oc-ad-blitz';
+    if (isFreeActionBlitz) {
+      if (cashCost > 0 && Number(game.treasury || 0) + 1e-6 < cashCost) {
+        return { ...game, lastNote: `Insufficient treasury (need $${cashCost.toFixed(1)}M).` };
+      }
+    } else {
+      const check = checkActionBudgetAndPosture(game, 'election', cashCost);
+      if (!check.ok) {
+        return { ...game, lastNote: check.reason };
+      }
     }
 
     const oc = game.offCycle;
@@ -951,19 +959,18 @@
     let note = '';
 
     if (actionId === 'oc-ad-blitz') {
-      const baseLift = (race.adBuys || 0) === 0 ? 2.2 : 1.1;
+      const priorBuys = Number(race.adBuys || 0);
+      const baseLift = priorBuys === 0 ? 2.2 : priorBuys === 1 ? 1.1 : priorBuys === 2 ? 0.5 : priorBuys === 3 ? 0.3 : 0.1;
       const ms = getMediaSystem();
-      const mediaMult = ms?.getAdPersuasionMultiplier ? Number(ms.getAdPersuasionMultiplier(game, playerPid, rivalPid) || 1.0) : 1.0;
+      const mediaMult = (priorBuys < 2 && ms?.getAdPersuasionMultiplier) ? Number(ms.getAdPersuasionMultiplier(game, playerPid, rivalPid) || 1.0) : 1.0;
       const effectiveLift = round(baseLift * mediaMult, 2);
-      race.adBuys = (race.adBuys || 0) + 1;
+      race.adBuys = priorBuys + 1;
       race.playerLift = round((race.playerLift || 0) + effectiveLift, 2);
-      note = `Special-Election Ad Blitz #${race.adBuys} in ${race.title} (+${effectiveLift.toFixed(2)}% lift, -$${cashCost.toFixed(2)}M).`;
+      note = `Special-Election Ad Blitz #${race.adBuys} in ${race.title} (+${effectiveLift.toFixed(2)}% lift, 0 actions, -$${cashCost.toFixed(2)}M).`;
     } else if (actionId === 'oc-turnout-surge') {
-      const chapters = getStateChaptersCount(game, race.stateId, playerPid);
-      const chapterBonus = chapters >= 2 ? 0.4 : 0;
-      const lift = round(1.6 + chapterBonus, 2);
+      const lift = 1.6;
       race.playerLift = round((race.playerLift || 0) + lift, 2);
-      note = `Grassroots Turnout Surge in ${race.title} (+${lift.toFixed(2)}% turnout lift${chapterBonus > 0 ? ' incl. +0.4% chapter bonus' : ''}).`;
+      note = `Grassroots Turnout Surge in ${race.title} (+${lift.toFixed(2)}% turnout lift).`;
     } else if (actionId === 'oc-deploy-surrogate') {
       if (race.surrogateUsed) {
         return { ...game, lastNote: `A national surrogate is already deployed to ${race.title}.` };
@@ -1011,8 +1018,8 @@
       offCycle: {
         ...oc,
         posture: effectivePosture,
-        actionsRemaining: oc.actionsRemaining - 1,
-        electionActionsSpent: (oc.electionActionsSpent || 0) + 1,
+        actionsRemaining: isFreeActionBlitz ? oc.actionsRemaining : (oc.actionsRemaining - 1),
+        electionActionsSpent: isFreeActionBlitz ? (oc.electionActionsSpent || 0) : ((oc.electionActionsSpent || 0) + 1),
         races: nextRaces,
         actionLog: [...(oc.actionLog || []), { actor: playerPid, actionId, raceId: race.id, cost: cashCost, note }],
       },
@@ -1147,7 +1154,147 @@
   // Section 3.4: Race Resolution, Bellwether Math & Live State Updates
   // --------------------------------------------------------------------------
 
+  function evaluateOffCycleStateLeg(game, race, rivalPostureEdge = 0, playerPostureEdge = 0, options = {}) {
+    const eng = getEngine();
+    const stateId = race.stateId;
+    const playerPid = resolvePlayerPartyId(game);
+    const netLift = Number(race.playerLift || 0) - Math.min(4.5, Number(race.rivalLift || 0)) + Number(playerPostureEdge || 0) - Number(rivalPostureEdge || 0);
+    const prevBoosts = game?.campaign?.generalPersuasionStateBoosts || {};
+    const gameWithBoost = {
+      ...game,
+      campaign: {
+        ...(game.campaign || {}),
+        generalPersuasionStateBoosts: {
+          ...prevBoosts,
+          [stateId]: Number(prevBoosts[stateId] || 0) + netLift,
+        },
+      },
+    };
+    const computeShares = eng?.computeStateLegislatureVoteShares;
+    const lowerShares = typeof computeShares === 'function'
+      ? (computeShares(gameWithBoost, stateId, { chamber: 'lower' }) || { people: 50, heritage: 50 })
+      : { people: 50, heritage: 50 };
+    const upperShares = typeof computeShares === 'function'
+      ? (computeShares(gameWithBoost, stateId, { chamber: 'upper' }) || { people: 50, heritage: 50 })
+      : { people: 50, heritage: 50 };
+
+    const topPartyOf = (sh) => {
+      const sorted = Object.entries(sh || {}).filter(([, v]) => Number(v) > 0).sort((a, b) => Number(b[1]) - Number(a[1]));
+      return sorted[0]?.[0] || 'people';
+    };
+    const provisionalLower = topPartyOf(lowerShares);
+    const provisionalUpper = topPartyOf(upperShares);
+    const curLegMap = game?.stateLegislatures || {};
+    const targetLegMap = { ...curLegMap, [stateId]: [provisionalLower, provisionalUpper] };
+
+    const nextHouseAll = typeof eng?.reallocateStateHouseSeatCounts === 'function'
+      ? eng.reallocateStateHouseSeatCounts(game.stateHouseSeatCounts, curLegMap, targetLegMap, gameWithBoost)
+      : (game.stateHouseSeatCounts || {});
+    const nextSenateAll = typeof eng?.reallocateStateSenateSeatCounts === 'function'
+      ? eng.reallocateStateSenateSeatCounts(game.stateSenateSeatCounts, curLegMap, targetLegMap, { ...gameWithBoost, stateHouseSeatCounts: nextHouseAll })
+      : (game.stateSenateSeatCounts || {});
+
+    const houseRecord = nextHouseAll?.[stateId] || null;
+    const senateRecord = nextSenateAll?.[stateId] || null;
+
+    const extractPartySeats = (rec) => {
+      if (!rec || typeof rec !== 'object') return { total: 0, seats: {} };
+      const seats = {};
+      const seatKeys = ['people', 'heritage', 'liberty', 'green', 'constitution', 'socialist', 'player', 'independent', 'other'];
+      seatKeys.forEach((k) => {
+        const v = Number(rec[k] || 0);
+        if (v > 0) seats[k] = v;
+      });
+      const sum = Object.values(seats).reduce((a, b) => a + b, 0);
+      const total = Number(rec.total || rec.totalSeats || sum || 0);
+      return { total, seats };
+    };
+    const houseBreakdown = extractPartySeats(houseRecord);
+    const senateBreakdown = extractPartySeats(senateRecord);
+
+    const chamberWinner = (bd, fallback) => {
+      const entries = Object.entries(bd.seats || {}).sort((a, b) => b[1] - a[1]);
+      return entries[0]?.[0] || fallback;
+    };
+    const lowerWinner = chamberWinner(houseBreakdown, provisionalLower);
+    const upperWinner = chamberWinner(senateBreakdown, provisionalUpper);
+
+    const combinedShares = {};
+    const allKeys = new Set([...Object.keys(lowerShares || {}), ...Object.keys(upperShares || {})]);
+    allKeys.forEach((k) => {
+      const avg = round((Number(lowerShares?.[k] || 0) + Number(upperShares?.[k] || 0)) / 2, 2);
+      if (avg > 0) combinedShares[k] = avg;
+    });
+    const rankedShares = Object.entries(combinedShares).sort((a, b) => b[1] - a[1]);
+    const winner = lowerWinner === upperWinner ? lowerWinner : (rankedShares[0]?.[0] || lowerWinner);
+    const pShare = Number(combinedShares[playerPid] || 0);
+    const topOther = rankedShares.filter(([k]) => k !== playerPid)[0]?.[1] || 0;
+    const margin = round(pShare - topOther, 2);
+    const baseLeanDem = Number(race.baselineLean || 0);
+    const expectedBaseline = playerPid === 'people' ? baseLeanDem : playerPid === 'heritage' ? -baseLeanDem : round(pShare - topOther - netLift, 2);
+
+    return {
+      winner,
+      lowerWinner,
+      upperWinner,
+      margin,
+      expectedBaseline,
+      overperformance: round(margin - expectedBaseline, 2),
+      shares: combinedShares,
+      lowerShares,
+      upperShares,
+      houseSeats: houseBreakdown,
+      senateSeats: senateBreakdown,
+      houseRecord,
+      senateRecord,
+      flipped: Boolean(race.incumbentParty && winner !== race.incumbentParty),
+    };
+  }
+
+  function ratingFromMargin(absMargin, leaderShort) {
+    if (absMargin >= 12) return `Safe ${leaderShort}`;
+    if (absMargin >= 6) return `Likely ${leaderShort}`;
+    if (absMargin >= 2.5) return `Lean ${leaderShort}`;
+    return 'Toss-Up';
+  }
+
+  function buildOffCycleForecasts(game, oc) {
+    const races = oc?.races || [];
+    return races.map((race) => {
+      const proj = resolveSingleOddYearRace(game, race, 0, 0, { includeNoise: false });
+      const sharesSorted = Object.entries(proj.shares || {})
+        .filter(([, v]) => Number(v) > 0.05)
+        .sort((a, b) => Number(b[1]) - Number(a[1]));
+      const leaderId = sharesSorted[0]?.[0] || proj.winner || 'people';
+      const leadMargin = sharesSorted.length >= 2
+        ? round(Number(sharesSorted[0][1]) - Number(sharesSorted[1][1]), 1)
+        : Math.abs(Number(proj.margin || 0));
+      const leaderMeta = getPartyMeta(game, leaderId);
+      return {
+        raceId: race.id,
+        kind: race.kind,
+        stateId: race.stateId,
+        districtId: race.districtId || null,
+        title: race.title,
+        winner: proj.winner,
+        leaderId,
+        leaderShort: leaderMeta.short,
+        leaderColor: leaderMeta.color,
+        leadMargin,
+        rating: ratingFromMargin(leadMargin, leaderMeta.short),
+        shares: proj.shares || {},
+        lowerWinner: proj.lowerWinner || null,
+        upperWinner: proj.upperWinner || null,
+        houseSeats: proj.houseSeats || null,
+        senateSeats: proj.senateSeats || null,
+      };
+    });
+  }
+
   function resolveSingleOddYearRace(game, race, rivalPostureEdge, playerPostureEdge, options = {}) {
+    if (race && race.kind === 'state_leg') {
+      return evaluateOffCycleStateLeg(game, race, rivalPostureEdge, playerPostureEdge, options);
+    }
     const includeNoise = options.includeNoise !== false;
     const playerPid = resolvePlayerPartyId(game);
     const rivalPid = resolvePrimaryRivalId(game);
@@ -1163,9 +1310,7 @@
 
     // 2. Off-cycle ground game & base enthusiasm counts 1.35x (Section 3.2)
     // [v0.18.7 QA-FIX] BUG-04 + [MC-BALANCE-TUNE] MC-02: Boosted chapter contribution within [-3.0, +3.0] guardrail
-    const pChapters = getStateChaptersCount(game, race.stateId, playerPid);
-    const rChapters = getStateChaptersCount(game, race.stateId, rivalPid);
-    const chapterDiff = clamp((pChapters - rChapters) * 0.55 * 1.35, -3.0, 3.0);
+    const chapterDiff = 0;
 
     const pSupTrust = Number(game?.trust?.supporters ?? game?.player?.trust?.supporters ?? (getPartyTier(game, playerPid) >= 5 ? 80 : 65));
     const rSupTrust = Number(game?.rivalTrust?.[rivalPid]?.supporters ?? (getPartyTier(game, rivalPid) >= 5 ? 80 : 65));
@@ -1227,8 +1372,8 @@
     const stMinorVoters = Number(stVoter?.affiliations?.[playerPid] || 0);
     const minorVoterSharePct = (stMinorVoters / stTotal) * 100;
     const baselineMinorShare = isMajorContender
-      ? clamp(round(Math.max(minorVoterSharePct, tier >= 5 ? 30.0 : 24.0) + Math.min(6, pChapters * 0.35), 2), 20.0, 44.0)
-      : clamp(round(minorVoterSharePct + tier * 1.2 + Math.min(5, pChapters * 0.4), 2), 0.5, 42);
+      ? clamp(round(Math.max(minorVoterSharePct, tier >= 5 ? 30.0 : 24.0), 2), 20.0, 44.0)
+      : clamp(round(minorVoterSharePct + tier * 1.2, 2), 0.5, 42);
 
     // Major-party split for the remaining vote pool
     const demVsGopMargin = baseLeanDem + thermostaticShift + noise * 0.5;
@@ -1335,6 +1480,12 @@
     const nextLegs = game.stateLegislatures
       ? Object.fromEntries(Object.entries(game.stateLegislatures).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]))
       : {};
+    const nextHouseSeatCounts = game.stateHouseSeatCounts
+      ? JSON.parse(JSON.stringify(game.stateHouseSeatCounts))
+      : {};
+    const nextSenateSeatCounts = game.stateSenateSeatCounts
+      ? JSON.parse(JSON.stringify(game.stateSenateSeatCounts))
+      : {};
     let nextSitting = Array.isArray(game.sittingMembers) ? game.sittingMembers.map((m) => ({ ...m })) : [];
     let nextPols = Array.isArray(game.politicians) ? game.politicians.map((p) => ({ ...p })) : [];
     let nextElders = Array.isArray(game.councilOfElders) ? game.councilOfElders.map((e) => ({ ...e })) : [];
@@ -1397,7 +1548,17 @@
       } else if (race.kind === 'state_leg') {
         const curChambers = nextLegs[race.stateId];
         const chamberCount = Array.isArray(curChambers) && curChambers.length === 1 ? 1 : 2;
-        nextLegs[race.stateId] = Array.from({ length: chamberCount }, () => winner);
+        if (chamberCount === 1) {
+          nextLegs[race.stateId] = [res.lowerWinner || winner];
+        } else {
+          nextLegs[race.stateId] = [res.lowerWinner || winner, res.upperWinner || winner];
+        }
+        if (res.houseRecord) {
+          nextHouseSeatCounts[race.stateId] = res.houseRecord;
+        }
+        if (res.senateRecord) {
+          nextSenateSeatCounts[race.stateId] = res.senateRecord;
+        }
       } else if (race.kind === 'house_special' && race.districtId) {
         const targetId = `house:${race.districtId}`;
         const stObj = getStateObj(race.stateId);
@@ -1486,6 +1647,8 @@
     return {
       governorships: nextGovs,
       stateLegislatures: nextLegs,
+      stateHouseSeatCounts: nextHouseSeatCounts,
+      stateSenateSeatCounts: nextSenateSeatCounts,
       sittingMembers: deduplicateSittingMembers(nextSitting),
       politicians: nextPols,
       councilOfElders: nextElders,
@@ -2355,7 +2518,13 @@
     const scoutGuard = describeAvailability('party', scoutCost);
 
     const adCost = getActionCashCost(working, 'oc-ad-blitz', playerPid);
-    const adGuard = describeAvailability('election', adCost, !selectedRace ? 'No active race' : null);
+    const adGuard = !selectedRace
+      ? { disabled: true, reason: 'No active race' }
+      : (adCost > 0 && treasury + 1e-6 < adCost)
+        ? { disabled: true, reason: `Needs $${adCost.toFixed(1)}M` }
+        : { disabled: false, reason: '' };
+    const nextAdBuysIdx = Number(selectedRace?.adBuys || 0);
+    const nextAdLiftLabel = nextAdBuysIdx === 0 ? '+2.2%' : nextAdBuysIdx === 1 ? '+1.1%' : nextAdBuysIdx === 2 ? '+0.5%' : nextAdBuysIdx === 3 ? '+0.3%' : '+0.1%';
     const surgeCost = getActionCashCost(working, 'oc-turnout-surge', playerPid);
     const surgeGuard = describeAvailability('election', surgeCost, !selectedRace ? 'No active race' : null);
     const surGuard = describeAvailability('election', 0, !selectedRace ? 'No active race' : selectedRace.surrogateUsed ? 'Surrogate already deployed' : null);
@@ -2483,9 +2652,9 @@
           <div class="oc-action-card ${adGuard.disabled ? 'is-disabled' : ''}">
             <div class="oc-action-top">
               <b>Special-Election Ad Blitz</b>
-              <span>1 Act · $${adCost.toFixed(1)}M</span>
+              <span>0 Acts · $${adCost.toFixed(1)}M</span>
             </div>
-            <p>${(selectedRace?.adBuys || 0) === 0 ? '+2.2% vote lift' : '+1.1% lift'} scaled by media persuasion.</p>
+            <p>Next buy (#${nextAdBuysIdx + 1}): <b>${nextAdLiftLabel}</b> poll lift (diminishing: 2.2% / 1.1% / 0.5% / 0.3% / 0.1%). Free of action cost.</p>
             <div class="oc-action-controls">
               <span class="oc-inline-meta">Target: <b>${safeHtml(selectedRace?.districtId || selectedRace?.stateId || '—')}</b></span>
               <button type="button" class="button button-small button-gold" data-oc-action="oc-ad-blitz" ${adGuard.disabled ? 'disabled' : ''}>Launch Ad Blitz</button>
@@ -2498,7 +2667,7 @@
               <b>Grassroots Turnout Surge</b>
               <span>1 Act · Free</span>
             </div>
-            <p>+1.6% base turnout lift${selectedStateChapters >= 2 ? ' (+0.4% active chapter bonus = +2.0%)' : ' (+0.4% bonus if ≥2 chapters)'}.</p>
+            <p>+1.6% base turnout lift in the selected state.</p>
             <div class="oc-action-controls">
               <span class="oc-inline-meta">State Chapters: <b>${selectedStateChapters}</b></span>
               <button type="button" class="button button-small button-gold" data-oc-action="oc-turnout-surge" ${surgeGuard.disabled ? 'disabled' : ''}>Mobilize Surge</button>
@@ -2617,6 +2786,54 @@
         <div class="oc-workspace">
           <div class="oc-races-col">
             ${renderBellwetherMeterMarkup(preview.wave, 'Projected Bellwether Momentum', false, oc.oddYear, oc.nextFederalYear)}
+            ${(() => {
+              const ocForecasts = buildOffCycleForecasts(working, oc);
+              if (!ocForecasts.length) return '';
+              const fmtSeatLine = (bd) => {
+                if (!bd || !bd.total) return '<span style="color:var(--muted)">—</span>';
+                const maj = Math.floor(bd.total / 2) + 1;
+                const chips = Object.entries(bd.seats || {})
+                  .filter(([, cnt]) => Number(cnt) > 0)
+                  .sort((a, b) => Number(b[1]) - Number(a[1]))
+                  .map(([pid, cnt]) => {
+                    const pm = getPartyMeta(working, pid);
+                    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,0.75);border:1px solid ${safeHtml(pm.color)}66;font-size:11px;"><i style="width:7px;height:7px;border-radius:50%;background:${safeHtml(pm.color)};display:inline-block;"></i><b>${safeHtml(pm.short)}: ${cnt}</b></span>`;
+                  }).join(' ');
+                return `${chips} <span style="font-size:10.5px;color:var(--muted);margin-left:4px;">(${bd.total} seats · ${maj} for maj)</span>`;
+              };
+              const fcRows = ocForecasts.map((fc) => {
+                const shareStr = Object.entries(fc.shares || {})
+                  .filter(([, v]) => Number(v) > 0.05)
+                  .sort((a, b) => Number(b[1]) - Number(a[1]))
+                  .map(([pid, v]) => {
+                    const pm = getPartyMeta(working, pid);
+                    return `<span style="color:${safeHtml(pm.color)};font-weight:600">${safeHtml(pm.short)} ${Number(v).toFixed(1)}%</span>`;
+                  }).join(' · ');
+                const legSeatsHtml = fc.kind === 'state_leg' ? `
+                  <div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.16);display:grid;gap:4px;">
+                    <div style="font-size:11.5px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;"><span style="color:var(--muted);min-width:92px;">State House:</span>${fmtSeatLine(fc.houseSeats)}</div>
+                    ${fc.senateSeats && fc.senateSeats.total > 0 ? `<div style="font-size:11.5px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;"><span style="color:var(--muted);min-width:92px;">State Senate:</span>${fmtSeatLine(fc.senateSeats)}</div>` : ''}
+                  </div>
+                ` : '';
+                return `
+                  <div class="oc-forecast-row" data-oc-forecast-race="${safeHtml(fc.raceId)}" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(15,23,42,0.55);margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <b style="font-size:13px;">${safeHtml(fc.title)}</b>
+                      <span style="font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:${safeHtml(fc.leaderColor)}22;color:${safeHtml(fc.leaderColor)};border:1px solid ${safeHtml(fc.leaderColor)}55;">${safeHtml(fc.rating)}</span>
+                    </div>
+                    <div style="font-size:11.5px;margin-top:4px;color:var(--muted);">${shareStr || '—'}</div>
+                    ${legSeatsHtml}
+                  </div>
+                `;
+              }).join('');
+              return `
+                <section class="panel" id="oc-forecasts-panel" style="margin-top:12px;padding:12px 14px;">
+                  <div class="eyebrow" style="color:var(--gold)">${safeHtml(oc.oddYear)} Off-Cycle Election Forecasts (${ocForecasts.length} Active Contests)</div>
+                  <h3 style="margin:2px 0 8px;">Off-Cycle Projections &amp; State Legislature Seat Breakdown</h3>
+                  ${fcRows}
+                </section>
+              `;
+            })()}
             <div class="oc-section-head" style="margin:12px 0 8px">
               <div>
                 <div class="eyebrow">Active ${safeHtml(oc.oddYear)} Contests (${races.length})</div>
@@ -2768,6 +2985,7 @@
     applyPartyBuildingAction,
     applyElectionPushAction,
     resolveOffCycleInterlude,
+    buildOffCycleForecasts,
     applyBellwetherBonusToCycleState,
     completeOffCycleInterlude,
     handleAction,

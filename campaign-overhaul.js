@@ -1597,9 +1597,10 @@
       else if (traits.includes('Undisciplined')) { traitMult -= 0.20; traitNote = ' (Undisciplined -20%)'; }
       const persLift = round(0.75 * eff.persuasion * 0.35 * traitMult, 2);
       const turnoutLift = round(0.8 * eff.turnout * 0.35 * traitMult, 2);
-      const totalLift = round(persLift + turnoutLift, 2);
       const nextStateEffects = { ...(c.actionStateEffects || {}) };
-      nextStateEffects[stateId] = round((nextStateEffects[stateId] || 0) + totalLift, 2);
+      nextStateEffects[stateId] = round((nextStateEffects[stateId] || 0) + turnoutLift, 2);
+      const nextGenPers = { ...(c.generalPersuasionStateBoosts || {}) };
+      nextGenPers[stateId] = round((nextGenPers[stateId] || 0) + persLift, 2);
       const nextSpend = { ...(c.playerStateSpendLastMonth || {}) };
       nextSpend[stateId] = round((nextSpend[stateId] || 0) + cost, 2);
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
@@ -1611,9 +1612,10 @@
           monthlyActionsLeft: remAct,
           weeklyActionsLeft: remAct,
           actionStateEffects: nextStateEffects,
+          generalPersuasionStateBoosts: nextGenPers,
           playerStateSpendLastMonth: nextSpend,
         },
-        lastNote: `Statewide Town Hall Barnstorm in ${stateId}: +${persLift}% persuasion & +${turnoutLift}% turnout lift${traitNote}.`,
+        lastNote: `Statewide Town Hall Barnstorm in ${stateId}: +${persLift}% persuasion (all races) & +${turnoutLift}% turnout lift${traitNote}.`,
       };
     }
 

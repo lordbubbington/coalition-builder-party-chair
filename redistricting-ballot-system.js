@@ -853,7 +853,7 @@
    * charges treasury/actions, adjusts trust & sitting member happiness, queues court challenges,
    * and enforces exact 435-seat 1:1 parity.
    */
-  function commitDecadeMap(game) {
+  function commitDecadeMap(game, options = {}) {
     let nextGame = normalizeRedistrictingBallotState(game);
     const wr = nextGame.redistrictingWarRoom;
     if (!wr || !wr.active) return nextGame;
@@ -861,8 +861,18 @@
     const year = wr.year || nextGame.year || 2030;
     const playerId = getPlayerIdentity(nextGame);
     const mapKey = nextGame.activeHouseMapKey || `${year} map`;
-    const baseMap = nextGame[mapKey] || nextGame.currentHouseMap;
-    if (!baseMap || !Array.isArray(baseMap.modelDistricts)) return nextGame;
+    const baseMap = nextGame[mapKey] || nextGame.currentHouseMap || null;
+    if (!baseMap || !Array.isArray(baseMap.modelDistricts)) {
+      return {
+        ...nextGame,
+        redistrictingWarRoom: {
+          ...wr,
+          active: false,
+          committedYear: year,
+        },
+        lastNote: `Decade Map (${year}) finalized with default apportionment districts.`,
+      };
+    }
 
     // Compute total player cost & action cost
     let totalCost = 0;
@@ -877,7 +887,7 @@
     const logLines = [];
 
     wr.controlledStates.forEach((stEntry) => {
-      const stratKey = wr.selections?.[stEntry.stateId] || stEntry.selectedStrategy || 'fair_compact';
+      const stratKey = (options && options.forceFairCompact && (stEntry.controlType === 'player_trifecta' || stEntry.controlType === 'split')) ? 'fair_compact' : (wr.selections?.[stEntry.stateId] || stEntry.selectedStrategy || 'fair_compact');
       const strat = REDISTRICTING_STRATEGIES[stratKey] || REDISTRICTING_STRATEGIES.fair_compact;
       const isPlayerChoice = stEntry.controlType === 'player_trifecta'
         || (stEntry.controlType === 'split' && stratKey === 'special_master');
@@ -1713,7 +1723,7 @@
         ? ['fair_compact', 'incumbent_protection', 'aggressive_gerrymander']
         : ['incumbent_protection', 'special_master'];
 
-      const selectHtml = `<select class="war-room-strat-select" data-action="select-redistricting-strategy" data-state="${escHtml(st.stateId)}">
+      const selectHtml = `<select class="war-room-strat-select" data-state="${escHtml(st.stateId)}">
         ${opts.map((k) => {
           const s = REDISTRICTING_STRATEGIES[k];
           return `<option value="${k}" ${k === stratKey ? 'selected' : ''}>${escHtml(s.name)} (${s.cost > 0 ? `$${s.cost}M` : 'Free'}${s.actionCost ? ` + ${s.actionCost} Act` : ''})</option>`;
@@ -1776,8 +1786,10 @@
             <b>Rival Trifectas (${rivalStates.length}):</b> ${rivalStates.map((s) => `${s.stateId} (${REDISTRICTING_STRATEGIES[s.selectedStrategy]?.name || s.selectedStrategy})`).join(', ') || 'None'}.
           </div>
 
-          <div style="display:flex;justify-content:flex-end;gap:10px;">
-            <button type="button" class="button button-gold" id="btn-commit-decade-map" data-action="commit-decade-map">Commit Decade Map (${wr.year}) →</button>
+          ${totalCost > (game.treasury ?? 0) ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:6px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.45);color:#fecaca;font-size:12px;">Selected strategies cost <b>$${totalCost}M</b>, which exceeds your treasury (<b>$${round1(game.treasury ?? 0)}M</b>). Lower your strategy selections above or click <b>Commit Fair &amp; Compact ($0M)</b> to proceed.</div>` : ''}
+          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="button" id="btn-commit-decade-map-fair" data-action="commit-decade-map-fair">Commit Fair &amp; Compact ($0M) →</button>
+            <button type="button" class="button button-gold" id="btn-commit-decade-map" data-action="commit-decade-map" ${totalCost > (game.treasury ?? 0) ? 'disabled' : ''}>Commit Decade Map (${wr.year}) →</button>
           </div>
         </div>
       </div>`;

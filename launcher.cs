@@ -8,11 +8,13 @@ using System.Management;
 using System.Net;
 using System.Reflection;
 using System.Threading;
+using Microsoft.Win32;
 
 internal static class Launcher
 {
     private const string ProductName = "Coalition Builder - Party Chair";
     private const int DefaultPort = 48182;
+    private static long _lastRequestUtcTicks = DateTime.UtcNow.Ticks;
 
     private static readonly Dictionary<string, string> MimeTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -68,10 +70,11 @@ internal static class Launcher
 
             string profile = Path.Combine(installDir, "BrowserProfile");
             Directory.CreateDirectory(profile);
+            ClearStaleTabRestore(profile);
             Process browser = Process.Start(new ProcessStartInfo
             {
                 FileName = edge,
-                Arguments = "--app=\"" + launchUrl + "\" --user-data-dir=\"" + profile + "\" --no-first-run --disable-background-mode",
+                Arguments = "--app=\"" + launchUrl + "\" --new-window --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check --disable-background-mode --disable-session-crashed-bubble",
                 WindowStyle = ProcessWindowStyle.Maximized,
                 UseShellExecute = false
             });
@@ -85,9 +88,16 @@ internal static class Launcher
                 // only while an msedge.exe process for this game's BrowserProfile is running.
                 if (listener != null && (DateTime.UtcNow - launchedAt).TotalSeconds < 10)
                 {
+                    // Allow handed-off browser process time to register & finish loading all local scripts
+                    Thread.Sleep(3000);
                     DateTime deadline = DateTime.UtcNow.AddHours(12);
-                    while (DateTime.UtcNow < deadline && IsGameBrowserProfileRunning(profile))
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        bool recentlyActive = (DateTime.UtcNow - new DateTime(Interlocked.Read(ref _lastRequestUtcTicks), DateTimeKind.Utc)).TotalSeconds < 15;
+                        if (!recentlyActive && !IsGameBrowserProfileRunning(profile))
+                            break;
                         Thread.Sleep(2000);
+                    }
                 }
             }
         }
@@ -164,6 +174,7 @@ internal static class Launcher
 
     private static void HandleRequest(HttpListenerContext ctx, string fullRoot)
     {
+        Interlocked.Exchange(ref _lastRequestUtcTicks, DateTime.UtcNow.Ticks);
         try
         {
             string rawPath = Uri.UnescapeDataString(ctx.Request.Url.AbsolutePath ?? "/");
@@ -226,7 +237,7 @@ internal static class Launcher
     {
         try
         {
-            using (var searcher = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
+            using (var searcher = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name = 'msedge.exe' OR Name = 'chrome.exe'"))
             using (var results = searcher.Get())
             {
                 foreach (ManagementObject obj in results)
@@ -241,6 +252,29 @@ internal static class Launcher
         return false;
     }
 
+    private static void ClearStaleTabRestore(string profileDir)
+    {
+        // Clear only tab-restore session files so Edge cannot reopen a regular tabbed browser window
+        // instead of --app mode; IndexedDB and Local Storage (game saves) are never touched.
+        try
+        {
+            string defaultDir = Path.Combine(profileDir, "Default");
+            if (!Directory.Exists(defaultDir)) return;
+            string sessionsDir = Path.Combine(defaultDir, "Sessions");
+            if (Directory.Exists(sessionsDir))
+            {
+                try { Directory.Delete(sessionsDir, true); } catch { }
+            }
+            string[] staleFiles = { "Current Session", "Current Tabs", "Last Session", "Last Tabs" };
+            foreach (string name in staleFiles)
+            {
+                string fp = Path.Combine(defaultDir, name);
+                if (File.Exists(fp)) { try { File.Delete(fp); } catch { } }
+            }
+        }
+        catch { }
+    }
+
     private static string FindEdge()
     {
         string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
@@ -252,6 +286,30 @@ internal static class Launcher
             Path.Combine(programFiles, "Microsoft", "Edge", "Application", "msedge.exe"),
             Path.Combine(localAppData, "Microsoft", "Edge", "Application", "msedge.exe")
         };
-        return candidates.FirstOrDefault(File.Exists);
+        string found = candidates.FirstOrDefault(File.Exists);
+        if (found != null) return found;
+
+        // Check Windows App Paths registry for Edge or Chrome so we always get --app standalone window mode
+        string[] regNames = { "msedge.exe", "chrome.exe" };
+        foreach (string exeName in regNames)
+        {
+            foreach (RegistryKey root in new[] { Registry.LocalMachine, Registry.CurrentUser })
+            {
+                try
+                {
+                    using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exeName))
+                    {
+                        string val = key != null ? key.GetValue(null) as string : null;
+                        if (!string.IsNullOrEmpty(val))
+                        {
+                            val = val.Trim().Trim('"');
+                            if (File.Exists(val)) return val;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        return null;
     }
 }
