@@ -1703,7 +1703,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 0.19.6.4</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.0.0</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1731,7 +1731,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 0.19.6.4 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.0.0 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -7634,7 +7634,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 0.19.6.4 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.0.0 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -10370,6 +10370,9 @@ function renderInternalAnchorCrisisModalMarkup(game) {
 function campaignMarkup() {
   const player = game.player;
   const identity = playerIdentity();
+  const currentPp = window.PartyChairEngine?.getPoliticalPower
+    ? window.PartyChairEngine.getPoliticalPower(game, 'player')
+    : Math.min(999, Math.max(0, Math.round(Number(game?.politicalPower ?? game?.parties?.[identity]?.politicalPower ?? game?.parties?.player?.politicalPower ?? 0))));
   const customEmblemSvg = player.custom && player.customEmblem ? renderCustomEmblemSvg(player.customEmblem) : '';
   const stateControlCount = Object.values(game.stateLegislatures || {}).filter((chambers) => chambers?.[0] === identity).length;
   const stateSeatTotal = window.PartyChairData.VERSION_05_STATE_HOUSE_SEATS.totalSeats;
@@ -10424,7 +10427,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 0.19.6.4</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.0.0</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${game.organizingActionsRemaining ?? 20} recruitment actions remaining before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -10434,6 +10437,7 @@ function campaignMarkup() {
           ${institutionalStatusBadgeMarkup(game)}
           ${partyDoctrineBadgeMarkup(game)}
           ${window.PartySystemsUI?.renderCoalitionStabilityHud ? window.PartySystemsUI.renderCoalitionStabilityHud(game) : ''}
+          <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPp}/999 PP</b></span>
           <span class="v07-happiness-pill">Sitting Member Happiness: <b>${Math.round(game.sittingMemberHappiness ?? 70)}/100</b></span>
           ${game.campaign?.active
             ? `<span class="v07-happiness-pill">Campaign Actions: <b>${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8}</b></span>
@@ -10446,6 +10450,7 @@ function campaignMarkup() {
 
       <section class="resource-strip panel">
         <div class="resource-main"><small>National Committee Budget</small><b>${money(game.treasury)}</b>${institutionalStatusBadgeMarkup(game, true)}</div>
+        <div class="resource-main" data-hud-resource="political-power"><small>Political Power</small><b>${currentPp} PP</b><span>Max 999 · Rolls over</span></div>
         <div class="resource-main"><small>Represented Voters</small><b>${formatMillions(modeledVotersForParty(identity))}M</b><span>of ${formatMillions(totalModeledElectorate())}M represented voters${game?.partySystems?.robotCitizenship?.active ? ' (Human + Synthetic)' : ''}</span></div>
         <div class="resource-main"><small>50-State Chapters</small><b>${totalPlayerStateChapters().toLocaleString()}</b><span>Incl. Youth Chapters</span></div>
         <div class="resource-main"><small>State Houses Controlled</small><b>${stateControlCount}</b><span>${playerStateHouseSeats().toLocaleString()} of ${stateSeatTotal.toLocaleString()} seats</span></div>
@@ -10495,7 +10500,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V0.19.6.4</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.0.0</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 

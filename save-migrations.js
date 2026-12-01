@@ -10,6 +10,12 @@
   const SAVE_SCHEMA_VERSION = 9;
 
   const LEGACY_STORAGE_KEYS = [
+    'partyChairGame.save.v19.3',
+    'partyChairGame.save.v19.2',
+    'partyChairGame.save.v19.1.1',
+    'partyChairGame.save.v19.0',
+    'partyChairGame.save.v18.9.4',
+    'partyChairGame.save.v18.9.1',
     'partyChairGame.save.v18.7',
     'partyChairGame.save.v18.6',
     'partyChairGame.save.v18.5',
@@ -405,6 +411,9 @@
     // 11. redistrictingCommissions
     if (!isPlainObject(out.redistrictingCommissions)) out.redistrictingCommissions = {};
 
+    if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+    }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
   }
@@ -465,6 +474,9 @@
       });
     }
 
+    if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+    }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
   }
@@ -589,6 +601,9 @@
       ps.currentEraNumber = resolvedEra;
     }
 
+    if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+    }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
   }
