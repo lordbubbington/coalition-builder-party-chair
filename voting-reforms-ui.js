@@ -305,7 +305,15 @@
     const tri = computeTrifectaStatus(game);
     const fed = game?.federalReforms || {};
     const enactedSet = new Set(Array.isArray(fed.enactedIds) ? fed.enactedIds : []);
-    const disabledAttr = tri.hasTrifecta ? '' : 'disabled title="Requires Nationwide Trifecta (Presidency + U.S. House + U.S. Senate)"';
+    const Eng = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine) || null;
+    const isOrganizing = game?.phase === 'organizing' && !game?.campaign?.active;
+    const canAffordReformPp = !isOrganizing || (Eng && typeof Eng.canAffordPoliticalPower === 'function'
+      ? Eng.canAffordPoliticalPower(game, 10)
+      : (!Number.isFinite(Number(game?.politicalPower)) || Number(game.politicalPower) >= 10));
+    const disabledAttr = !tri.hasTrifecta
+      ? 'disabled title="Requires Nationwide Trifecta (Presidency + U.S. House + U.S. Senate)"'
+      : (!canAffordReformPp ? 'disabled title="Requires 10 Political Power"' : '');
+    const reformCostSuffix = isOrganizing ? ' (10 PP)' : '';
     const currentHouseRule = fed.houseExpansionRule || (fed.houseSize === 1000 ? 'house_sabato_1000' : (fed.houseSize === 692 ? 'house_cube_root_692' : (fed.houseSize === 573 ? 'house_wyoming_573' : 'house_435')));
 
     return `
@@ -313,7 +321,7 @@
         <div class="vr-header">
           <div>
             <h3>Nationwide Trifecta Federal Reforms</h3>
-            <p class="vr-sub">Enact structural constitutional, House apportionment, turnout, and campaign finance reforms while holding a federal trifecta.</p>
+            <p class="vr-sub">Enact structural constitutional, House apportionment, turnout, and campaign finance reforms while holding a federal trifecta.${isOrganizing ? ' <b>Cost: 10 PP per reform.</b>' : ''}</p>
           </div>
           <div class="vr-trifecta-status ${tri.hasTrifecta ? 'active' : ''}">
             <span>Trifecta:</span>
@@ -338,7 +346,7 @@
                     </div>
                     <div class="vr-proposal-desc">${esc(prop.desc)}</div>
                     <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${esc(prop.id)}" ${isEnacted ? 'disabled' : disabledAttr}>
-                      ${isEnacted ? 'Enacted' : 'Enact Proposal'}
+                      ${isEnacted ? 'Enacted' : `Enact Proposal${reformCostSuffix}`}
                     </button>
                   </div>`;
               }).join('')}
@@ -359,7 +367,7 @@
                     </div>
                     <div class="vr-proposal-desc">${esc(rule.desc)}</div>
                     <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${esc(rule.id)}" ${isCurrent ? 'disabled' : disabledAttr}>
-                      ${isCurrent ? 'Active Rule' : `Set ${rule.seats}-Seat House`}
+                      ${isCurrent ? 'Active Rule' : `Set ${rule.seats}-Seat House${reformCostSuffix}`}
                     </button>
                   </div>`;
               }).join('')}
@@ -377,7 +385,7 @@
                 </div>
                 <div class="vr-proposal-desc">Requires universal voter participation with civic exemptions, lifting turnout and stabilizing electorate swings.</div>
                 <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${fed.compulsoryVoting ? 'repeal_compulsory_voting' : 'compulsory_voting'}" ${disabledAttr}>
-                  ${fed.compulsoryVoting ? 'Repeal Compulsory Voting' : 'Enact Compulsory Voting'}
+                  ${(fed.compulsoryVoting ? 'Repeal Compulsory Voting' : 'Enact Compulsory Voting') + reformCostSuffix}
                 </button>
               </div>
 
@@ -388,7 +396,7 @@
                 </div>
                 <div class="vr-proposal-desc">Outlaws unlimited outside Super-PAC expenditures nationwide, shifting campaigns to small-dollar and party committees.</div>
                 <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${fed.superPacsBanned ? 'reenable_super_pacs' : 'ban_super_pacs'}" ${disabledAttr}>
-                  ${fed.superPacsBanned ? 'Re-Enable Super-PACs' : 'Ban Super-PACs'}
+                  ${(fed.superPacsBanned ? 'Re-Enable Super-PACs' : 'Ban Super-PACs') + reformCostSuffix}
                 </button>
               </div>
             </div>

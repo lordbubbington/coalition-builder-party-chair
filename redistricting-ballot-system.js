@@ -1199,9 +1199,22 @@
     }
 
     const cost = getBallotInitiativeCost(nextGame, stateId);
+    const ppCost = 3;
     if (isPlayer) {
       if (Number(nextGame.treasury ?? 0) < cost) {
         return { ...nextGame, lastNote: `Insufficient treasury: sponsoring in ${stateId} costs $${cost}M.` };
+      }
+      if (!nextGame.campaign?.active) {
+        const Eng = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine) || null;
+        if (Eng && typeof Eng.spendPoliticalPower === 'function') {
+          const ppRes = Eng.spendPoliticalPower(nextGame, ppCost, `Sponsor Ballot Initiative (${stateId})`);
+          if (!ppRes.ok) return { ...nextGame, lastNote: ppRes.note };
+          nextGame = ppRes.game;
+        } else if (Number.isFinite(Number(nextGame.politicalPower))) {
+          const curPp = Math.max(0, Math.round(Number(nextGame.politicalPower)));
+          if (curPp < ppCost) return { ...nextGame, lastNote: `Insufficient Political Power: sponsoring in ${stateId} requires ${ppCost} PP.` };
+          nextGame = { ...nextGame, politicalPower: curPp - ppCost };
+        }
       }
     } else {
       const rp = nextGame.parties?.[sponsorPartyId];
@@ -1610,7 +1623,11 @@
       : (eligibleStates[0]?.id || 'AZ');
     const estCost = getBallotInitiativeCost(g, defaultStateId);
     const limitReached = activeByPlayer.length >= 3;
-    const canSponsor = !disabled && !limitReached && Number(g.treasury ?? 0) >= estCost && eligibleStates.length > 0;
+    const Eng = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine) || null;
+    const canAffordPp = (!g.campaign?.active && Eng && typeof Eng.canAffordPoliticalPower === 'function')
+      ? Eng.canAffordPoliticalPower(g, 3)
+      : (g.campaign?.active || !Number.isFinite(Number(g.politicalPower)) || Number(g.politicalPower) >= 3);
+    const canSponsor = !disabled && !limitReached && canAffordPp && Number(g.treasury ?? 0) >= estCost && eligibleStates.length > 0;
 
     const stateOpts = eligibleStates.map((s) => {
       const c = getBallotInitiativeCost(g, s.id);
@@ -1630,12 +1647,12 @@
 
     return `
       <div class="action-card" id="v0184-ballot-initiative-card" style="border-color:rgba(245,158,11,0.45);background:linear-gradient(145deg,#1d1912,#111b26)">
-        <div class="action-head"><i style="color:#f59e0b">🗳</i><b>Sponsor Ballot Initiative (${activeByPlayer.length}/3 Active)</b><span>$3–6M</span></div>
+        <div class="action-head"><i style="color:#f59e0b">🗳</i><b>Sponsor Ballot Initiative (${activeByPlayer.length}/3 Active)</b><span>3 PP · $3–6M</span></div>
         <p>Engineer down-ballot coattails in ${eligibleStates.length} initiative-eligible states. Turnout Drivers boost aligned turnout (+4–7%) and wedge rival nominees; Structural Reforms permanently reshape state election rules if passed (&gt;50%).</p>
         <div class="inline-controls" style="flex-wrap:wrap;gap:6px">
           <select id="ballot-init-state">${stateOpts}</select>
           <select id="ballot-init-archetype">${archOpts}</select>
-          <button type="button" class="button button-small button-gold" data-action="sponsor-ballot-initiative" ${canSponsor ? '' : 'disabled'}>${limitReached ? 'Cycle Limit (3/3)' : `Sponsor ($${estCost}M)`}</button>
+          <button type="button" class="button button-small button-gold" data-action="sponsor-ballot-initiative" ${canSponsor ? '' : 'disabled'}>${limitReached ? 'Cycle Limit (3/3)' : `Sponsor (3 PP · $${estCost}M)`}</button>
         </div>
         ${activeListHtml}
       </div>`;
