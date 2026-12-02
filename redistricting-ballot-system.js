@@ -1206,8 +1206,8 @@
       }
       if (!nextGame.campaign?.active) {
         const Eng = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine) || null;
-        if (Eng && typeof Eng.spendPoliticalPower === 'function') {
-          const ppRes = Eng.spendPoliticalPower(nextGame, ppCost, `Sponsor Ballot Initiative (${stateId})`);
+        if (Eng && typeof Eng.spendRecruitmentPoliticalPower === 'function') {
+          const ppRes = Eng.spendRecruitmentPoliticalPower(nextGame, ppCost, `Sponsor Ballot Initiative (${stateId})`);
           if (!ppRes.ok) return { ...nextGame, lastNote: ppRes.note };
           nextGame = ppRes.game;
         } else if (Number.isFinite(Number(nextGame.politicalPower))) {

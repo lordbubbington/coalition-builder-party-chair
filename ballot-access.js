@@ -421,8 +421,8 @@
 
     if (game.campaign?.active) {
       nextWeeklyActions = Math.max(0, (nextWeeklyActions || 1) - 1);
-    } else if (Engine && typeof Engine.spendPoliticalPower === 'function') {
-      const ppRes = Engine.spendPoliticalPower(game, petitionPpCost, 'Presidential Ballot Access Petition');
+    } else if (Engine && typeof Engine.spendRecruitmentPoliticalPower === 'function') {
+      const ppRes = Engine.spendRecruitmentPoliticalPower(game, petitionPpCost, 'Presidential Ballot Access Petition');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       ppGame = ppRes.game;
     }
@@ -815,8 +815,8 @@
         ...game.campaign,
         weeklyActionsLeft: Math.max(0, (game.campaign.weeklyActionsLeft || 1) - 1),
       };
-    } else if (Engine && typeof Engine.spendPoliticalPower === 'function') {
-      const ppRes = Engine.spendPoliticalPower(nextGame, reformPpCost, `Enact Voting Trifecta Reform (${stateId})`);
+    } else if (Engine && typeof Engine.spendRecruitmentPoliticalPower === 'function') {
+      const ppRes = Engine.spendRecruitmentPoliticalPower(nextGame, reformPpCost, `Enact Voting Trifecta Reform (${stateId})`);
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note, lastError: ppRes.note };
       nextGame = ppRes.game;
     } else if (Number.isFinite(Number(nextGame.politicalPower))) {

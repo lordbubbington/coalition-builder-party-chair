@@ -873,8 +873,11 @@
     const needed = Math.max(0, Math.round(Number(ppCost) || 0));
     if (needed === 0) return { ok: true, game };
     const Eng = global.PartyChairEngine || (typeof window !== 'undefined' && window.PartyChairEngine);
-    if (Eng && typeof Eng.spendPoliticalPower === 'function') {
-      return Eng.spendPoliticalPower(game, needed, reason);
+    if (Eng && typeof Eng.spendRecruitmentPoliticalPower === 'function') {
+      return Eng.spendRecruitmentPoliticalPower(game, needed, reason);
+    }
+    if (Eng && typeof Eng.trySpendPoliticalPower === 'function') {
+      return Eng.trySpendPoliticalPower(game, needed, 'player');
     }
     const core = global.PoliticalPowerCore || (typeof window !== 'undefined' && window.PoliticalPowerCore);
     if (core && typeof core.spendPoliticalPower === 'function') {

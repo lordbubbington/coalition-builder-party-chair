@@ -47,10 +47,16 @@ const STARTING_POLITICAL_POWER_BY_TIER = {
   0: 5,
   1: 50,
   2: 100,
-  3: 175,
-  4: 300,
+  3: 200,
+  4: 350,
   5: 500,
 };
+
+function getPoliticalPowerIncomeModule() {
+  return (typeof window !== 'undefined' && window.PoliticalPowerIncome)
+    || (typeof globalThis !== 'undefined' && globalThis.PoliticalPowerIncome)
+    || (typeof require !== 'undefined' ? (() => { try { return require('./political-power-income.js'); } catch { return null; } })() : null);
+}
 
 function resolvePpPartyKey(game, partyId = 'player') {
   const playerKey = typeof getPlayerPartyId === 'function'
@@ -67,9 +73,12 @@ function getStartingPoliticalPowerForTier(tier) {
 
 function getStartingPoliticalPower(game, partyId = 'player') {
   const resolved = resolvePpPartyKey(game, partyId);
-  const tier = typeof getPartyInstitutionalTier === 'function'
-    ? getPartyInstitutionalTier(game, resolved)
-    : (['people', 'heritage'].includes(resolved) ? 5 : ['liberty', 'green'].includes(resolved) ? 1 : 0);
+  const explicitTier = Number(game?.partyTiers?.[resolved]);
+  const tier = Number.isFinite(explicitTier)
+    ? explicitTier
+    : (typeof getPartyInstitutionalTier === 'function'
+      ? getPartyInstitutionalTier(game, resolved)
+      : (['people', 'heritage'].includes(resolved) ? 5 : ['liberty', 'green'].includes(resolved) ? 1 : 0));
   return getStartingPoliticalPowerForTier(tier);
 }
 
@@ -788,7 +797,7 @@ function petitionBallotAccess(game, payload = {}) {
     };
   }
   if (isRecruitmentPhaseGame(game)) {
-    const ppSpend = spendPoliticalPower(game, RECRUITMENT_PP_COSTS.presidentialBallotAccessPetition, `Presidential Ballot Access Petition (${stateId})`);
+    const ppSpend = spendRecruitmentPoliticalPower(game, RECRUITMENT_PP_COSTS.presidentialBallotAccessPetition, `Presidential Ballot Access Petition (${stateId})`);
     if (!ppSpend.ok) return { ...game, lastNote: ppSpend.note };
     game = ppSpend.game;
   }
@@ -13236,81 +13245,23 @@ function clampPoliticalPower(val) {
 }
 
 function getDefaultStartingPoliticalPower(game) {
-  const pid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
-  let tier = Number(game?.partyTiers?.[pid] ?? game?.player?.tier);
-  if (!Number.isFinite(tier) && typeof getPartyTier === 'function' && game) {
-    tier = Number(getPartyTier(game, 'player'));
-  }
-  if (!Number.isFinite(tier)) tier = 1;
-  return STARTING_PP_BY_TIER[Math.max(0, Math.min(5, Math.round(tier)))] ?? 50;
+  return getStartingPoliticalPower(game, 'player');
 }
 
-function getPoliticalPower(game) {
-  if (!game) return 0;
-  const core = getPoliticalPowerCoreModule();
-  if (core && typeof core.getPoliticalPower === 'function') {
-    const extVal = Number(core.getPoliticalPower(game));
-    if (Number.isFinite(extVal)) return clampPoliticalPower(extVal);
-  }
-  if (Number.isFinite(Number(game.politicalPower))) return clampPoliticalPower(game.politicalPower);
-  if (Number.isFinite(Number(game.political_power))) return clampPoliticalPower(game.political_power);
-  return clampPoliticalPower(getDefaultStartingPoliticalPower(game));
-}
-
-function setPoliticalPower(game, value) {
-  if (!game) return game;
-  const clamped = clampPoliticalPower(value);
-  const core = getPoliticalPowerCoreModule();
-  if (core && typeof core.setPoliticalPower === 'function') {
-    const extRes = core.setPoliticalPower(game, clamped);
-    if (extRes && typeof extRes === 'object') return extRes;
-  }
-  const out = { ...game, politicalPower: clamped };
-  if (game.political_power !== undefined) out.political_power = clamped;
-  return out;
-}
-
-function addPoliticalPower(game, delta) {
-  if (!game) return game;
-  const core = getPoliticalPowerCoreModule();
-  if (core && typeof core.addPoliticalPower === 'function') {
-    const extRes = core.addPoliticalPower(game, delta);
-    if (extRes && typeof extRes === 'object') return extRes;
-  }
-  return setPoliticalPower(game, getPoliticalPower(game) + (Number(delta) || 0));
-}
-
-function canAffordPoliticalPower(game, cost) {
+function spendRecruitmentPoliticalPower(game, cost, reason = '') {
   const needed = Math.max(0, Math.round(Number(cost) || 0));
-  if (needed === 0) return true;
-  const core = getPoliticalPowerCoreModule();
-  if (core && typeof core.canAffordPoliticalPower === 'function') {
-    return Boolean(core.canAffordPoliticalPower(game, needed));
-  }
-  return getPoliticalPower(game) >= needed;
-}
-
-function spendPoliticalPower(game, cost, reason = '') {
-  const needed = Math.max(0, Math.round(Number(cost) || 0));
-  const current = getPoliticalPower(game);
+  const current = getPoliticalPower(game, 'player');
   if (needed === 0) {
     return { ok: true, game, spent: 0, remaining: current, note: null };
   }
-  if (current < needed) {
+  const res = trySpendPoliticalPower(game, needed, 'player');
+  if (!res.ok) {
     const note = reason
       ? `Insufficient Political Power for ${reason}: requires ${needed} PP (${current} PP available).`
       : `Insufficient Political Power: requires ${needed} PP (${current} PP available).`;
     return { ok: false, game, spent: 0, remaining: current, note };
   }
-  const core = getPoliticalPowerCoreModule();
-  if (core && typeof core.spendPoliticalPower === 'function') {
-    const extRes = core.spendPoliticalPower(game, needed, reason);
-    if (extRes && extRes.ok && extRes.game) {
-      return { ok: true, game: extRes.game, spent: needed, remaining: getPoliticalPower(extRes.game), note: null };
-    }
-  }
-  const nextGame = setPoliticalPower(game, current - needed);
-  return { ok: true, game: nextGame, spent: needed, remaining: getPoliticalPower(nextGame), note: null };
+  return { ok: true, game: res.game, spent: needed, remaining: res.remaining, note: null };
 }
 
 function parseRaceOfficeCategory(raceId, officeOverride = null) {
@@ -13404,7 +13355,7 @@ function endorseCandidate(game, payload = {}, raceIdArg = null) {
 
   // PP-1C: Filtering Support costs PP only (1 PP House, 2 PP Senate/Governor, 0 PP other; no action or cash cost)
   const ppCost = getFilteringSupportPpCost(raceId);
-  const ppSpend = spendPoliticalPower(game, ppCost, `Filtering Support (${raceId})`);
+  const ppSpend = spendRecruitmentPoliticalPower(game, ppCost, `Filtering Support (${raceId})`);
   if (!ppSpend.ok) {
     return { ...game, lastNote: ppSpend.note };
   }
@@ -13622,7 +13573,7 @@ function encourageStateRecruit(game, payload) {
     ...(payload || {}),
     candidate: payload?.candidate || standout || recruit,
   });
-  const ppSpend = spendPoliticalPower(game, recruitPpCost, `Candidate Recruitment (${raceId})`);
+  const ppSpend = spendRecruitmentPoliticalPower(game, recruitPpCost, `Candidate Recruitment (${raceId})`);
   if (!ppSpend.ok) {
     return { ...game, lastNote: ppSpend.note };
   }
@@ -13756,7 +13707,7 @@ function mentorProspectAction(game, payload = {}) {
     return { ...game, lastError: `${pol.name} already commands high national fame; mentorship is reserved for emerging local and state talent.` };
   }
 
-  const ppSpend = spendPoliticalPower(game, mentorPpCost, 'Candidate Mentorship');
+  const ppSpend = spendRecruitmentPoliticalPower(game, mentorPpCost, 'Candidate Mentorship');
   if (!ppSpend.ok) {
     return { ...game, lastError: ppSpend.note, lastNote: ppSpend.note };
   }
@@ -17946,7 +17897,7 @@ function filterPrimarySupport(game, candidateId, options = null) {
   // Check funds & Political Power (Direct Primary Influence: 5 PP, no organizing action cost)
   if (curTreasury < treasuryCost) return game;
   const primaryPpCost = getPrimaryInfluencePpCost('filter-primary-support');
-  const ppSpend = spendPoliticalPower(game, primaryPpCost, 'Direct Primary Influence');
+  const ppSpend = spendRecruitmentPoliticalPower(game, primaryPpCost, 'Direct Primary Influence');
   if (!ppSpend.ok) {
     return { ...game, lastNote: ppSpend.note };
   }
@@ -19673,7 +19624,7 @@ function applyCycleSeatWinRewards(game) {
       }
     });
   }
-  return {
+  let rewardedGame = {
     ...game,
     treasury: nextTreasury,
     ...(nextOrgs ? { organizations: nextOrgs } : {}),
@@ -19681,6 +19632,17 @@ function applyCycleSeatWinRewards(game) {
     seatWinRewardPaidYear: rewardYear,
     lastSeatWinReward: { year: rewardYear, partyId: playerPartyId, ...playerReward },
   };
+  const ppInc = getPoliticalPowerIncomeModule();
+  if (ppInc && typeof ppInc.applyCyclePoliticalPowerIncome === 'function') {
+    rewardedGame = ppInc.applyCyclePoliticalPowerIncome(rewardedGame, {
+      includeRivals: true,
+      year: rewardYear,
+      getPoliticalPower,
+      setPoliticalPower,
+      addPoliticalPower,
+    });
+  }
+  return rewardedGame;
 }
 
 function startNextCycle(game) {
@@ -20265,8 +20227,19 @@ function startNextCycleInternal(game) {
 
   const rewardYearCheck = Number(game.lastElection?.year || game.year || 2028);
   const alreadyPaidInOffCycle = Number(game.seatWinRewardPaidYear || 0) === rewardYearCheck;
+  let cyclePpGame = game;
+  const ppIncCycle = getPoliticalPowerIncomeModule();
+  if (ppIncCycle && typeof ppIncCycle.applyCyclePoliticalPowerIncome === 'function' && Number(game.ppRewardPaidYear || 0) !== rewardYearCheck) {
+    cyclePpGame = ppIncCycle.applyCyclePoliticalPowerIncome(game, {
+      includeRivals: true,
+      year: rewardYearCheck,
+      getPoliticalPower,
+      setPoliticalPower,
+      addPoliticalPower,
+    });
+  }
   const playerSeatReward = alreadyPaidInOffCycle
-    ? (game.lastSeatWinReward || computeSeatWinRewardForParty(game, playerPartyId))
+    ? (cyclePpGame.lastSeatWinReward || computeSeatWinRewardForParty(game, playerPartyId))
     : computeSeatWinRewardForParty(game, playerPartyId);
   const seatRewardToAddNow = alreadyPaidInOffCycle ? 0 : playerSeatReward.totalM;
   const majorPartyCycleGrant = (isMajorPartyPlayer || nextPlayerTier >= 5) ? 100 : 0;
@@ -20435,6 +20408,9 @@ function startNextCycleInternal(game) {
     lastFecMatchingGrant: fecGrant.eligible ? { ...fecGrant, partyId: playerPartyId, year: nextYear } : game.lastFecMatchingGrant,
     ...(nextPartiesWithSeatRewards ? { parties: nextPartiesWithSeatRewards } : {}),
     lastSeatWinReward: { year: game.year, partyId: playerPartyId, ...playerSeatReward },
+    ppRewardPaidYear: cyclePpGame.ppRewardPaidYear ?? game.ppRewardPaidYear ?? null,
+    lastCyclePPReward: cyclePpGame.lastCyclePPReward ?? game.lastCyclePPReward ?? null,
+    lastCyclePPByParty: cyclePpGame.lastCyclePPByParty ?? game.lastCyclePPByParty ?? null,
     stateElectoralSystems: reformRoll.stateElectoralSystems,
     pendingElectoralReformEvent: reformRoll.triggered ? reformRoll.reformEvent : null,
     viabilityBreakthroughs: game.viabilityBreakthroughs || {},
@@ -20477,7 +20453,7 @@ function startNextCycleInternal(game) {
     macroEnvironmentReason: macroReason,
     treasury: rolledTreasury,
     politicalPower: clamp(
-      Math.round(Number(game.politicalPower ?? game.parties?.[playerPartyId]?.politicalPower ?? getStartingPoliticalPowerForTier(nextPlayerTier))),
+      Math.round(Number(cyclePpGame.politicalPower ?? cyclePpGame.parties?.[playerPartyId]?.politicalPower ?? getStartingPoliticalPowerForTier(nextPlayerTier))),
       0,
       MAX_POLITICAL_POWER
     ),
@@ -20524,7 +20500,10 @@ function startNextCycleInternal(game) {
       lastCycleOffered: game.priorities?.offeredQuestIds || [],
     },
     prioritiesLocked: false,
-    parties: game.parties ? Object.fromEntries(Object.entries(game.parties).map(([k, p]) => [k, { ...p, activeQuests: [], partyFocuses: Array.from({ length: maxFocusSlots }, () => ({ type: 'issue', targetId: '' })), focusLocks: [] }])) : game.parties,
+    parties: game.parties ? Object.fromEntries(Object.entries(game.parties).map(([k, p]) => {
+      const ppPartyVal = cyclePpGame.parties?.[k]?.politicalPower ?? p.politicalPower;
+      return [k, { ...p, ...(ppPartyVal !== undefined ? { politicalPower: clamp(Math.round(Number(ppPartyVal)), 0, MAX_POLITICAL_POWER) } : {}), activeQuests: [], partyFocuses: Array.from({ length: maxFocusSlots }, () => ({ type: 'issue', targetId: '' })), focusLocks: [] }];
+    })) : game.parties,
     keynoteSpeakerId: null,
     keynoteRegions: [],
     donorDriveVisits: {},
@@ -20560,7 +20539,7 @@ function startNextCycleInternal(game) {
       ballotMeasures: {},
       weeklyLog: [],
     },
-    lastNote: `Cycle ${nextYear} (${nextCycleType === 'presidential' ? 'Presidential' : 'Midterm'}) organizing begins. Senate Class ${nextSenateClass === 1 ? 'I' : nextSenateClass === 2 ? 'II' : 'III'} (${nextSenateRaces.length} seats) and ${nextGubernatorialStates.length} Gubernatorial races up.${fecNote} ${macroReason}`,
+    lastNote: `Cycle ${nextYear} (${nextCycleType === 'presidential' ? 'Presidential' : 'Midterm'}) organizing begins. Senate Class ${nextSenateClass === 1 ? 'I' : nextSenateClass === 2 ? 'II' : 'III'} (${nextSenateRaces.length} seats) and ${nextGubernatorialStates.length} Gubernatorial races up.${cyclePpGame.lastCyclePPReward ? ` ${ppIncCycle?.formatCycleIncomeSummary ? ppIncCycle.formatCycleIncomeSummary(cyclePpGame.lastCyclePPReward, playerSeatReward).ppHeadline : `+${cyclePpGame.lastCyclePPReward.actualGain || 0} PP`}.` : ''}${fecNote} ${macroReason}`,
   };
 
   // REQ-192: Check Big-Tent Inflection Point trigger at cycle transition
@@ -23452,7 +23431,7 @@ function takeActionInternal(game, actionId, payload = {}) {
       return { ...game, lastNote: outcome?.error || 'Cannot enact federal reform: Nationwide Trifecta required.' };
     }
     if (ppCost > 0) {
-      const ppRes = spendPoliticalPower(working, ppCost, 'Enact Voting Trifecta Reform');
+      const ppRes = spendRecruitmentPoliticalPower(working, ppCost, 'Enact Voting Trifecta Reform');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       Object.assign(working, ppRes.game);
     }
@@ -24114,7 +24093,7 @@ function takeActionInternal(game, actionId, payload = {}) {
       const standout = { ...standouts[foundIdx] };
       standout.office = targetOffice;
       const recruitPpCost = getCandidateRecruitmentPpCost(updated, targetOffice, { office: targetOffice, candidate: standout });
-      const ppSpend = spendPoliticalPower(updated, recruitPpCost, `Promote Statehouse Standout (${targetOffice})`);
+      const ppSpend = spendRecruitmentPoliticalPower(updated, recruitPpCost, `Promote Statehouse Standout (${targetOffice})`);
       if (!ppSpend.ok) {
         return { ...game, lastNote: ppSpend.note };
       }
@@ -24477,7 +24456,7 @@ function takeActionInternal(game, actionId, payload = {}) {
       return { ...game, lastNote: 'Tier 5 parties already have all state legislative slates unlocked.' };
     }
     const slatesPpCost = RECRUITMENT_PP_COSTS.contestSlates;
-    const ppSpend = spendPoliticalPower(game, slatesPpCost, 'Contesting Slates');
+    const ppSpend = spendRecruitmentPoliticalPower(game, slatesPpCost, 'Contesting Slates');
     if (!ppSpend.ok) {
       return { ...game, lastNote: ppSpend.note };
     }
@@ -25877,7 +25856,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     ].slice(-24);
 
     if (!inOffCycleInterlude) {
-      const ppRes = spendPoliticalPower(game, courtPpCost, `Court Politician (${target.name})`);
+      const ppRes = spendRecruitmentPoliticalPower(game, courtPpCost, `Court Politician (${target.name})`);
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       game = ppRes.game;
     }
@@ -26880,7 +26859,28 @@ function takeActionInternal(game, actionId, payload = {}) {
         waveNote = ` Regional Organizing Wave ignited across ${macroRegion} (+4 volunteer surge, regional polling & voter lift)!`;
       }
     }
-    nextCh.lastNote = `Opened a state party chapter in ${targetState.name} (${stId}), deepening local field capacity.${waveNote}`;
+    const ppIncCh = getPoliticalPowerIncomeModule();
+    let chapterPpNote = '';
+    if (ppIncCh && typeof ppIncCh.applyStateChapterIncome === 'function') {
+      const chPpRes = ppIncCh.applyStateChapterIncome(nextCh, stId, {
+        partyId: targetPartyKey,
+        prevLevel: prevCount,
+        nextLevel: newChapters,
+        maxLevel: MAX_STATE_CHAPTERS,
+        getPoliticalPower,
+        setPoliticalPower,
+        addPoliticalPower,
+      });
+      if (chPpRes?.game) {
+        Object.assign(nextCh, chPpRes.game);
+        if (chPpRes.note) chapterPpNote = ` ${chPpRes.note}.`;
+      }
+    } else {
+      const chPpAmt = newChapters >= MAX_STATE_CHAPTERS ? 10 : 1;
+      Object.assign(nextCh, addPoliticalPower(nextCh, chPpAmt, targetPartyKey));
+      chapterPpNote = ` +${chPpAmt} PP${newChapters >= MAX_STATE_CHAPTERS ? ' (Max State Chapter reached)' : ''}.`;
+    }
+    nextCh.lastNote = `Opened a state party chapter in ${targetState.name} (${stId}), deepening local field capacity.${chapterPpNote}${waveNote}`;
     nextCh.factionStandings = standingsCh;
     nextCh.partyApprovals = computeUnifiedPartyApproval(nextCh);
     nextCh.forecasters = buildForecasters(nextCh);
@@ -26936,7 +26936,7 @@ function takeActionInternal(game, actionId, payload = {}) {
 
     if (inOrganizingPhase) {
       const regPpCost = RECRUITMENT_PP_COSTS.voterRegistrationDrive;
-      const ppRes = spendPoliticalPower(next, regPpCost, 'Statewide Voter Registration Drive');
+      const ppRes = spendRecruitmentPoliticalPower(next, regPpCost, 'Statewide Voter Registration Drive');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       next = ppRes.game;
     }
@@ -27066,7 +27066,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     // F17: Exact tier-based Small-Donor Drive yield ($0.25M / $0.50M / $1.00M / $2.50M / $10.00M / $25.00M) + 3 PP in Recruitment phase
     if (inOrganizingPhase) {
       const fundPpCost = RECRUITMENT_PP_COSTS.fundraise;
-      const ppRes = spendPoliticalPower(next, fundPpCost, 'Small-Donor Drive');
+      const ppRes = spendRecruitmentPoliticalPower(next, fundPpCost, 'Small-Donor Drive');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       next = ppRes.game;
     }
@@ -27103,7 +27103,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     if (!member || (!game.roster.includes(payload.memberId) && !(game.sittingMembers || []).some((m) => m.id === payload.memberId || m.sittingId === payload.memberId))) return game;
     if (inOrganizingPhase) {
       const tourPpCost = RECRUITMENT_PP_COSTS.memberTour;
-      const ppRes = spendPoliticalPower(next, tourPpCost, 'Send Leader on State Tour');
+      const ppRes = spendRecruitmentPoliticalPower(next, tourPpCost, 'Send Leader on State Tour');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       next = ppRes.game;
     }
@@ -27145,7 +27145,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     const member = memberFor(game, payload.memberId);
     if (game.year % 4 !== 0 || !member || !game.roster.includes(member.id) || game.primaryEndorsements?.[member.id]) return game;
     const priPpCost = RECRUITMENT_PP_COSTS.primaryInfluence;
-    const ppRes = spendPoliticalPower(next, priPpCost, 'Presidential Primary Influence');
+    const ppRes = spendRecruitmentPoliticalPower(next, priPpCost, 'Presidential Primary Influence');
     if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
     next = ppRes.game;
     next.primaryEndorsements = { ...(game.primaryEndorsements || {}), [member.id]: 8 };
@@ -27165,7 +27165,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     if (!bill || !targetState || game.pendingBill || (game.passedBills || []).some((entry) => entry.id === bill.id && entry.stateId === targetState.id && game.year - entry.year < 4) || game.treasury < bill.cost) return game;
     if (inOrganizingPhase) {
       const billPpCost = RECRUITMENT_PP_COSTS.introduceBill;
-      const ppRes = spendPoliticalPower(next, billPpCost, 'Introduce State Policy Bill');
+      const ppRes = spendRecruitmentPoliticalPower(next, billPpCost, 'Introduce State Policy Bill');
       if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
       next = ppRes.game;
     }
@@ -29463,11 +29463,7 @@ window.PartyChairEngine = {
   RECRUITMENT_PP_COSTS,
   clampPoliticalPower,
   getDefaultStartingPoliticalPower,
-  getPoliticalPower,
-  setPoliticalPower,
-  addPoliticalPower,
-  canAffordPoliticalPower,
-  spendPoliticalPower,
+  spendRecruitmentPoliticalPower,
   getBenchedPoliticianPpSurcharge,
   getCandidateRecruitmentPpCost,
   getFilteringSupportPpCost,

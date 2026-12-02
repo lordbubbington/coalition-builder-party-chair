@@ -2027,6 +2027,7 @@ function electionMarkup() {
         <span style="--party:#2459b3"><i></i>Democrats · ${senateCount}/${senateTotal} Senate Class ${senateClassRoman} · ${govCount}/${govTotal} Governors · ${stateLegCount} State Chambers</span>
         <span style="--party:${game.player.color}"><i></i>${safe(game.player.name)} · ${legSeats.player ?? game.seats ?? 0} U.S. House seats · ${election.nationalVote?.player ?? 0}% national vote</span>
       </div>
+      ${game.lastCyclePPReward && window.PoliticalPowerIncome?.renderCycleIncomeBreakdownMarkup ? window.PoliticalPowerIncome.renderCycleIncomeBreakdownMarkup(game.lastCyclePPReward, game.lastSeatWinReward) : ''}
     </section>`;
   }
   return '';

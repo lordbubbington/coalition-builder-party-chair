@@ -55,7 +55,7 @@ test('1. Political Power resource helpers clamp [0, 999] and enforce tier fallba
   const floored = Eng.addPoliticalPower(capped, -5000);
   assert.strictEqual(Eng.getPoliticalPower(floored), 0, 'PP floors at 0');
 
-  const deny = Eng.spendPoliticalPower(Eng.setPoliticalPower(g0, 4), 5, 'test');
+  const deny = Eng.spendRecruitmentPoliticalPower(Eng.setPoliticalPower(g0, 4), 5, 'test');
   assert.strictEqual(deny.ok, false);
   assert.strictEqual(Eng.getPoliticalPower(deny.game), 4, 'failed spend leaves PP unchanged');
 
@@ -397,9 +397,9 @@ test('5. All 12 Migrated Strategic Actions charge exact PP costs and never spend
 
 test('6. Off-Cycle Interlude Exclusion: Off-Cycle actions + court-politician stay on offCycle.actionsRemaining and 0 PP', () => {
   let g = Eng.createGame('people', { seed: 606 });
-  g = Eng.setPoliticalPower(g, 15);
   g.treasury = 80;
   g = OCI.initializeOffCycleInterlude({ ...g, phase: 'complete' }, 2029);
+  g = Eng.setPoliticalPower(g, 15);
   g = Eng.takeAction(g, 'off-cycle-set-posture', { posture: 'party_building' });
   const startOcActs = g.offCycle.actionsRemaining;
   assert.strictEqual(startOcActs, 5);

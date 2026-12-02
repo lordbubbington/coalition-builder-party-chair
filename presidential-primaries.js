@@ -478,8 +478,11 @@
       || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine)
       || (typeof global !== 'undefined' && global.PartyChairEngine)
       || null;
-    if (Eng && typeof Eng.spendPoliticalPower === 'function') {
-      return Eng.spendPoliticalPower(game, needed, reason);
+    if (Eng && typeof Eng.spendRecruitmentPoliticalPower === 'function') {
+      return Eng.spendRecruitmentPoliticalPower(game, needed, reason);
+    }
+    if (Eng && typeof Eng.trySpendPoliticalPower === 'function') {
+      return Eng.trySpendPoliticalPower(game, needed, 'player');
     }
     const core = (typeof window !== 'undefined' && window.PoliticalPowerCore)
       || (typeof globalThis !== 'undefined' && globalThis.PoliticalPowerCore)
