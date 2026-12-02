@@ -319,10 +319,10 @@
     const treasury = Number(game.treasury || 0);
     return {
       eligible: true,
-      canAfford: actionsLeft >= REALIGN_ACTIONS_COST && treasury >= REALIGN_MONEY_COST,
+      canAfford: treasury >= REALIGN_MONEY_COST,
       actionsLeft,
       treasury,
-      actionsCost: REALIGN_ACTIONS_COST,
+      actionsCost: 0,
       moneyCost: REALIGN_MONEY_COST,
       partyId,
       oldAnchorId: status.anchor.id,
@@ -345,18 +345,14 @@
     if (!check.eligible) {
       return { ...game, lastNote: check.reason || 'Party Realignment Charter is not eligible.' };
     }
-    if (check.actionsLeft < REALIGN_ACTIONS_COST) {
-      return { ...game, lastNote: `Party Realignment Charter requires ${REALIGN_ACTIONS_COST} organizing actions.` };
-    }
     if (check.treasury < REALIGN_MONEY_COST) {
       return { ...game, lastNote: `Party Realignment Charter requires $${REALIGN_MONEY_COST}M.` };
     }
 
-    const note = `PARTY REALIGNMENT CHARTER: Initiated anchor transfer from ${check.oldAnchorName} to ${check.newAnchorName} (-2 Actions, -$10M). Resolve the resulting Anchor Crisis to finalize the transfer.`;
+    const note = `PARTY REALIGNMENT CHARTER: Initiated anchor transfer from ${check.oldAnchorName} to ${check.newAnchorName} (-$10M). Resolve the resulting Anchor Crisis to finalize the transfer.`;
     return {
       ...game,
       treasury: round(check.treasury - REALIGN_MONEY_COST, 2),
-      organizingActionsRemaining: Math.max(0, check.actionsLeft - REALIGN_ACTIONS_COST),
       lastRealignmentYear: Number(game.year || 2028),
       previousAnchorFactions: Array.from(new Set([...(game.previousAnchorFactions || []), check.oldAnchorId])),
       activeAnchorCrisis: {
@@ -423,10 +419,10 @@
     const sharePct = round((check.anchorShare || 0) * 100, 1);
     return `
       <div class="action-card v07-card-highlight" style="border-color:#f59e0b88">
-        <div class="action-head"><i>📜</i><b>Party Realignment Charter</b><span>${REALIGN_ACTIONS_COST} actions · $${REALIGN_MONEY_COST}M</span></div>
+        <div class="action-head"><i>📜</i><b>Party Realignment Charter</b><span>$${REALIGN_MONEY_COST}M</span></div>
         <p><b>${escapeHtml(check.oldAnchorName)}</b> is no longer the dominant anchor (${sharePct}% of party voters). Convene a formal charter to transfer ironclad anchor status to <b>${escapeHtml(check.newAnchorName)}</b>. Triggers a one-time Internal Anchor Crisis; resolving it lifts the legacy anchor lock.</p>
         <div class="inline-controls">
-          <button type="button" class="button button-small" style="border-color:#f59e0b;color:#fcd34d" data-action="realign-party-anchor" ${btnDisabled ? 'disabled' : ''}>Convene Realignment Charter (2 act · -$10M)</button>
+          <button type="button" class="button button-small" style="border-color:#f59e0b;color:#fcd34d" data-action="realign-party-anchor" ${btnDisabled ? 'disabled' : ''}>Convene Realignment Charter (-$10M)</button>
         </div>
       </div>`;
   }

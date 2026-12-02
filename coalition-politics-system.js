@@ -472,7 +472,7 @@
       changes.push(`Voting Method: ${VOTING_METHOD_OPTIONS[payload.votingMethod].label}`);
     }
 
-    // 4. Early States Swap ($2M + 1 Action)
+    // 4. Early States Swap ($2M)
     let requestedEarlyStates = null;
     if (Array.isArray(payload.earlyStates) && payload.earlyStates.length === 4) {
       requestedEarlyStates = payload.earlyStates.map((s) => String(s).toUpperCase());
@@ -503,7 +503,7 @@
             setFactionHappiness(next, f, getFactionHappiness(next, f) + 4);
           }
         });
-        changes.push(`Kickoff calendar updated to [${uniqueValid.join(', ')}] (-$2M, -1 Action)`);
+        changes.push(`Kickoff calendar updated to [${uniqueValid.join(', ')}] (-$2M)`);
       }
     }
 

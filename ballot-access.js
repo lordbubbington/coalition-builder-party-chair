@@ -352,9 +352,14 @@
     const refState = effectiveStateId || progress.remaining[0] || 'PA';
     const costInfo = calculatePetitionCost(game, refState, bufferTier, resolvedId);
     const treasury = Number(game.treasury || 0);
-    const actions = (game.campaign?.active) ? Number(game.campaign.weeklyActionsLeft || 0) : Number(game.actionsLeft || 0);
-
-    return treasury >= costInfo.cost && actions >= 1;
+    if (game.campaign?.active) {
+      return treasury >= costInfo.cost && Number(game.campaign.weeklyActionsLeft || 0) >= 1;
+    }
+    const Engine = getEngine();
+    const ppOk = Engine && typeof Engine.canAffordPoliticalPower === 'function'
+      ? Engine.canAffordPoliticalPower(game, Engine.RECRUITMENT_PP_COSTS?.presidentialBallotAccessPetition ?? 5)
+      : true;
+    return treasury >= costInfo.cost && ppOk;
   }
 
   /**
@@ -371,14 +376,18 @@
     const requestedStateId = p.stateId || null;
     const bufferTier = p.bufferTier || 'prudent';
     const partyId = p.partyId || (game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people'));
+    const Engine = getEngine();
+    const petitionPpCost = Engine?.RECRUITMENT_PP_COSTS?.presidentialBallotAccessPetition ?? 5;
 
     if (!canLaunchPetitionDrive(game, requestedStateId, bufferTier, partyId)) {
-      const hasActs = game.phase === 'campaign'
-        ? (game.campaign?.monthlyActionsLeft ?? game.campaign?.weeklyActionsLeft ?? 0) >= 1
-        : (game.actionsLeft || 0) >= 1;
-      const reason = !hasActs
-        ? 'Cannot launch ballot petition drive: no actions remaining.'
-        : 'Cannot launch ballot petition drive: insufficient treasury or already certified in this state.';
+      let reason = 'Cannot launch ballot petition drive: insufficient treasury or already certified in this state.';
+      if (game.campaign?.active) {
+        if ((game.campaign?.monthlyActionsLeft ?? game.campaign?.weeklyActionsLeft ?? 0) < 1) {
+          reason = 'Cannot launch ballot petition drive: no actions remaining.';
+        }
+      } else if (Engine && typeof Engine.canAffordPoliticalPower === 'function' && !Engine.canAffordPoliticalPower(game, petitionPpCost)) {
+        reason = `Cannot launch ballot petition drive: requires ${petitionPpCost} PP.`;
+      }
       return { ...game, lastNote: reason };
     }
 
@@ -407,15 +416,15 @@
     const nextTreasury = Math.max(0, Math.round((Number(game.treasury || 0) - costInfo.cost) * 100) / 100);
     let nextActions = game.actionsLeft;
     let nextWeeklyActions = game.campaign?.weeklyActionsLeft;
-    let nextOrgActions = game.organizingActionsRemaining;
+    const nextOrgActions = game.organizingActionsRemaining;
+    let ppGame = game;
 
     if (game.campaign?.active) {
       nextWeeklyActions = Math.max(0, (nextWeeklyActions || 1) - 1);
-    } else {
-      nextActions = Math.max(0, (nextActions || 1) - 1);
-      if (typeof nextOrgActions === 'number') {
-        nextOrgActions = Math.max(0, nextOrgActions - 1);
-      }
+    } else if (Engine && typeof Engine.spendPoliticalPower === 'function') {
+      const ppRes = Engine.spendPoliticalPower(game, petitionPpCost, 'Presidential Ballot Access Petition');
+      if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
+      ppGame = ppRes.game;
     }
 
     const nextBallotAccess = JSON.parse(JSON.stringify(game.ballotAccess || {}));
@@ -452,10 +461,11 @@
 
     const newCertifiedTotal = progress.certifiedCount + grantedStates.length;
     const partyName = game.player?.name || 'Your party';
-    const note = `Presidential Ballot Drive Certified: ${partyName} secured presidential ballot access in ${grantedStates.length} new jurisdiction${grantedStates.length === 1 ? '' : 's'} (${grantedStates.join(', ')}) — now certified in ${newCertifiedTotal} of ${progress.totalCount} (-$${costInfo.cost}M).`;
+    const costTag = game.campaign?.active ? `-$${costInfo.cost}M` : `-${petitionPpCost} PP, -$${costInfo.cost}M`;
+    const note = `Presidential Ballot Drive Certified: ${partyName} secured presidential ballot access in ${grantedStates.length} new jurisdiction${grantedStates.length === 1 ? '' : 's'} (${grantedStates.join(', ')}) — now certified in ${newCertifiedTotal} of ${progress.totalCount} (${costTag}).`;
 
     let updated = {
-      ...game,
+      ...ppGame,
       treasury: nextTreasury,
       actionsLeft: nextActions,
       ...(typeof nextOrgActions === 'number' ? { organizingActionsRemaining: nextOrgActions } : {}),
@@ -617,28 +627,22 @@
     } else if (option === 'cure_blitz') {
       const cost = 1.5;
       const nextTreasury = Math.max(0, Math.round(((nextGame.treasury || 0) - cost) * 100) / 100);
-      let nextActions = nextGame.actionsLeft;
       if (nextGame.campaign?.active) {
         nextGame.campaign = {
           ...nextGame.campaign,
           weeklyActionsLeft: Math.max(0, (nextGame.campaign.weeklyActionsLeft || 1) - 1),
         };
-      } else {
-        nextActions = Math.max(0, (nextActions || 1) - 1);
-        if (typeof nextGame.organizingActionsRemaining === 'number') {
-          nextGame.organizingActionsRemaining = Math.max(0, nextGame.organizingActionsRemaining - 1);
-        }
       }
-      nextGame.actionsLeft = nextActions;
       nextGame.treasury = nextTreasury;
 
       const roll = payload.fixedRoll !== undefined ? payload.fixedRoll : baDeterministicRand(`${game?.seed || 2028}:${game?.year || 2028}:ba:6:${typeof stateId !== 'undefined' ? stateId : ''}`);
       const success = roll < 0.60;
 
+      const cureTag = nextGame.campaign?.active ? ' (-1 action, -$1.5M)' : ' (-$1.5M)';
       if (success) {
-        nextGame.lastNote = `Cure Blitz Succeeded: Grassroots volunteers cured sufficient affidavit defects before the statutory certification deadline, preserving ballot access in ${stateId} (-1 action, -$1.5M).`;
+        nextGame.lastNote = `Cure Blitz Succeeded: Grassroots volunteers cured sufficient affidavit defects before the statutory certification deadline, preserving ballot access in ${stateId}${cureTag}.`;
       } else {
-        nextGame.lastNote = `Cure Blitz Fell Short: The emergency volunteer drive could not cure enough challenged affidavits before certification closed. Ballot access was lost in ${stateId} (-1 action, -$1.5M).`;
+        nextGame.lastNote = `Cure Blitz Fell Short: The emergency volunteer drive could not cure enough challenged affidavits before certification closed. Ballot access was lost in ${stateId}${cureTag}.`;
         nextGame = revokeBallotAccessInState(nextGame, partyId, stateId);
       }
     } else {
@@ -763,14 +767,26 @@
     const alreadyEnacted = (game.stateVotingLaws?.[stateId] || []).includes(billId);
     if (alreadyEnacted) return false;
 
-    const actions = (game.campaign?.active) ? Number(game.campaign.weeklyActionsLeft || 0) : Number(game.actionsLeft || 0);
-    return actions >= 1;
+    if (game.campaign?.active) {
+      return Number(game.campaign.weeklyActionsLeft || 0) >= 1;
+    }
+    const Engine = getEngine();
+    const reformPpCost = Engine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
+    if (Engine && typeof Engine.canAffordPoliticalPower === 'function') {
+      return Engine.canAffordPoliticalPower(game, reformPpCost);
+    }
+    if (Number.isFinite(Number(game.politicalPower))) {
+      return Number(game.politicalPower) >= reformPpCost;
+    }
+    return true;
   }
 
   function enactStateVotingLaw(game, payload = {}) {
     const stateId = payload.stateId;
     const billId = payload.billId;
     const partyId = payload.partyId || (game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people'));
+    const Engine = getEngine();
+    const reformPpCost = Engine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
 
     if (!canEnactStateVotingLaw(game, stateId, billId, partyId)) {
       let reason = `Cannot enact voting law in ${stateId || 'selected state'}.`;
@@ -782,8 +798,8 @@
         reason = `This voting law is already enacted in ${stateId}.`;
       } else if (game.campaign?.active && (game.campaign.weeklyActionsLeft || 0) < 1) {
         reason = `Cannot enact voting law in ${stateId}: no campaign actions remaining this week.`;
-      } else if (!game.campaign?.active && (game.actionsLeft || 0) < 1 && (game.organizingActionsRemaining || 0) < 1) {
-        reason = `Cannot enact voting law in ${stateId}: no actions remaining.`;
+      } else if (!game.campaign?.active) {
+        reason = `Cannot enact voting law in ${stateId}: requires ${reformPpCost} Political Power.`;
       }
       return { ...game, lastNote: reason, lastError: reason };
     }
@@ -793,22 +809,23 @@
 
     const nextTreasury = Number(game.treasury || 0);
     let nextActions = game.actionsLeft;
+    let nextGame = { ...game };
     if (game.campaign?.active) {
-      game.campaign = {
+      nextGame.campaign = {
         ...game.campaign,
         weeklyActionsLeft: Math.max(0, (game.campaign.weeklyActionsLeft || 1) - 1),
       };
-    } else {
-      nextActions = Math.max(0, (nextActions || 1) - 1);
-      if (typeof game.organizingActionsRemaining === 'number') {
-        game.organizingActionsRemaining = Math.max(0, game.organizingActionsRemaining - 1);
-      }
+    } else if (Engine && typeof Engine.spendPoliticalPower === 'function') {
+      const ppRes = Engine.spendPoliticalPower(nextGame, reformPpCost, `Enact Voting Trifecta Reform (${stateId})`);
+      if (!ppRes.ok) return { ...game, lastNote: ppRes.note, lastError: ppRes.note };
+      nextGame = ppRes.game;
+    } else if (Number.isFinite(Number(nextGame.politicalPower))) {
+      nextGame.politicalPower = Math.max(0, Math.round(Number(nextGame.politicalPower)) - reformPpCost);
     }
 
     // Apply immediate trust/effects
-    let nextFactionStandings = { ...(game.factionStandings || {}) };
+    let nextFactionStandings = { ...(nextGame.factionStandings || {}) };
     if (billId === 'strict-photo-id') {
-      const Engine = getEngine();
       if (typeof Engine.bumpFactionStanding === 'function') {
         Engine.bumpFactionStanding(nextFactionStandings, 'traditionalists', 4, partyId);
         Engine.bumpFactionStanding(nextFactionStandings, 'patriots', 4, partyId);
@@ -821,17 +838,18 @@
       'early-voting-expansion': 'Early Voting Window & Drop-Box Expansion',
     };
     const bName = billNames[billId] || billId;
-    const viaSuper = !hasPartyStateTrifecta(game, stateId, partyId);
-    const note = `${viaSuper ? '2/3 Supermajority Override Enacted' : 'State Trifecta Enacted'}: ${bName} officially signed into law in ${stateId} (-1 action, Free).`;
+    const viaSuper = !hasPartyStateTrifecta(nextGame, stateId, partyId);
+    const costLabel = game.campaign?.active ? '(-1 action, Free)' : `(-${reformPpCost} PP, Free)`;
+    const note = `${viaSuper ? '2/3 Supermajority Override Enacted' : 'State Trifecta Enacted'}: ${bName} officially signed into law in ${stateId} ${costLabel}.`;
 
     return {
-      ...game,
+      ...nextGame,
       treasury: nextTreasury,
       actionsLeft: nextActions,
       stateVotingLaws: nextStateVotingLaws,
       factionStandings: nextFactionStandings,
       lastNote: note,
-      yearLog: [...(game.yearLog || []), { year: game.year, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
+      yearLog: [...(nextGame.yearLog || []), { year: nextGame.year, turn: (nextGame.chairTurn || 0) + 1, action: note }].slice(-80),
     };
   }
 

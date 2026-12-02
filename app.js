@@ -252,11 +252,11 @@ function eraRegionalMergerMarkup() {
   const rp = game.partySystems?.regionalParties;
   if (!rp || !Array.isArray(rp.parties) || !rp.parties.length) return '';
   const absorbed = new Set(rp.absorbedPartyIds || []);
-  const canAfford = (game.actionsLeft || 0) > 0 && Number(game.treasury || 0) >= 6;
+  const canAfford = Number(game.treasury || 0) >= 6;
 
   return `
     <div class="era-regional-merger-panel" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.18)">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin-bottom:6px">Neo-Federalist Cross-Regional Mergers (1 Action · $6M)</div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin-bottom:6px">Neo-Federalist Cross-Regional Mergers ($6M)</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         ${rp.parties.map((r) => {
           const isAbsorbed = absorbed.has(r.id);
@@ -2370,8 +2370,7 @@ function step2PrioritiesMarkup() {
   const additionalSlots = game.priorities.additional || [];
   const offeredIds = game.priorities.offeredQuestIds || [];
 
-  const redrawCost = (game.priorities.redrawCount || 0) + 1;
-  const canRedraw = !isLocked && (game.actionsLeft ?? 20) >= redrawCost;
+  const canRedraw = !isLocked;
 
   const diffBadgeColor = {
     Easy: '#55bf78',
@@ -2616,7 +2615,7 @@ function step2PrioritiesMarkup() {
             </div>
             ${!isLocked ? `
               <button type="button" class="button btn-redraw-hand" id="btn-redraw-hand" ${canRedraw ? '' : 'disabled'}>
-                🗘 Redraw Hand (${redrawCost} Action${redrawCost === 1 ? '' : 's'})
+                🗘 Redraw Hand
               </button>
             ` : '<span style="font-size:12px;color:var(--muted)">Hand Locked for Cycle</span>'}
           </div>
@@ -2671,7 +2670,10 @@ function step4StateLegMarkup() {
   const isMajor = (V07 ? V07.isMajorParty(game, 'player') : ['people', 'heritage'].includes(identity));
   const contestedStates = game.contestedStateSlates || game.stateLegislativeSlates || [];
   const stateSeatTotal = window.PartyChairData.VERSION_05_STATE_HOUSE_SEATS?.totalSeats || 7386;
-  const actionsRemaining = game.organizingActionsRemaining ?? 20;
+  const currentPp = window.PartyChairEngine?.getPoliticalPower
+    ? window.PartyChairEngine.getPoliticalPower(game)
+    : Number(game.politicalPower ?? 50);
+  const contestSlatesPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.contestSlates ?? 10;
 
   if (isMajor) {
     return `
@@ -2755,10 +2757,10 @@ function step4StateLegMarkup() {
             ${isTier5
               ? '<span><b>Slate Pool:</b> All Unlocked (Tier 5)</span>'
               : `<span><b>Slate Pool:</b> <b style="color:var(--gold)" data-slate-pool-count>${slatePool}</b></span>`}
-            <span><b>Actions:</b> ${actionsRemaining}</span>
+            <span><b>Political Power:</b> <b style="color:var(--gold)">${currentPp} PP</b></span>
             <button type="button" class="button button-small" id="btn-assign-slates-randomly" ${isTier5 || slatePool <= 0 ? 'disabled' : ''}>Assign Randomly</button>
             <button type="button" class="button button-small" id="btn-clear-all-slates" ${isTier5 ? 'disabled' : ''}>Clear all</button>
-            <button type="button" class="button button-small button-gold" id="btn-convert-action-to-slates" ${isTier5 || actionsRemaining < 1 ? 'disabled' : ''}>${isTier5 ? 'All Slates Unlocked (Tier 5)' : `Convert 1 Action → +${slatesPerAct} Slates`}</button>
+            <button type="button" class="button button-small button-gold" id="btn-convert-action-to-slates" ${isTier5 || currentPp < contestSlatesPpCost ? 'disabled' : ''}>${isTier5 ? 'All Slates Unlocked (Tier 5)' : `Contest Slates (${contestSlatesPpCost} PP → +${slatesPerAct} Slates)`}</button>
           </div>
         </div>
       </div>`;
@@ -2794,7 +2796,7 @@ function step4StateLegMarkup() {
                 <div class="v165-stepper">
                   <button type="button" class="button button-small" data-slate-step="-1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier <= bonusFloor ? 'disabled' : ''}>−</button>
                   <span class="v165-stepper-val">Tier ${curTier} / 5${bonusFloor > 0 ? ` <small style="color:var(--gold)">(Bonus: ${bonusFloor})</small>` : ''}</span>
-                  <button type="button" class="button button-small button-gold" data-slate-step="1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier >= 5 || ((partyTier >= 5) ? actionsRemaining < 1 : Number(game.stateLegSlatePool ?? 0) < 1) ? 'disabled' : ''}>+</button>
+                  <button type="button" class="button button-small button-gold" data-slate-step="1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier >= 5 || (partyTier < 5 && Number(game.stateLegSlatePool ?? 0) < 1) ? 'disabled' : ''}>+</button>
                 </div>`;
                 })()}
               `}
@@ -2831,7 +2833,7 @@ function renderStatewideExecutiveDrawerMarkup(year) {
         <span class="turnout-chip">${totalContested} / ${onCycleOffices.length} Contested</span>
       </summary>
       <p class="map-summary" style="margin:8px 0 12px">
-        Contest independent statewide constitutional offices—Attorneys General, Secretaries of State, Treasurers, and sectoral commissioners. States where you hold the Governorship or any statewide seat are contested automatically; other seats cost <b>$500K + 1 Action</b> each or <b>$1.5M</b> for a full state slate.
+        Contest independent statewide constitutional offices—Attorneys General, Secretaries of State, Treasurers, and sectoral commissioners. States where you hold the Governorship or any statewide seat are contested automatically; other seats cost <b>$500K</b> each or <b>$1.5M</b> for a full state slate.
       </p>
       <div class="v165-chamber-grid">
         ${stateIds.map((stId) => {
@@ -2968,7 +2970,18 @@ function step3PrimariesMarkup() {
   const stateStandouts = (game.stateLegStandouts?.[primaryParty] || game.stateLegStandouts?.[game.player?.id] || []);
   const matchingStandout = stateStandouts.find((s) => (s.state || s.stateId) === stateId);
   const isStatehouseStandoutRecruit = Boolean(recruit.isStateLegStandout || recruit.office === 'stateLeg' || matchingStandout);
-  const recruitCost = isStatehouseStandoutRecruit ? 0 : 1; // $0 cost for sitting state lawmakers
+  const recruitPpCost = window.PartyChairEngine?.getCandidateRecruitmentPpCost
+    ? window.PartyChairEngine.getCandidateRecruitmentPpCost(game, primaryRace, { candidate: matchingStandout || recruit })
+    : (primaryRace.startsWith('house:') ? 2 : primaryRace.startsWith('senate:') ? 5 : primaryRace.startsWith('governor:') ? 8 : 0);
+  const canAffordRecruitPp = window.PartyChairEngine?.canAffordPoliticalPower
+    ? window.PartyChairEngine.canAffordPoliticalPower(game, recruitPpCost)
+    : (Number(game.politicalPower ?? 50) >= recruitPpCost);
+  const filterPpCost = window.PartyChairEngine?.getFilteringSupportPpCost
+    ? window.PartyChairEngine.getFilteringSupportPpCost(primaryRace)
+    : (primaryRace.startsWith('house:') ? 1 : (primaryRace.startsWith('senate:') || primaryRace.startsWith('governor:')) ? 2 : 0);
+  const canAffordFilterPp = window.PartyChairEngine?.canAffordPoliticalPower
+    ? window.PartyChairEngine.canAffordPoliticalPower(game, filterPpCost)
+    : (Number(game.politicalPower ?? 50) >= filterPpCost);
   const happiness = Math.round(game.sittingMemberHappiness ?? 70);
   const endorsedCount = Object.keys(game.primaryEndorsements || {}).length;
 
@@ -3028,9 +3041,9 @@ function step3PrimariesMarkup() {
             data-race="${primaryRace}"
             data-party="${primaryParty}"
             data-candidate="${candidate.id}"
-            title="${isThisEndorsed ? 'Filtered national party support active for this candidate' : 'Filter national party resources and institutional backing (+10 pts in primary)'}"
-            ${game.phase !== 'organizing' || isThisEndorsed ? 'disabled' : ''}>
-            ${isThisEndorsed ? 'Filtered Support ✓' : 'Filtering support'}
+            title="${isThisEndorsed ? 'Filtered national party support active for this candidate' : `Filter national party resources and institutional backing (${filterPpCost} PP, +10 pts in primary)`}"
+            ${game.phase !== 'organizing' || isThisEndorsed || !canAffordFilterPp ? 'disabled' : ''}>
+            ${isThisEndorsed ? 'Filtered Support ✓' : `Filtering support${filterPpCost > 0 ? ` (${filterPpCost} PP)` : ' (0 PP)'}`}
           </button>
         </div>
       </div>
@@ -3182,8 +3195,8 @@ function step3PrimariesMarkup() {
           })()}
         </div>
         <button type="button" class="button button-small" data-action="encourage-state-recruit" data-race="${primaryRace}" data-party="${primaryParty}"
-          ${game.phase !== 'organizing' || (game.organizingActionsRemaining ?? game.actionsLeft) <= 0 || (recruitCost > 0 && game.treasury < recruitCost) || field.some((c) => c.recruit) ? 'disabled' : ''}>
-          ${field.some((c) => c.recruit) ? 'In Primary ✓' : isStatehouseStandoutRecruit ? 'Recruit · Free ($0) (1 action)' : `Recruit · ${money(recruitCost)} (1 action)`}
+          ${game.phase !== 'organizing' || !canAffordRecruitPp || field.some((c) => c.recruit) ? 'disabled' : ''}>
+          ${field.some((c) => c.recruit) ? 'In Primary ✓' : `Recruit · ${recruitPpCost} PP`}
         </button>
       </article>
 
@@ -3277,8 +3290,8 @@ function step3PrimariesMarkup() {
                 </select>
               </div>
               <button type="button" class="button button-small button-gold" id="btn-offer-fusion-endorsement" data-race="${safe(primaryRace)}"
-                ${game.phase !== 'organizing' || (game.organizingActionsRemaining ?? game.actionsLeft) <= 0 ? 'disabled' : ''}>
-                Offer Fusion Line (1 Action)
+                ${game.phase !== 'organizing' ? 'disabled' : ''}>
+                Offer Fusion Line
               </button>
             </div>
             <small style="display:block;margin-top:8px;color:var(--muted);font-size:12px">
@@ -3327,13 +3340,11 @@ function legislationMarkup() {
 }
 
 function step4WorkMarkup() {
-  if (game.phase === 'organizing' && (game.actionsLeft <= 0 || typeof game.actionsLeft !== 'number') && (game.organizingActionsRemaining > 0)) {
-    game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-  }
-  const actionsRemaining = typeof game.organizingActionsRemaining === 'number'
-    ? game.organizingActionsRemaining
-    : (game.actionsLeft || 0);
-  const disabled = actionsRemaining <= 0 || game.phase === 'complete' ? 'disabled' : '';
+  const currentPp = window.PartyChairEngine?.getPoliticalPower
+    ? window.PartyChairEngine.getPoliticalPower(game)
+    : Number(game.politicalPower ?? 50);
+  const canAffordPp = (cost) => currentPp >= cost;
+  const disabled = game.phase === 'complete' ? 'disabled' : '';
   const identity = playerIdentity();
   const activeBill = BILLS.find((bill) => bill.id === game.pendingBill?.id);
   const happiness = game.sittingMemberHappiness ?? 70;
@@ -3372,11 +3383,11 @@ function step4WorkMarkup() {
           <div class="eyebrow">Step 5 of 5 · The Recruitment Phase</div>
           <h2>Execute Party Machine Operations</h2>
         </div>
-        <span class="action-count">${game.organizingActionsRemaining ?? game.actionsLeft ?? 20} <small>actions left</small></span>
+        <span class="action-count">${currentPp} <small>PP available</small></span>
       </div>
       <div class="v13-action-pool-meter">
-        <span class="v13-action-counter-pill">[ ${game.organizingActionsRemaining ?? game.actionsLeft ?? 20} Actions Remaining ]</span>
-        <p>Spend your 20 pre-campaign leadership actions on 50-state chapters, legislative bills, voter drives, and candidate recruitment before advancing to the general campaign.</p>
+        <span class="v13-action-counter-pill">[ ${currentPp} Political Power Available ]</span>
+        <p>Spend Political Power (PP) and committee funds on 50-state operations, legislative bills, voter drives, and candidate recruitment before advancing to primaries and the general campaign.</p>
       </div>
       ${activeEraFeedbackBannerMarkup()}
 
@@ -3387,22 +3398,22 @@ function step4WorkMarkup() {
           const regSpec = window.PartyChairEngine?.getRegistrationTierSpec
             ? window.PartyChairEngine.getRegistrationTierSpec(regTier)
             : { cost: regTier, yield: [100, 1000, 2000, 3000, 5000, 10000][regTier] || 100 };
-          const regDisabled = disabled || (game.treasury < regSpec.cost);
+          const regDisabled = disabled || !canAffordPp(8) || (game.treasury < regSpec.cost);
           return `
         <div class="action-card v164-registration-card">
-          <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>1 action · ${regSpec.cost}M</span></div>
+          <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>8 PP · $${regSpec.cost}M</span></div>
           <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters at current institutional status).</p>
           <div class="inline-controls">
             <select id="reg-state">${STATES.map((s) => `<option value="${s.id}" ${s.id === getSelectedActionState('reg-state', mapState) ? 'selected' : ''}>${s.id} · ${safe(s.name)}</option>`).join('')}</select>
-            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>Register</button>
+            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>Register (8 PP)</button>
           </div>
         </div>`;
         })()}
 
         <!-- 3. Court Politician to Caucus / Defect -->
         <div class="action-card" style="border-color:#1abc9c88;background:linear-gradient(145deg,#102624,#111b26)">
-          <div class="action-head"><i style="color:#1abc9c">🤝</i><b>Court Politician to Caucus / Defect</b><span>1 action · Free</span></div>
-          <p>Court sitting Senators, Governors, and House members to switch party affiliation. Requires Tier 3 (or Happiness ≤ 10).</p>
+          <div class="action-head"><i style="color:#1abc9c">🤝</i><b>Court Politician to Caucus / Defect</b><span>50 PP · Free ($0M)</span></div>
+          <p>Court sitting Senators, Governors, and House members to switch party affiliation. Requires Tier 3 (or Happiness ≤ 10) and 50 PP in Recruitment.</p>
           ${(() => {
             const pTier = (typeof getPartyInstitutionalTier === 'function')
               ? getPartyInstitutionalTier(game, identity)
@@ -3446,8 +3457,8 @@ function step4WorkMarkup() {
                 ${optionsHtml || '<option value="" disabled>[ No Eligible Lawmakers Available ]</option>'}
               </select>
               ${roleOptions}
-              <div style="font-size:11.5px;color:#7df2da;margin-bottom:4px">ℹ Unhappy caucus courting is now primarily an <b>Off-Cycle Interlude</b> action (so defectors run on your ticket from Day 1).</div>
-              <button type="button" class="button button-small" style="border-color:#1abc9c;color:#7df2da" data-action="persuade-independent-caucus" ${disabled || !eligibleTargets.length ? 'disabled' : ''}>Court Defection</button>
+              <div style="font-size:11.5px;color:#7df2da;margin-bottom:4px">ℹ Costs 50 PP during Recruitment (or use an Off-Cycle Interlude action with no Bolt discount).</div>
+              <button type="button" class="button button-small" style="border-color:#1abc9c;color:#7df2da" data-action="persuade-independent-caucus" ${disabled || !canAffordPp(50) || !eligibleTargets.length ? 'disabled' : ''}>Court Defection (50 PP)</button>
             </div>`;
           })()}
         </div>
@@ -3462,7 +3473,7 @@ function step4WorkMarkup() {
             : '';
           return activeBill
             ? `<div class="action-card v07-card-highlight">
-                <div class="action-head"><i>⌁</i><b>Pending Bill: ${safe(activeBill.name)} (${safe(game.pendingBill.stateId)})</b><span>1 action</span></div>
+                <div class="action-head"><i>⌁</i><b>Pending Bill: ${safe(activeBill.name)} (${safe(game.pendingBill.stateId)})</b><span>0 PP · Continuation</span></div>
                 <p>Enacting in ${safe(game.pendingBill.stateName || game.pendingBill.stateId)} tests local alignment. Policies that resonate with local voters rally enthusiastic support, while measures out of step with state sentiment risk public backlash. Endorsements: ${game.pendingBill.endorsements.length}/${requiredEndorsements}.</p>
                 ${signoffNote}
                 <div class="inline-controls">
@@ -3472,13 +3483,13 @@ function step4WorkMarkup() {
                 </div>
               </div>`
             : `<div class="action-card">
-                <div class="action-head"><i>§</i><b>State-Targeted Policy Bill</b><span>1 action · $2–3M</span></div>
+                <div class="action-head"><i>§</i><b>State-Targeted Policy Bill</b><span>5 PP · $2–3M</span></div>
                 <p>Requires controlling at least 1 chamber in the target state legislature (${billEligibleStates.length} eligible states). Passing signature state legislation tests regional alignment—promising meaningful local momentum if received well, but risking voter backlash if mismatched.</p>
                 ${billEligibleStates.length
                   ? `<div class="inline-controls">
                       <select id="bill-state">${billEligibleStates.map((s) => `<option value="${s.id}" ${s.id === getSelectedActionState('bill-state', billEligibleStates[0]?.id) ? 'selected' : ''}>${s.id} · ${safe(s.name)}</option>`).join('')}</select>
                       <select id="bill-choice">${unpassedBills.map((bill) => `<option value="${bill.id}">${safe(bill.name)} · ${money(bill.cost)}</option>`).join('')}</select>
-                      <button type="button" class="button button-small" data-action="introduce-bill" ${disabled || game.treasury < leastExpensiveBill ? 'disabled' : ''}>Introduce</button>
+                      <button type="button" class="button button-small" data-action="introduce-bill" ${disabled || !canAffordPp(5) || game.treasury < leastExpensiveBill ? 'disabled' : ''}>Introduce (5 PP)</button>
                     </div>`
                   : `<small class="v07-warn-note">Your party currently controls zero state legislative chambers. Win state legislative races to unlock state policy bills.</small>`}
               </div>`;
@@ -3486,8 +3497,8 @@ function step4WorkMarkup() {
 
         <!-- 6. Recruit State Candidate -->
         <div class="action-card">
-          <div class="action-head"><i>⚑</i><b>Recruit State Candidate (Avg Qual 5)</b><span>1 action</span></div>
-          <p>Encourages a local candidate (avg 5/10 quality) into a Senate Class III or Governor primary.</p>
+          <div class="action-head"><i>⚑</i><b>Recruit State Candidate (Avg Qual 5)</b><span>2/5/8 PP in Step 3</span></div>
+          <p>Encourages a local candidate (avg 5/10 quality) into a Senate Class III, Governor, or House primary.</p>
           <div class="inline-controls">
             <select id="step4-recruit-race">${recruitRaces.map((r) => `<option value="${r.id}">${safe(r.label)}</option>`).join('')}</select>
             <button type="button" class="button button-small" id="step4-open-recruit">Open in Step 3</button>
@@ -3496,24 +3507,24 @@ function step4WorkMarkup() {
 
         <!-- 7. Send a Leader on State Tour -->
         <div class="action-card tour-card">
-          <div class="action-head"><i>➜</i><b>Send a Leader on State Tour</b><span>1 action</span></div>
+          <div class="action-head"><i>➜</i><b>Send a Leader on State Tour</b><span>4 PP</span></div>
           <p>Deploy an appointed party leader to a specific state (+1–2 state chapters, +3 Fame, +memberships).</p>
           <div class="inline-controls">
             ${partyLeaderPool.length ? `
               <select id="tour-member-6" data-dup-id="tour-member">${partyLeaderPool.map((m) => `<option value="${m.id}">${safe(m.name)}${safe(formatPoliticianRoleTag(m, game))} (${safe(m.stateId || m.region)})</option>`).join('')}</select>
               <select id="tour-state">${STATES.map((s) => `<option value="${s.id}" ${s.id === getSelectedActionState('tour-state', mapState) ? 'selected' : ''}>${s.id} · ${safe(s.name)}</option>`).join('')}</select>
-              <button type="button" class="button button-small" data-action="tour" ${disabled ? 'disabled' : ''}>Deploy</button>
+              <button type="button" class="button button-small" data-action="tour" ${disabled || !canAffordPp(4) ? 'disabled' : ''}>Deploy (4 PP)</button>
             ` : `
               <select id="tour-member-7" data-dup-id="tour-member" disabled><option>[ Appoint Party Leaders in Leadership Menu to Deploy Tours ]</option></select>
-              <button type="button" class="button button-small" data-action="tour" disabled>Deploy</button>
+              <button type="button" class="button button-small" data-action="tour" disabled>Deploy (4 PP)</button>
             `}
           </div>
         </div>
 
         <!-- 8. Small-Donor Drive -->
         <div class="action-card">
-          <div class="action-head"><i>✦</i><b>Run a Small-Donor Drive</b><span>1 action · +${smallDonorYieldLabel}</span></div>
-          <p>State-targeted donor tour (~$5M baseline yield). Success scales with state party membership, faction morale, and campaign finance stance, but is subject to local visit fatigue.</p>
+          <div class="action-head"><i>✦</i><b>Run a Small-Donor Drive</b><span>3 PP · +${smallDonorYieldLabel}</span></div>
+          <p>State-targeted donor tour. Yield scales with your institutional tier and small-donor grassroots base.</p>
           <div class="inline-controls" style="display:flex;gap:8px;align-items:center">
             <select id="fundraise-state" style="flex:1">
               ${STATES.map((s) => {
@@ -3522,7 +3533,7 @@ function step4WorkMarkup() {
                 return `<option value="${s.id}" ${getSelectedActionState('fundraise-state', mapState) === s.id ? 'selected' : ''}>${s.name} (${s.id}) · ${visits} prior visit${visits === 1 ? '' : 's'} (${fatigue} yield)</option>`;
               }).join('')}
             </select>
-            <button type="button" class="button button-small button-gold" data-action="fundraise" ${disabled}>Drive</button>
+            <button type="button" class="button button-small button-gold" data-action="fundraise" ${disabled || !canAffordPp(3) ? 'disabled' : ''}>Drive (3 PP)</button>
           </div>
         </div>
 
@@ -3537,7 +3548,7 @@ function step4WorkMarkup() {
           const batchHint = certifiedCount < 35 ? '5–10 remaining states' : '3–5 remaining states';
           return `
           <div class="action-card v07-petition-card">
-            <div class="action-head"><i>✍</i><b>Launch Presidential Ballot Access Petition Drive</b><span>1 action · Statutory Cost · Presidential Slate · ${certifiedCount}/${allJurisdictions.length} Certified</span></div>
+            <div class="action-head"><i>✍</i><b>Launch Presidential Ballot Access Petition Drive</b><span>5 PP · Statutory Cost · ${certifiedCount}/${allJurisdictions.length} Certified</span></div>
             <p>Circulate multi-state presidential petitions to qualify your ticket across ${batchHint} per drive (expanding until all 50 states + DC are certified). <b>Note: Downballot ballot access (U.S. Senate, House, Governor, and State Legislature) must be obtained separately per contest.</b> Active state chapters trim statutory filing costs, and a deep signature buffer shields the drive against rival audits.</p>
             ${uncertified.length ? `
             <div class="inline-controls" style="flex-direction:column;align-items:stretch;gap:6px">
@@ -3549,7 +3560,7 @@ function step4WorkMarkup() {
                 </select>
                 ${(Number(game.year || 2028) % 4) !== 0
                   ? `<button type="button" class="button button-small" style="flex:1.5;opacity:0.55;cursor:not-allowed" disabled title="Presidential ballot access cannot be gained during midterm elections.">Closed in Midterm (${game.year})</button>`
-                  : `<button type="button" class="button button-small" style="flex:1.5;border-color:var(--blue);color:var(--blue)" data-action="launch-petition-drive" ${disabled || game.treasury < 1.0 ? 'disabled' : ''}>Petition Presidential Ballot Line</button>`}
+                  : `<button type="button" class="button button-small" style="flex:1.5;border-color:var(--blue);color:var(--blue)" data-action="launch-petition-drive" ${disabled || !canAffordPp(5) || game.treasury < 1.0 ? 'disabled' : ''}>Petition Presidential Ballot Line (5 PP)</button>`}
               </div>
             </div>
             ` : `
@@ -3594,7 +3605,7 @@ function step4WorkMarkup() {
           <div class="action-card mentorship-bench-card">
             <div class="action-head">
               <i>🌱</i><b>Candidate Mentorship Pipeline & Farm Team</b>
-              <span>1 action · $2.0M · ${activeProteges.length}/3 Protégés</span>
+              <span>10 PP · ${activeProteges.length}/3 Protégés</span>
             </div>
             <p>Designate up to 3 promising breakout state legislators, mayors, or rising leaders as <b>Party Protégés</b>. Over 2–3 cycles of active mentorship, protégés gain +8–12 Fame, +1–2 Quality (capped at 9), the <i>Rising Star</i> trait, and headline future Senate, Gubernatorial, and Presidential tickets with deep party loyalty.</p>
             
@@ -3626,7 +3637,7 @@ function step4WorkMarkup() {
                     <option value="${p.id}">${safe(p.name)} · ${safe(p.officeLabel || p.office || 'Leader')}, ${safe(p.stateId || 'US')} (Fame ${Math.round(p.fame || 30)}, Qual ${p.quality || 6})</option>
                   `).join('') : '<option value="">[ No eligible emerging leaders with Fame ≤ 65 ]</option>'}
                 </select>
-                <button type="button" class="button button-small button-gold" data-action="mentor-prospect" ${disabled || game.treasury < 2.0 || !eligiblePool.length ? 'disabled' : ''}>Mentor Prospect (-$2M)</button>
+                <button type="button" class="button button-small button-gold" data-action="mentor-prospect" ${disabled || !canAffordPp(10) || !eligiblePool.length ? 'disabled' : ''}>Mentor Prospect (10 PP)</button>
               </div>
             ` : `
               <small class="v07-warn-note" style="color:#34d399;">Maximum protégé roster reached (3/3). Grooming progress will automatically advance during cycle transition.</small>
@@ -8082,7 +8093,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
               <small>Party Chapters</small>
               <b>${activeChapters} Player · ${rivalChapters} Rival</b>
               <span>Includes Youth Chapters (active organizational category)</span>
-              <button type="button" class="button button-small" data-quick-chapter="${activeState.id}" ${game.phase === 'complete' || (game.organizingActionsRemaining ?? game.actionsLeft) <= 0 || game.treasury < 6 ? 'disabled' : ''}>Open State Chapter ($6M · 1 act)</button>
+              <button type="button" class="button button-small" data-quick-chapter="${activeState.id}" ${game.phase === 'complete' || game.treasury < 6 ? 'disabled' : ''}>Open State Chapter ($6M)</button>
             </div>
             <div class="v07-kpi-box">
               <small>State Legislature & Bills</small>
@@ -8477,8 +8488,14 @@ function step1LeadershipAndBylawsMarkup() {
           ${window.RedistrictingBallotSystem?.renderBallotInitiativeActionCard ? window.RedistrictingBallotSystem.renderBallotInitiativeActionCard(game, { disabled: game.phase === 'complete', selectedState: getSelectedActionState('ballot-init-state', mapState) }) : ''}
 
           <!-- 3. Enact State Trifecta Voting Reform -->
+          ${(() => {
+            const triReformPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
+            const canAffordTriReformPp = window.PartyChairEngine?.canAffordPoliticalPower
+              ? window.PartyChairEngine.canAffordPoliticalPower(game, triReformPpCost)
+              : (Number(game.politicalPower ?? 50) >= triReformPpCost);
+            return `
           <div class="action-card v07-trifecta-card">
-            <div class="action-head"><i>🏛</i><b>Enact State Trifecta Voting Reform</b><span>Free</span></div>
+            <div class="action-head"><i>🏛</i><b>Enact State Trifecta Voting Reform</b><span>${triReformPpCost} PP · $0M</span></div>
             <p>Leverage unified state control (Governor + House + Senate) or a 2/3 supermajority in both chambers (or Nebraska's unicameral legislature) to enact structural voting and election administration laws.</p>
             ${trifectaStates.length ? `
             <div class="inline-controls" style="flex-direction:column;align-items:stretch;gap:6px">
@@ -8493,12 +8510,13 @@ function step1LeadershipAndBylawsMarkup() {
                   ${votingBills.map((b) => `<option value="${b.id}">${safe(b.name || b.shortName)}</option>`).join('')}
                 </select>
               </div>
-              <button type="button" class="button button-small" style="border-color:#c084fc;color:#e9d5ff" data-action="enact-state-voting-law" ${step1Disabled ? 'disabled' : ''}>Enact Voting Reform (Free)</button>
+              <button type="button" class="button button-small" style="border-color:#c084fc;color:#e9d5ff" data-action="enact-state-voting-law" ${step1Disabled || !canAffordTriReformPp ? 'disabled' : ''}>Enact Voting Reform (${triReformPpCost} PP)</button>
             </div>
             ` : `
             <small class="v07-warn-note">Requires a unified state trifecta (Governor + both chambers) or a 2/3 majority in both legislative chambers (or Nebraska's unicameral legislature).</small>
             `}
-          </div>
+          </div>`;
+          })()}
 
           <!-- 4. Open a State Chapter (50 States) -->
           <div class="action-card">
@@ -8856,7 +8874,7 @@ function factionsTabMarkup() {
             </div>
             <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
               <button type="button" class="v15-summit-btn" data-summit-faction="${f.id}" ${elig.eligible ? '' : 'disabled'} title="${safe(elig.eligible ? 'Open Coalition Summit to sign an accord and bring this faction into your party' : (elig.reason || 'Not yet eligible'))}" style="flex:1;padding:8px 10px;background:rgba(226,189,112,0.15);border:1px solid var(--gold);color:var(--gold);border-radius:4px;font-weight:700;cursor:${elig.eligible ? 'pointer' : 'not-allowed'};opacity:${elig.eligible ? '1' : '0.45'}">
-                🏛️ Convene Coalition Summit (1 Action)
+                🏛️ Convene Coalition Summit
               </button>
               <button type="button" class="button button-small" data-faction-op="court-independent-faction" data-faction-id="${f.id}" ${recruitLocked ? 'disabled title="Faction recruitment unlocks at Tier 4."' : ''} style="padding:8px 10px;${recruitLocked ? 'opacity:0.45;cursor:not-allowed' : ''}">
                 ${recruitLocked ? '🔒 Court Independent (Tier 4+)' : '🤝 Court Independent ($1.5M · +15 Goodwill)'}
@@ -8880,11 +8898,11 @@ function factionsTabMarkup() {
             <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
               ${canOpenCourtship ? `
                 <button type="button" class="v15-summit-btn" data-faction-op="open-courtship-dialogue" data-faction-id="${f.id}" style="flex:1;padding:8px 10px;background:rgba(56,189,248,0.15);border:1px solid #38bdf8;color:#7dd3fc;border-radius:4px;font-weight:700;cursor:pointer">
-                  🤝 Open Courtship Dialogue (1 Action)
+                  🤝 Open Courtship Dialogue ($1.5M)
                 </button>
               ` : `
                 <button type="button" class="v15-summit-btn" disabled title="Loyal to parent party (Happiness >= 50). Must be destabilized or alienated first." style="flex:1;padding:8px 10px;opacity:0.45;cursor:not-allowed">
-                  🤝 Open Courtship Dialogue (1 Action)
+                  🤝 Open Courtship Dialogue ($1.5M)
                 </button>
               `}
               ${canDriveWedge ? `
@@ -8903,7 +8921,7 @@ function factionsTabMarkup() {
         })()}
         ${canExpelFaction && !canConveneSummit && !(isInOtherParty && isOrganizing) ? `
           <button type="button" class="button button-small" data-faction-op="expel-faction" data-faction-id="${f.id}" style="margin-top:10px;width:100%;padding:7px 10px;border-color:rgba(232,136,126,0.5);color:#e8887e">
-            🚫 Expel Faction to Independent (1 Action)
+            🚫 Expel Faction to Independent
           </button>
         ` : ''}
       </article>
@@ -8998,7 +9016,9 @@ function factionsTabMarkup() {
         ${(() => {
           const activeThreats = (game.factionBoltThreats || []).filter((t) => t.status !== 'appeased' && t.status !== 'expelled');
           if (!activeThreats.length) return '';
-          const canAct = game.campaign?.active ? (game.campaign.weeklyActionsLeft || 0) > 0 : (game.actionsLeft || 0) > 0;
+          const canAct = game.campaign?.active ? (game.campaign.weeklyActionsLeft || 0) > 0 : true;
+          const actLabel = game.campaign?.active ? ' · 1 Act' : '';
+          const platformActLabel = game.campaign?.active ? ' (1 Act)' : '';
           return activeThreats.map((threat) => `
             <div class="v07-backlash-warning" style="margin-bottom:12px;border:1px solid hsl(7 62% 59%);background:hsla(7, 62%, 59%, 0.14);padding:12px 14px;border-radius:8px;color:#ffd0c8;font-size:13px">
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
@@ -9007,8 +9027,8 @@ function factionsTabMarkup() {
                   <span style="display:block;font-size:12px;margin-top:3px;color:var(--text)">${safe(threat.reason || 'Dissident faction leaders are threatening to break away and launch a rival splinter ticket.')}</span>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button type="button" class="button button-small button-gold" data-appease-faction="${safe(threat.factionId)}" data-appease-mode="concession" ${!canAct || (game.treasury || 0) < 3 ? 'disabled' : ''}>Funding Concession ($3M · 1 Act)</button>
-                  <button type="button" class="button button-small" data-appease-faction="${safe(threat.factionId)}" data-appease-mode="platform" ${!canAct ? 'disabled' : ''}>Platform Compromise (1 Act)</button>
+                  <button type="button" class="button button-small button-gold" data-appease-faction="${safe(threat.factionId)}" data-appease-mode="concession" ${!canAct || (game.treasury || 0) < 3 ? 'disabled' : ''}>Funding Concession ($3M${actLabel})</button>
+                  <button type="button" class="button button-small" data-appease-faction="${safe(threat.factionId)}" data-appease-mode="platform" ${!canAct ? 'disabled' : ''}>Platform Compromise${platformActLabel}</button>
                 </div>
               </div>
             </div>
@@ -9148,7 +9168,7 @@ function summitModalMarkup() {
   if (!demands) return '';
 
   const natVoters = Number(game?.voterModel?.factions?.[f.id] ?? f.targetVoters ?? 1000000);
-  const canAfford = (game?.organizingActionsRemaining ?? 20) >= 1;
+  const canAfford = true;
   const hasHostile = demands.cohabitationPreview?.some((p) => p.impact === 'hostile');
 
   return `
@@ -9173,8 +9193,8 @@ function summitModalMarkup() {
           </div>
         ` : `
           <div style="display:flex;justify-content:space-between;align-items:center;background:rgba(226,189,112,0.08);border:1px solid rgba(226,189,112,0.25);padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px">
-            <span>Summit Cost: <b style="color:var(--gold)">1 Organizing Action</b></span>
-            <span>Actions Available: <b style="color:${canAfford ? '#75c89a' : '#e8887e'}">${game?.organizingActionsRemaining ?? 20} / 20</b></span>
+            <span>Summit Cost: <b style="color:var(--gold)">$0M · Charter Agreement</b></span>
+            <span>Status: <b style="color:#75c89a">Ready to Convene</b></span>
           </div>
 
           <div style="margin-bottom:18px">
@@ -9229,7 +9249,7 @@ function summitModalMarkup() {
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">
             <button type="button" class="button" data-close-summit="true" style="padding:8px 16px">Cancel</button>
             <button type="button" class="button button-gold" data-sign-accord="${f.id}" ${canAfford ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} style="padding:8px 18px;font-weight:800">
-              📜 Sign Coalition Accord (1 Action)
+              📜 Sign Coalition Accord
             </button>
           </div>
         `}
@@ -9343,8 +9363,8 @@ function diaryMarkup() {
 function getMorningWireHeadline(game) {
   const year = game.year || 2028;
   const isCamp = Boolean(game.campaign?.active);
-  const actionsRem = game.organizingActionsRemaining ?? 20;
-  const phaseLabel = isCamp ? `CAMPAIGN MONTH ${game.campaign.month || game.campaign.week}/5 · ${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8} ACTIONS REMAINING` : `ORGANIZING PHASE · ${actionsRem} ACTIONS REMAINING`;
+  const currentPp = window.PartyChairEngine?.getPoliticalPower ? window.PartyChairEngine.getPoliticalPower(game) : Number(game.politicalPower ?? 50);
+  const phaseLabel = isCamp ? `CAMPAIGN MONTH ${game.campaign.month || game.campaign.week}/5 · ${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8} ACTIONS REMAINING` : `RECRUITMENT PHASE · ${currentPp} PP AVAILABLE`;
   const presLead = (game.phase === 'complete')
     ? (game.lastElection?.presidential ? `${game.lastElection.presidential.winnerName || 'Winner'} claims Electoral College victory` : 'Election concluded')
     : (game.forecasters?.cooked?.rating || 'Ossoff-Vance battleground remains tight across Sunbelt and Rust Belt');
@@ -9895,21 +9915,27 @@ function presidentialPrimaryGauntletMarkup(game) {
 
       <div style="margin-top: 14px; background: #070d18; border: 1px solid #1e2d42; border-radius: 8px; padding: 14px;">
         <h4 style="margin: 0 0 8px 0; font-size: 13px; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.5px;">Chair Primary Strategy Actions</h4>
-        ${pp.chairStrategyUsed
-          ? `<p style="font-size: 12px; color: #94a3b8; margin: 0;"><i>Chair leadership action deployed for this wave. Further strategic interventions unlock in the next wave or at the convention.</i></p>`
+        ${(() => {
+          const priPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.primaryInfluence ?? 5;
+          const canAffordPriPp = window.PartyChairEngine?.canAffordPoliticalPower
+            ? window.PartyChairEngine.canAffordPoliticalPower(game, priPpCost)
+            : (Number(game.politicalPower ?? 50) >= priPpCost);
+          return pp.chairStrategyUsed
+          ? `<p style="font-size: 12px; color: #94a3b8; margin: 0;"><i>Chair leadership intervention deployed for this wave. Further strategic interventions unlock in the next wave or at the convention.</i></p>`
           : `<div class="gauntlet-strategy-actions">
               <button type="button" class="button" data-pres-strategy="neutrality">
-                <b>Institutional Neutrality</b> · <small>+6 Faction Harmony</small>
+                <b>Institutional Neutrality</b> · <small>0 PP · +6 Faction Harmony</small>
               </button>
               ${activeCandidates[0] ? `
-              <button type="button" class="button" data-pres-strategy="back_candidate" data-candidate-id="${activeCandidates[0].id}" ${(game.treasury || 0) < 3.0 ? 'disabled' : ''}>
-                <b>Deploy Committee Warchest</b> · <small>$3.0M for +5.0% Wave Lift to Frontrunner</small>
+              <button type="button" class="button" data-pres-strategy="back_candidate" data-candidate-id="${activeCandidates[0].id}" ${!canAffordPriPp || (game.treasury || 0) < 3.0 ? 'disabled' : ''}>
+                <b>Deploy Committee Warchest</b> · <small>${priPpCost} PP · $3.0M for +5.0% Wave Lift to Frontrunner</small>
               </button>` : ''}
               ${activeCandidates.length > 2 && activeCandidates[activeCandidates.length - 1] ? `
-              <button type="button" class="button" data-pres-strategy="broker_lane" data-candidate-id="${activeCandidates[activeCandidates.length - 1].id}" ${game.actionsLeft <= 0 ? 'disabled' : ''}>
-                <b>Broker Lane Consolidation</b> · <small>Rival Drops Out & Endorses</small>
+              <button type="button" class="button" data-pres-strategy="broker_lane" data-candidate-id="${activeCandidates[activeCandidates.length - 1].id}" ${!canAffordPriPp ? 'disabled' : ''}>
+                <b>Broker Lane Consolidation</b> · <small>${priPpCost} PP · Rival Drops Out & Endorses</small>
               </button>` : ''}
-            </div>`}
+            </div>`;
+        })()}
       </div>
 
       <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
@@ -9924,6 +9950,10 @@ function stepAsideDilemmaModalMarkup(game) {
   if (!game?.presidentialPrimaries?.incumbentVulnerable || game.presidentialPrimaries.incumbentSteppedAside || game.presidentialPrimaries.incumbentContestChosen || (game.presidentialApproval ?? 44) >= 40) {
     return '';
   }
+  const stepAsidePpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.primaryInfluence ?? 5;
+  const canAffordStepAside = window.PartyChairEngine?.canAffordPoliticalPower
+    ? window.PartyChairEngine.canAffordPoliticalPower(game, stepAsidePpCost)
+    : (Number(game.politicalPower ?? 50) >= stepAsidePpCost);
 
   return `
     <div class="v08-modal-overlay">
@@ -9939,7 +9969,7 @@ function stepAsideDilemmaModalMarkup(game) {
             <p style="font-size: 12px; color: #94a3b8; line-height: 1.45; margin: 0 0 14px 0;">
               The President gracefully declines re-election. Avoids an agonizing primary civil war, reduces governing fatigue drag by 60%, and opens the nomination to a dynamic open-seat field.
             </p>
-            <button type="button" class="button button-gold" id="btn-step-aside-confirm">Orchestrate Graceful Step-Aside →</button>
+            <button type="button" class="button button-gold" id="btn-step-aside-confirm" ${canAffordStepAside ? '' : 'disabled'}>Orchestrate Graceful Step-Aside (${stepAsidePpCost} PP) →</button>
           </div>
           <div style="background: #1e293b; border: 1px solid #ef4444; border-radius: 8px; padding: 16px;">
             <h3 style="color: #f87171; margin: 0 0 8px 0; font-size: 15px;">Option B: Stand by the Incumbent</h3>
@@ -10140,7 +10170,7 @@ function renderBallotCrisisModalMarkup(game) {
               <b>Emergency Signature Cure Blitz</b>
               <small style="display:block;color:#bae6fd">Mobilize grassroots volunteers to contact signers and cure defective affidavits before certification.</small>
             </div>
-            <span style="font-size:12px;white-space:nowrap;padding:4px 8px;border-radius:6px;background:#0004">1 Action · $1.5M · 60% Overturn</span>
+            <span style="font-size:12px;white-space:nowrap;padding:4px 8px;border-radius:6px;background:#0004">${game?.campaign?.active ? '1 Action · ' : ''}$1.5M · 60% Overturn</span>
           </button>
           <button type="button" class="button" data-action="resolve-ballot-crisis" data-crisis-option="concede" style="justify-content:space-between;text-align:left;padding:12px;border-color:#64748b66;opacity:0.85">
             <div>
@@ -10405,13 +10435,17 @@ function campaignMarkup() {
   else if (tab === 'diplomacy-hub' && window.CoalitionPoliticsSystem?.isDiplomacyHubUnlocked?.(game)) viewportContent = window.CoalitionPoliticsSystem.renderDiplomacyHubTab(game);
   else viewportContent = actionsTabMarkup();
 
+  const currentPpHud = window.PartyChairEngine?.getPoliticalPower
+    ? window.PartyChairEngine.getPoliticalPower(game)
+    : Number(game.politicalPower ?? 50);
+
   return `
     <header class="topbar">
       <div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div>
       <div class="top-status">
         <span style="--party:${player.color}" class="status-party">${safe(player.name)}</span>
         <span class="status-divider"></span>
-        <span>${game.phase === 'organizing' ? `${game?.year || 2028} · THE RECRUITMENT PHASE (${game.organizingActionsRemaining ?? 20} Actions Remaining)` : game.campaign?.active ? `${game?.year || 2028} · CAMPAIGN MONTH ${game.campaign.week}/5` : `${game?.year || 2028} · ELECTION COMPLETE`}</span>
+        <span>${game.phase === 'organizing' ? `${game?.year || 2028} · THE RECRUITMENT PHASE (${currentPpHud} PP Available)` : game.campaign?.active ? `${game?.year || 2028} · CAMPAIGN MONTH ${game.campaign.week}/5` : `${game?.year || 2028} · ELECTION COMPLETE`}</span>
         ${window.PartySystemsUI ? window.PartySystemsUI.renderTopBarEraBadge(game) : ''}
         ${/* [v0.18.4 MEDIA-SHOCKS] */ window.MediaShocksSystem ? window.MediaShocksSystem.renderTopHudPill(game) : ''}
         ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHeaderControls(game) : ''}
@@ -10430,7 +10464,7 @@ function campaignMarkup() {
             <div class="eyebrow">Coalition Builder: Party Chair · Version 1.0.0</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
-            <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${game.organizingActionsRemaining ?? 20} recruitment actions remaining before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
+            <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHud} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
           </div>
         </div>
         <div class="v07-header-badges">
@@ -10442,7 +10476,7 @@ function campaignMarkup() {
           ${game.campaign?.active
             ? `<span class="v07-happiness-pill">Campaign Actions: <b>${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8}</b></span>
                <span class="v07-happiness-pill">Wave Momentum: <b>${game.campaign.waveMomentum >= 0 ? 'D' : 'R'}+${Math.abs(game.campaign.waveMomentum || 0).toFixed(1)}</b></span>`
-            : `<span class="v07-happiness-pill">Recruitment Actions Remaining: <b>${game.organizingActionsRemaining ?? 20}/20</b></span>`}
+            : `<span class="v07-happiness-pill">Political Power: <b>${currentPpHud} PP</b></span>`}
         </div>
       </section>
 
@@ -10507,12 +10541,8 @@ function campaignMarkup() {
 function syncGameSessionState() {
   if (!game) return;
   if (game.phase === 'organizing') {
-    if (typeof game.organizingActionsRemaining !== 'number') {
-      game.organizingActionsRemaining = 20;
-    }
-    if ((game.actionsLeft <= 0 || typeof game.actionsLeft !== 'number') && game.organizingActionsRemaining > 0) {
-      game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-    }
+    game.organizingActionsRemaining = 0;
+    game.actionsLeft = 0;
   }
 
   // Bug 2 Fix: Pre-initialize game.priorities and game.priorities.additional so listeners & DOM match reliably
@@ -11624,16 +11654,21 @@ function renderPresidentialPrimaryScreen() {
           </label>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">
-          ${activeCands.filter((c) => !c.droppedOut).map((c) => `
+          ${activeCands.filter((c) => !c.droppedOut).map((c) => {
+            const priPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.primaryInfluence ?? 5;
+            const canAffordPri = window.PartyChairEngine?.canAffordPoliticalPower
+              ? window.PartyChairEngine.canAffordPoliticalPower(game, priPpCost)
+              : (Number(game.politicalPower ?? 50) >= priPpCost);
+            return `
             <div class="v165-chamber-card">
               <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
                 <span style="width:12px;height:12px;border-radius:50%;background:${c.color}"></span>
                 <b>${safe(c.name)}</b>
               </div>
               <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${safe(c.factionName)} · Q ${Number(c.quality).toFixed(1)} · Fame ${Math.round(c.fame)}</div>
-              <button type="button" class="button button-small" data-pri-filter-cand="${safe(c.id)}">Deploy Primary Support</button>
-            </div>
-          `).join('')}
+              <button type="button" class="button button-small" data-pri-filter-cand="${safe(c.id)}" ${canAffordPri ? '' : 'disabled'}>Deploy Primary Support (${priPpCost} PP)</button>
+            </div>`;
+          }).join('')}
         </div>
       </div>
     `;
@@ -11667,9 +11702,13 @@ function renderPresidentialPrimaryScreen() {
           <select id="pri-filter-state">
             ${statesToday.map((st) => `<option value="${safe(st)}" ${primaryFilterStatePick === st ? 'selected' : ''}>${safe(st)}</option>`).join('')}
           </select>
-          ${activeCands.filter((c) => !c.droppedOut).slice(0, 6).map((c) => `
-            <button type="button" class="button button-small" data-pri-filter-cand="${safe(c.id)}" style="border-color:${c.color}">Support ${safe(c.name)}</button>
-          `).join('')}
+          ${activeCands.filter((c) => !c.droppedOut).slice(0, 6).map((c) => {
+            const priPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.primaryInfluence ?? 5;
+            const canAffordPri = window.PartyChairEngine?.canAffordPoliticalPower
+              ? window.PartyChairEngine.canAffordPoliticalPower(game, priPpCost)
+              : (Number(game.politicalPower ?? 50) >= priPpCost);
+            return `<button type="button" class="button button-small" data-pri-filter-cand="${safe(c.id)}" style="border-color:${c.color}" ${canAffordPri ? '' : 'disabled'}>Support ${safe(c.name)} (${priPpCost} PP)</button>`;
+          }).join('')}
         </div>
       </div>
     `;
@@ -11905,23 +11944,10 @@ function dispatchAction(actionId, payload = {}) {
   ) {
     actionId = 'start-presidential-primary';
   }
-  if (game && game.phase === 'organizing' && (game.actionsLeft <= 0 || typeof game.actionsLeft !== 'number') && (game.organizingActionsRemaining > 0)) {
-    game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-  }
-  const prevActions = game?.actionsLeft ?? 0;
-  const prevOrg = game?.organizingActionsRemaining;
   game = takeAction(game, actionId, payload);
   if (game && game.phase === 'organizing') {
-    if (typeof game.organizingActionsRemaining !== 'number') {
-      game.organizingActionsRemaining = 20;
-    }
-    if (game.actionsLeft < prevActions && game.organizingActionsRemaining === prevOrg) {
-      const spent = prevActions - game.actionsLeft;
-      game.organizingActionsRemaining = Math.max(0, game.organizingActionsRemaining - spent);
-      if (game.organizingActionsRemaining > 0 && game.actionsLeft <= 0) {
-        game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-      }
-    }
+    game.organizingActionsRemaining = 0;
+    game.actionsLeft = 0;
   }
   if (game && window.PartyChairEngine?.enforceGameTrustCaps) {
     window.PartyChairEngine.enforceGameTrustCaps(game);
@@ -12448,9 +12474,6 @@ function bind() {
 
   // Generic [data-action] handlers
   document.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', () => {
-    if (game && game.phase === 'organizing' && (game.actionsLeft <= 0 || typeof game.actionsLeft !== 'number') && (game.organizingActionsRemaining > 0)) {
-      game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-    }
     const action = button.dataset.action;
     let payload = {};
     if (action === 'recruit') payload.memberId = button.dataset.member;
@@ -12540,71 +12563,9 @@ function bind() {
       payload.raceId = button.dataset.race;
       payload.leaderId = document.querySelector('#deploy-leader-select')?.value;
     }
-    const prevActionsLeft = game?.actionsLeft ?? 0;
-    const prevTreasury = game?.treasury ?? 0;
     const actionId = payload.actionId || action;
     delete payload.actionId;
     dispatchAction(actionId, payload);
-
-    // Graceful standalone UI fallback if engine.js v0.9 action handlers are pending merge
-    if (actionId === 'voter-registration-drive' && game && game.actionsLeft === prevActionsLeft && prevActionsLeft > 0 && prevTreasury >= 5) {
-      game.treasury -= 5;
-      game.actionsLeft -= 1;
-      if (typeof game.organizingActionsRemaining === 'number') {
-        game.organizingActionsRemaining = Math.max(0, game.organizingActionsRemaining - 1);
-        if (game.organizingActionsRemaining > 0 && game.actionsLeft <= 0) {
-          game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-        }
-      }
-      const stObj = STATES.find((s) => s.id === payload.stateId);
-      const isMajor = V07 ? V07.isMajorParty(game, 'player') : ['people', 'heritage'].includes(playerIdentity());
-      const stateEv = stObj?.ev || 3;
-      const voterGain = isMajor ? (2500 * stateEv) : (1000 * stateEv);
-      if (window.PartyChairEngine?.addVotersToModel && game.voterModel) {
-        window.PartyChairEngine.addVotersToModel(game.voterModel, payload.stateId, voterGain, playerIdentity());
-      }
-      if (!game.stateVoterDeltas) game.stateVoterDeltas = {};
-      if (!game.stateVoterDeltas[payload.stateId]) game.stateVoterDeltas[payload.stateId] = {};
-      game.stateVoterDeltas[payload.stateId][playerIdentity()] = (game.stateVoterDeltas[payload.stateId][playerIdentity()] || 0) + voterGain;
-      game.lastNote = `Conducted Voter Registration & Outreach in ${payload.stateId} (+${voterGain.toLocaleString()} registered voters).`;
-    }
-    if ((actionId === 'persuade-independent-caucus' || actionId === 'court-politician') && game && game.actionsLeft === prevActionsLeft && prevActionsLeft > 0 && prevTreasury >= 4 && payload.targetId) {
-      const targetObj = (game.sittingMembers || []).find((m) => m.id === payload.targetId || m.name === payload.targetId || m.sittingId === payload.targetId);
-      const canCourt = window.BallotAccess?.canCourtPoliticians
-        ? window.BallotAccess.canCourtPoliticians(game, playerIdentity(), targetObj)
-        : ((window.PartyChairEngine?.getPartyInstitutionalTier?.(game, playerIdentity()) ?? 5) >= 3 || (targetObj && Number(targetObj.happiness ?? 50) <= 10));
-      if (!canCourt) {
-        game.lastNote = 'Courting sitting lawmakers requires Tier 3 (unless lawmaker Happiness <= 10).';
-        render();
-        return;
-      }
-      const targetParty = playerIdentity();
-      const rawPartyTag = targetParty === 'people' ? 'D' : targetParty === 'heritage' ? 'R' : targetParty === 'player' ? (game.player?.partyCode || 'P') : targetParty.toUpperCase().slice(0, 3);
-      game.treasury -= 4;
-      game.actionsLeft -= 1;
-      if (typeof game.organizingActionsRemaining === 'number') {
-        game.organizingActionsRemaining = Math.max(0, game.organizingActionsRemaining - 1);
-        if (game.organizingActionsRemaining > 0 && game.actionsLeft <= 0) {
-          game.actionsLeft = Math.min(4, game.organizingActionsRemaining);
-        }
-      }
-      game.sittingMembers = (game.sittingMembers || []).map((m) => {
-        if (m.id === payload.targetId || m.name === payload.targetId || m.sittingId === payload.targetId) {
-          return {
-            ...m,
-            party: targetParty,
-            rawParty: rawPartyTag,
-            caucus: targetParty,
-            isIndependent: false,
-            hasSwitchedThisCycle: true,
-          };
-        }
-        return m;
-      });
-      game.roster = [...new Set([...(game.roster || []), payload.targetId])];
-      game.recruited = [...new Set([...(game.recruited || game.roster || []), payload.targetId])];
-      game.lastNote = `Courted lawmaker ${payload.targetId} to defect to ${safe(game.player?.name || 'your party')}.`;
-    }
     render();
   }));
 

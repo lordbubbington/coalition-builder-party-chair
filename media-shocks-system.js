@@ -869,6 +869,25 @@
     return round(6 * mult, 1);
   }
 
+  function spendMediaPp(game, ppCost, reason) {
+    const needed = Math.max(0, Math.round(Number(ppCost) || 0));
+    if (needed === 0) return { ok: true, game };
+    const Eng = global.PartyChairEngine || (typeof window !== 'undefined' && window.PartyChairEngine);
+    if (Eng && typeof Eng.spendPoliticalPower === 'function') {
+      return Eng.spendPoliticalPower(game, needed, reason);
+    }
+    const core = global.PoliticalPowerCore || (typeof window !== 'undefined' && window.PoliticalPowerCore);
+    if (core && typeof core.spendPoliticalPower === 'function') {
+      return core.spendPoliticalPower(game, needed, reason);
+    }
+    if (Number.isFinite(Number(game?.politicalPower))) {
+      const cur = Math.max(0, Math.round(Number(game.politicalPower)));
+      if (cur < needed) return { ok: false, game, note: `Insufficient Political Power for ${reason}: requires ${needed} PP (${cur} PP available).` };
+      return { ok: true, game: { ...game, politicalPower: cur - needed } };
+    }
+    return { ok: true, game };
+  }
+
   function handleAction(game, actionId, payload = {}) {
     if (!game) return null;
     const p = payload?.payload ? payload.payload : (payload || {});
@@ -880,9 +899,10 @@
       }
       const cost = getMediaChannelInvestCost(game);
       const channel = CHANNEL_IDS.includes(p.channel) ? p.channel : 'digital';
-      const acts = consumeOrganizingAction(game);
-      if (!acts) return { ...game, lastNote: 'No organizing actions remaining to invest in media channels.' };
       if ((game.treasury || 0) < cost) return { ...game, lastNote: `Need $${cost}M to invest in ${channel} media reach.` };
+      const ppRes = spendMediaPp(game, 8, 'Media Channel Investment');
+      if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
+      game = ppRes.game;
 
       const eco = normalizeMediaEcosystem(game.mediaEcosystem, game);
       const pKey = getPlayerKey(game);
@@ -904,10 +924,9 @@
         cableWarn = ' (Over-indexed Cable >88: -1 Independents Trust)';
       }
       const chObj = MEDIA_CHANNELS.find((c) => c.id === channel) || { fullName: channel };
-      const note = `Invested $${cost}M in ${chObj.fullName}: reach ${before} → ${after} (+8 permanent, upkeep secured).${cableWarn}`;
+      const note = `Invested $${cost}M (-8 PP) in ${chObj.fullName}: reach ${before} → ${after} (+8 permanent, upkeep secured).${cableWarn}`;
       return {
         ...game,
-        ...acts,
         treasury: round((game.treasury || 0) - cost, 2),
         mediaEcosystem: eco,
         trust: nextTrust,
@@ -920,9 +939,12 @@
       const cost = 4;
       const channel = CHANNEL_IDS.includes(p.channel) ? p.channel : 'broadcast';
       const targetPartyId = p.targetPartyId || p.rivalId || getPrimaryRivalKey(game);
-      const acts = consumeOrganizingAction(game);
-      if (!acts) return { ...game, lastNote: 'No organizing actions remaining for a counter-narrative blitz.' };
       if ((game.treasury || 0) < cost) return { ...game, lastNote: `Need $${cost}M to launch a counter-narrative.` };
+      if (!game.campaign?.active) {
+        const ppRes = spendMediaPp(game, 8, 'Counter-Narrative Blitz');
+        if (!ppRes.ok) return { ...game, lastNote: ppRes.note };
+        game = ppRes.game;
+      }
 
       const eco = normalizeMediaEcosystem(game.mediaEcosystem, game);
       if (!eco[targetPartyId]) eco[targetPartyId] = buildPartyMediaEntry(targetPartyId);
@@ -939,10 +961,9 @@
       eco[targetPartyId] = targetRec;
 
       const chObj = MEDIA_CHANNELS.find((c) => c.id === channel) || { fullName: channel };
-      const note = `Counter-Narrative Blitz ($${cost}M): suppressed ${targetPartyId} reach in ${chObj.fullName} by -7 for 2 cycles.`;
+      const note = `Counter-Narrative Blitz (-8 PP, -$${cost}M): suppressed ${targetPartyId} reach in ${chObj.fullName} by -7 for 2 cycles.`;
       return {
         ...game,
-        ...acts,
         treasury: round((game.treasury || 0) - cost, 2),
         mediaEcosystem: eco,
         lastNote: note,
@@ -953,8 +974,8 @@
     if (actionId === 'crisis-pivot') {
       const arc = game.activeMacroArc;
       if (!arc) return { ...game, lastNote: 'No active national crisis or climate arc to pivot toward.' };
-      const acts = consumeOrganizingAction(game);
-      if (!acts) return { ...game, lastNote: 'No organizing actions remaining for Crisis Pivot.' };
+      const acts = game.phase === 'organizing' ? {} : consumeOrganizingAction(game);
+      if (!acts) return { ...game, lastNote: 'No actions remaining for Crisis Pivot.' };
 
       const mode = p.mode || 'slider_pivot';
       const def = getShockDef(arc.id);
@@ -1139,7 +1160,11 @@
     const pKey = getPlayerKey(game);
     const rKey = getPrimaryRivalKey(game);
     const cash = Number(game.treasury || 0);
-    const noAct = Boolean(disabledAttr) || (Number(game.organizingActionsRemaining ?? game.actionsLeft ?? 0) < 1);
+    const Eng = global.PartyChairEngine || (typeof window !== 'undefined' && window.PartyChairEngine);
+    const ppOk = (Eng && typeof Eng.canAffordPoliticalPower === 'function')
+      ? Eng.canAffordPoliticalPower(game, 8)
+      : (!Number.isFinite(Number(game.politicalPower)) || Number(game.politicalPower) >= 8);
+    const noPpOrLocked = Boolean(disabledAttr) || !ppOk;
     const arc = game.activeMacroArc;
 
     const channelPills = MEDIA_CHANNELS.map((ch) => {
@@ -1157,7 +1182,7 @@
     return `
       <!-- v0.18.4 Proposal #4: Media Ecosystem & Counter-Narrative -->
       <div class="action-card ms-media-card">
-        <div class="action-head"><i>📡</i><b>Media Ecosystem &amp; Information War</b><span>1 action · $6M Invest / $4M Counter</span></div>
+        <div class="action-head"><i>📡</i><b>Media Ecosystem &amp; Information War</b><span>8 PP · $${investCost}M Invest / $4M Counter</span></div>
         <p>Build persistent 4-channel media reach (+8 permanent, avoids -2/cycle decay) or launch a Counter-Narrative blitz (-7 rival reach for 2 cycles).</p>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">${channelPills}</div>
         <div class="inline-controls" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
@@ -1167,8 +1192,8 @@
           <select id="ms-rival-select" style="flex:1;min-width:110px;">
             ${rivalOptions}
           </select>
-          <button type="button" class="button button-small button-gold" data-ms-action="invest-media-channel" ${noAct || cash < investCost ? 'disabled' : ''}>Invest +8 ($6M)</button>
-          <button type="button" class="button button-small" data-ms-action="launch-counter-narrative" ${noAct || cash < 4 ? 'disabled' : ''}>Counter -7 ($4M)</button>
+          <button type="button" class="button button-small button-gold" data-ms-action="invest-media-channel" ${noPpOrLocked || cash < investCost ? 'disabled' : ''}>Invest +8 (8 PP · $${investCost}M)</button>
+          <button type="button" class="button button-small" data-ms-action="launch-counter-narrative" ${noPpOrLocked || cash < 4 ? 'disabled' : ''}>Counter -7 (8 PP · $4M)</button>
         </div>
       </div>
 

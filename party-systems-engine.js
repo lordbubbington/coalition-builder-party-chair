@@ -2577,15 +2577,12 @@
     }
 
     const cost = options.free ? 0 : 6.0;
-    if (!options.free && ((game.actionsLeft || 0) <= 0 || Number(game.treasury || 0) < cost)) {
-      return { ...game, lastNote: `Cross-regional merger with ${regDef.name} requires 1 Leadership Action and $${cost}M treasury.` };
+    if (!options.free && Number(game.treasury || 0) < cost) {
+      return { ...game, lastNote: `Cross-regional merger with ${regDef.name} requires $${cost}M treasury.` };
     }
 
     const working = JSON.parse(JSON.stringify(game));
     working.treasury = round(Number(working.treasury || 0) - cost, 1);
-    if (!options.free) {
-      working.actionsLeft = Math.max(0, Number(working.actionsLeft || 1) - 1);
-    }
 
     // 1. Mark regional party absorbed and remove from rivals
     const nextAbsorbed = [...new Set([...(working.partySystems.regionalParties.absorbedPartyIds || []), regionalPartyId])];

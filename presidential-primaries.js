@@ -471,11 +471,42 @@
     };
   }
 
+  function spendPrimaryPp(game, ppCost, reason) {
+    const needed = Math.max(0, Math.round(Number(ppCost) || 0));
+    if (needed === 0) return { ok: true, game };
+    const Eng = (typeof window !== 'undefined' && window.PartyChairEngine)
+      || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine)
+      || (typeof global !== 'undefined' && global.PartyChairEngine)
+      || null;
+    if (Eng && typeof Eng.spendPoliticalPower === 'function') {
+      return Eng.spendPoliticalPower(game, needed, reason);
+    }
+    const core = (typeof window !== 'undefined' && window.PoliticalPowerCore)
+      || (typeof globalThis !== 'undefined' && globalThis.PoliticalPowerCore)
+      || null;
+    if (core && typeof core.spendPoliticalPower === 'function') {
+      return core.spendPoliticalPower(game, needed, reason);
+    }
+    if (Number.isFinite(Number(game?.politicalPower))) {
+      const cur = Math.max(0, Math.round(Number(game.politicalPower)));
+      if (cur < needed) {
+        return { ok: false, game, note: `Insufficient Political Power for ${reason}: requires ${needed} PP (${cur} PP available).` };
+      }
+      return { ok: true, game: { ...game, politicalPower: cur - needed } };
+    }
+    return { ok: true, game };
+  }
+
   /**
    * REQ-196: Step-Aside Decision
    * Chair pressures vulnerable incumbent to step aside, opening the field and cutting fatigue penalty.
    */
   function pressureIncumbentStepAside(game) {
+    const ppRes = spendPrimaryPp(game, 5, 'Pressure Incumbent Step-Aside');
+    if (!ppRes.ok) {
+      return { ...game, lastNote: ppRes.note };
+    }
+    game = ppRes.game;
     if (!game.presidentialPrimaries) {
       game.presidentialPrimaries = initPresidentialPrimaries(game, { stepAside: true });
     }
@@ -497,7 +528,7 @@
     const relief = curEnv * 0.60;
     game.nationalEnvironment = round(curEnv - relief, 2);
 
-    game.lastNote = 'The incumbent President has gracefully declined re-election. An open-seat primary field forms across the nation.';
+    game.lastNote = 'The incumbent President has gracefully declined re-election (-5 PP). An open-seat primary field forms across the nation.';
     return game;
   }
 
@@ -792,11 +823,16 @@
       primaries.chairStrategyUsed = true;
       game.lastNote = 'The Chair affirms strict institutional neutrality. Factions across the party appreciate the impartial stewardship (+6 Happiness).';
     } else if (actionType === 'back_candidate') {
-      // Action 2: Steer $3.0M committee funds to boost favored candidate +5.0%
+      // Action 2: Direct Primary Influence (5 PP) + $3.0M committee funds to boost favored candidate +5.0%
       const candidateId = payload.candidateId || field[0]?.id;
       const target = field.find((c) => c.id === candidateId);
       if (!target) return game;
       if ((game.treasury || 0) < 3.0) return game;
+      const ppRes = spendPrimaryPp(game, 5, 'Back Primary Candidate');
+      if (!ppRes.ok) {
+        return { ...game, lastNote: ppRes.note };
+      }
+      game = ppRes.game;
 
       game.treasury = Math.max(0, round((game.treasury || 0) - 3.0, 1));
       primaries.backedCandidateId = target.id;
@@ -809,23 +845,26 @@
           game.factionStandings[f.id] = clamp(curH - 8, 0, 100);
         }
       });
-      game.lastNote = `The Chair deploys $3.0M in committee resources behind ${target.name} (+5.0% polling lift). Rival wings register severe indignation (-8 Happiness).`;
+      game.lastNote = `The Chair deploys 5 PP and $3.0M in committee resources behind ${target.name} (+5.0% polling lift). Rival wings register severe indignation (-8 Happiness).`;
     } else if (actionType === 'broker_lane') {
-      // Action 3: Broker lane consolidation with struggling candidate (<15% share)
+      // Action 3: Broker lane consolidation with struggling candidate (<15% share) — 5 PP (no organizing action cost)
       const targetCandidateId = payload.candidateId;
       const target = field.find((c) => c.id === targetCandidateId && c.status === 'active');
       const frontrunner = [...field].filter((c) => c.status === 'active').sort((a, b) => (b.delegates || 0) - (a.delegates || 0))[0];
 
       if (!target || !frontrunner || target.id === frontrunner.id) return game;
-      if (game.actionsLeft <= 0) return game;
+      const ppRes = spendPrimaryPp(game, 5, 'Broker Primary Lane Consolidation');
+      if (!ppRes.ok) {
+        return { ...game, lastNote: ppRes.note };
+      }
+      game = ppRes.game;
 
-      game.actionsLeft -= 1;
       target.status = 'withdrawn';
       target.endorsedCandidateId = frontrunner.id;
       frontrunner.consolidatedAffinityBoost = (frontrunner.consolidatedAffinityBoost || 0) + 6.5;
       primaries.chairStrategyUsed = true;
 
-      game.lastNote = `The Chair brokers an immediate lane consolidation: ${target.name} drops out and endorses frontrunner ${frontrunner.name} in exchange for a Cabinet accord.`;
+      game.lastNote = `The Chair brokers an immediate lane consolidation (-5 PP): ${target.name} drops out and endorses frontrunner ${frontrunner.name} in exchange for a Cabinet accord.`;
     }
 
     return game;
