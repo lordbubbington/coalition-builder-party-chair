@@ -342,46 +342,7 @@
         netLeanShift += repShift; // Redder
       }
 
-      // 2. State Chapter 3-cycle streak cushion (+0.50 pts defense)
-      const stOrg = game.stateOrganizations?.[stateId] || {};
-      game.stateChapterStreaks[stateId] = game.stateChapterStreaks[stateId] || { people: 0, heritage: 0, player: 0 };
-
-      const trackedParties = Array.from(new Set(['people', 'heritage', ...Object.keys(stOrg || {})]));
-      trackedParties.forEach((partyId) => {
-        const chapters = Number(stOrg[partyId]?.chapters ?? 1);
-        if (chapters >= 2) {
-          game.stateChapterStreaks[stateId][partyId] = (game.stateChapterStreaks[stateId][partyId] || 0) + 1;
-        } else {
-          game.stateChapterStreaks[stateId][partyId] = 0;
-        }
-
-        // Check if milestone streak of 3 reached
-        if (game.stateChapterStreaks[stateId][partyId] === 3) {
-          if (partyId === 'people' || partyId === 'heritage') {
-            const cushion = (partyId === 'people') ? -0.50 : +0.50;
-            netLeanShift += cushion;
-          } else {
-            game.statePartyCushions = game.statePartyCushions || {};
-            game.statePartyCushions[stateId] = game.statePartyCushions[stateId] || {};
-            game.statePartyCushions[stateId][partyId] = clamp(
-              round((game.statePartyCushions[stateId][partyId] || 0) + 0.50, 3),
-              0,
-              4.0
-            );
-          }
-        }
-        // [MC-BALANCE-TUNE] MC-02: Concentrated state chapter networks (>= 3 chapters) reinforce durable minor cushion
-        if (chapters >= 3 && partyId !== 'people' && partyId !== 'heritage') {
-          game.statePartyCushions = game.statePartyCushions || {};
-          game.statePartyCushions[stateId] = game.statePartyCushions[stateId] || {};
-          const chBonus = chapters >= 6 ? 0.35 : 0.20;
-          game.statePartyCushions[stateId][partyId] = clamp(
-            round((game.statePartyCushions[stateId][partyId] || 0) + chBonus, 3),
-            0,
-            5.0
-          );
-        }
-      });
+      // [v0.19.7] State Chapter streak cushions & >=3 minor-party chapter cushions stripped (chapters grant +$100K & +500 voters/cycle only)
 
       if (Math.abs(netLeanShift) >= 0.001) {
         const curLean = Number(st.lean ?? 0);

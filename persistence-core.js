@@ -6,7 +6,8 @@
 (function (root) {
   'use strict';
 
-  const SAVE_KEY = 'partyChairGame.save.v1.0.2';
+  const SAVE_KEY = 'partyChairGame.save.v1.0.3';
+  const PREVIOUS_SAVE_KEY_V102 = 'partyChairGame.save.v1.0.2';
   const PREVIOUS_SAVE_KEY_V101 = 'partyChairGame.save.v1.0.1';
   const PREVIOUS_SAVE_KEY_V100 = 'partyChairGame.save.v1.0.0';
   const PREVIOUS_SAVE_KEY_V193 = 'partyChairGame.save.v19.3';
@@ -38,6 +39,7 @@
 
   const ALL_AUTOSAVE_KEYS = [
     SAVE_KEY,
+    PREVIOUS_SAVE_KEY_V102,
     PREVIOUS_SAVE_KEY_V101,
     PREVIOUS_SAVE_KEY_V100,
     PREVIOUS_SAVE_KEY_V193,
@@ -598,7 +600,7 @@
       label: slotNum === 0 ? 'Autosave' : (label || g.player?.name || `Slot ${slotNum}`).trim(),
       savedAt: encoded.savedAt,
       timestamp: Number(g._savedAt || Date.now()),
-      version: g.version || '1.0.2',
+      version: g.version || '1.0.3',
       year: g.year || 2028,
       phase: g.phase || 'organizing',
       partyName: g.player?.name || 'Party',
@@ -648,7 +650,7 @@
         backend: 'idb-v2',
         activeSlot: Number.isFinite(Number(game._activeSaveSlot)) ? Number(game._activeSaveSlot) : slotNum,
         slot: slotNum,
-        version: game.version || '1.0.2',
+        version: game.version || '1.0.3',
         year: game.year || 2028,
         partyName: game.player?.name || 'Party',
         savedAt: Number(game._savedAt || Date.now()),
@@ -936,7 +938,7 @@
           year: g.year || 2028,
           phase: g.phase || 'organizing',
           savedAt: meta.savedAt || null,
-          version: g.version || '1.0.2',
+          version: g.version || '1.0.3',
           encoding: 'legacy-localStorage',
           rawBytes,
           compressedBytes: rawBytes,
@@ -976,7 +978,7 @@
                 year: rec.year || g.year || 2028,
                 phase: rec.phase || g.phase || 'organizing',
                 savedAt: rec.savedAt || null,
-                version: rec.version || g.version || '1.0.2',
+                version: rec.version || g.version || '1.0.3',
                 encoding: rec.encoding || 'raw-object',
                 rawBytes: estRawBytes,
                 compressedBytes: estCompBytes,

@@ -481,7 +481,8 @@ async function runTests() {
     gOc.lastElection = { year: 2028, type: 'presidential', presidentialWinner: 'people', legislature: { districts: [{ winner: 'people' }] }, senate: [{ winner: 'people' }], governors: [{ winner: 'people' }], statewideResults: [{ winner: 'people' }] };
     // Expected reward: 1.0 + 0.5 + 0.1 + 0.5 + 1.0 + 1.0 + 100.0 = 104.1M -> treasury 114.1M
     const enteredOc = ocSys.initializeOffCycleInterlude(gOc, 2029);
-    assert(Math.abs(enteredOc.treasury - 114.1) < 0.01 && enteredOc.seatWinRewardPaidYear === 2028, `Off-cycle entry credits seat-win reward directly to treasury (got $${enteredOc.treasury}M)`);
+    const expectedOcTreasury = 114.1 + Number(enteredOc.lastChapterCycleReward?.treasuryM || 0);
+    assert(Math.abs(enteredOc.treasury - expectedOcTreasury) < 0.01 && enteredOc.seatWinRewardPaidYear === 2028, `Off-cycle entry credits seat-win + chapter rewards directly to treasury (got $${enteredOc.treasury}M, expected $${expectedOcTreasury}M)`);
     const ocHtml = ocSys.renderScreen(enteredOc);
     assert(!ocHtml.includes('Skip / Resolve Off-Cycle Now'), 'Off-cycle screen does not show Skip button while actions remain');
 
@@ -1182,6 +1183,159 @@ async function runTests() {
     Demo09.applyAnnualStatePopulationGrowth(gPop13.voterModel, gPop13.factions, gPop13.seed, 2028, 100);
     const endPop13 = Number(gPop13.voterModel.representedVoters || 0);
     assert(endPop13 >= 220_000_000 && endPop13 <= 360_000_000, `Batch C #13: 50-cycle (100-year) annual growth calibrates electorate cleanly (${(startPop13 / 1e6).toFixed(1)}M -> ${(endPop13 / 1e6).toFixed(1)}M)`);
+
+    // 7.19 v0.19.6.5: Election Night transition & rendering crash hardening
+    let gEn = Engine.createGame({ baseTemplateId: 'liberty', seed: 1965 });
+    gEn = Engine.takeAction(gEn, 'start-presidential-primary', {});
+    gEn = Engine.takeAction(gEn, 'finish-presidential-primary', {});
+    gEn = Engine.takeAction(gEn, 'start-campaign', {});
+    // Test activeSenateRaces with stateId key + malformed currentEvent without choices
+    gEn.activeSenateRaces = [{ stateId: 'PA', party: 'heritage' }, { state: 'GA', party: 'people' }];
+    gEn.campaign.week = 5;
+    gEn.campaign.maxWeeks = 5;
+    gEn.campaign.currentEvent = { id: 'malformed-ev', title: 'Malformed' };
+    gEn.campaign.eventResolved = false;
+    gEn = Engine.advanceCampaignWeek(gEn);
+    assert(gEn && gEn.phase === 'election-night' && gEn.electionNight?.active, 'Week 5 advances cleanly to Election Night even with stateId senate entries and malformed currentEvent');
+    // Test stale statewide_executive activeTab (previously threw Assignment to constant variable)
+    gEn.electionNight.activeTab = 'statewide_executive';
+    App.setGame(gEn);
+    App.render();
+    assert(App.getGame().electionNight.activeTab === 'president', 'Stale statewide_executive Election Night tab resets cleanly without TypeError');
+    // Test empty drops in getRaceStateAtMinute + null game in buildElectionNightTimeline + null game in election-night-* actions
+    const EN = sandbox.window.ElectionNightEngine;
+    const savedDrops = gEn.electionNight.timeline.races[0].drops;
+    gEn.electionNight.timeline.races[0].drops = [];
+    const snapEmptyDrops = EN.evaluateElectionNightAt(gEn.electionNight.timeline, 120);
+    assert(Boolean(snapEmptyDrops && snapEmptyDrops.scoreboard), 'evaluateElectionNightAt handles empty race drops without crashing');
+    gEn.electionNight.timeline.races[0].drops = savedDrops;
+    const nullTl = EN.buildElectionNightTimeline(null, null);
+    assert(Boolean(nullTl && Array.isArray(nullTl.races)), 'buildElectionNightTimeline handles null game safely');
+    const nullAct = Engine.takeAction(null, 'election-night-set-tab', { tab: 'president' });
+    assert(nullAct === null, 'election-night-* actions guard null game without crashing');
+
+    {
+    // 7.17 v0.19.7: 3rd-party Gov/Senate tooltips, Final Maps vote totals, Off-Cycle Ad Blitz 0-action & diminishing lift, State Leg parity, Off-Cycle Forecasts, Keynote tier^2, Barnstorm fix
+    // (a) Keynote Speaker grants tier^2 fame to ALL parties (Tier 1 -> +1, Tier 3 -> +9, Tier 5 -> +25)
+    for (const [tierVal, expectedGain] of [[1, 1], [3, 9], [5, 25]]) {
+      let gKn = Engine.createGame({ baseTemplateId: tierVal < 5 ? 'liberty' : 'people', seed: 1970 + tierVal });
+      const pKeyKn = tierVal < 5 ? 'liberty' : 'people';
+      gKn.partyTiers = { ...(gKn.partyTiers || {}), [pKeyKn]: tierVal, player: tierVal };
+      const targetPol = (gKn.sittingMembers || []).find((m) => m && m.id && Number(m.fame || 0) <= 60) || gKn.sittingMembers[0];
+      const fameBefore = Number(targetPol.fame || 50);
+      const gKnAfter = Engine.takeAction(gKn, 'select-keynote-speaker', { memberId: targetPol.id });
+      const polAfter = (gKnAfter.sittingMembers || []).find((m) => m.id === targetPol.id);
+      assert(Number(polAfter.fame) === Math.min(100, fameBefore + expectedGain), `Keynote Speaker grants +${expectedGain} Fame for Tier ${tierVal} (${fameBefore} -> ${polAfter.fame})`);
+    }
+
+    // (b) Town Hall Barnstorm boosts generalPersuasionStateBoosts and lifts all races in that state (Pres, Senate, Gov)
+    let gBs = Engine.createGame({ baseTemplateId: 'people', seed: 1971 });
+    gBs = Engine.takeAction(gBs, 'start-presidential-primary', {});
+    gBs = Engine.takeAction(gBs, 'finish-presidential-primary', {});
+    gBs = Engine.takeAction(gBs, 'start-campaign', {});
+    gBs.treasury = 50;
+    const bsState = (gBs.activeGubernatorialStates || []).find((st) => (gBs.activeSenateRaces || []).some((r) => (r.state || r.stateId) === st)) || 'NH';
+    const preBsPres = Engine.presidentialStateMargin(gBs, bsState);
+    const preBsSup = Engine.supportByState(gBs, PCData.STATES.find((s) => s.id === bsState)).player || 0;
+    const gBsAfter = Engine.takeAction(gBs, 'campaign-town-hall-barnstorm', { stateId: bsState });
+    const postBsPres = Engine.presidentialStateMargin(gBsAfter, bsState);
+    const postBsSup = Engine.supportByState(gBsAfter, PCData.STATES.find((s) => s.id === bsState)).player || 0;
+    assert(Number(gBsAfter.campaign?.generalPersuasionStateBoosts?.[bsState] || 0) > 0, `Barnstorming writes persuasion lift into generalPersuasionStateBoosts[${bsState}] (got ${gBsAfter.campaign?.generalPersuasionStateBoosts?.[bsState]})`);
+    assert(postBsPres > preBsPres && postBsSup > preBsSup, `Barnstorming lifts persuasion across Presidential (${preBsPres.toFixed(2)} -> ${postBsPres.toFixed(2)}) and statewide support (${preBsSup.toFixed(2)} -> ${postBsSup.toFixed(2)}) in ${bsState}`);
+
+    // (c) Off-cycle Ad Blitz: 0 action cost + diminishing lift (2.2%, 1.1%, 0.5%, 0.3%, 0.1%, 0.1%)
+    const OC197 = sandbox.window.OffCycleInterludeSystem;
+    let gOc197 = Engine.createGame({ baseTemplateId: 'people', seed: 1972 });
+    gOc197.treasury = 100;
+    gOc197 = OC197.initializeOffCycleInterlude(gOc197, 2029);
+    const ocRaceId = gOc197.offCycle.races[0].id;
+    const initOcActs = gOc197.offCycle.actionsRemaining;
+    const expectedLifts = [2.2, 1.1, 0.5, 0.3, 0.1, 0.1];
+    let prevLift = 0;
+    for (let i = 0; i < expectedLifts.length; i++) {
+      gOc197 = OC197.handleAction(gOc197, 'oc-ad-blitz', { raceId: ocRaceId });
+      const rNow = gOc197.offCycle.races.find((r) => r.id === ocRaceId);
+      const delta = Math.round((Number(rNow.playerLift || 0) - prevLift) * 100) / 100;
+      prevLift = Number(rNow.playerLift || 0);
+      if (i >= 2) {
+        assert(Math.abs(delta - expectedLifts[i]) < 0.02, `Off-cycle Ad Blitz #${i + 1} moves polls by +${expectedLifts[i]}% (got +${delta}%)`);
+      }
+    }
+    assert(gOc197.offCycle.actionsRemaining === initOcActs, `Off-cycle Ad Blitz costs 0 actions (${initOcActs} -> ${gOc197.offCycle.actionsRemaining})`);
+
+    // (d) Off-cycle State Legislature elections use regular seat-allocation engine & Off-Cycle Forecasts break out State House & State Senate seats
+    const ocForecasts = OC197.buildOffCycleForecasts(gOc197, gOc197.offCycle);
+    assert(ocForecasts.length === gOc197.offCycle.races.length, `Off-Cycle Forecasts cover ONLY the ${gOc197.offCycle.races.length} active off-cycle races (got ${ocForecasts.length})`);
+    const ocLegFc = ocForecasts.find((f) => f.kind === 'state_leg');
+    assert(Boolean(ocLegFc && ocLegFc.houseSeats && ocLegFc.houseSeats.total > 0), `Off-Cycle Forecast breaks State Legislature (${ocLegFc?.stateId}) into State House seats (total=${ocLegFc?.houseSeats?.total})`);
+    const ocHtml = OC197.renderScreen(gOc197);
+    assert(ocHtml.includes('id="oc-forecasts-panel"') && ocHtml.includes('State House:'), 'Off-Cycle screen renders #oc-forecasts-panel with State House/Senate seat breakdowns');
+    const gOc197Resolved = OC197.resolveOffCycleInterlude(gOc197);
+    if (ocLegFc) {
+      assert(Boolean(gOc197Resolved.stateHouseSeatCounts?.[ocLegFc.stateId]), `Resolving off-cycle state leg persists stateHouseSeatCounts for ${ocLegFc.stateId}`);
+    }
+
+    // (e) Election Results Governor & Senate tooltips include 3rd-party vote % AND Show Final Maps opens dedicated copy with per-party vote totals ONLY on that page
+    let gFm = Engine.createGame({ baseTemplateId: 'liberty', seed: 1973 });
+    gFm = Engine.takeAction(gFm, 'start-presidential-primary', {});
+    gFm = Engine.takeAction(gFm, 'finish-presidential-primary', {});
+    gFm = Engine.takeAction(gFm, 'start-campaign', {});
+    gFm.campaign.week = 5;
+    gFm = Engine.advanceCampaignWeek(gFm);
+    gFm = Engine.takeAction(gFm, 'election-night-complete', {});
+    App.setGame(gFm);
+    const regularGovSvg = App.nationalMapSvg('governors', { forecaster: false }).view;
+    const regularSenSvg = App.nationalMapSvg('senate-class', { forecaster: false }).view;
+    assert(/LIB:\s*\d+\.\d%/.test(regularGovSvg) || /GRN:\s*\d+\.\d%/.test(regularGovSvg), 'Governor election results map tooltips display 3rd-party vote percentages');
+    assert(/LIB:\s*\d+\.\d%/.test(regularSenSvg) || /GRN:\s*\d+\.\d%/.test(regularSenSvg), 'Senate election results map tooltips display 3rd-party vote percentages');
+    assert(!regularGovSvg.includes(' votes ('), 'Regular Maps tab tooltips do NOT display raw vote totals');
+    App.setFinalMapsModalOpen(true);
+    App.setFinalMapsMode('governors');
+    const finalMapsHtml = App.renderFinalMapsModalMarkup();
+    assert(finalMapsHtml.includes('id="final-maps-modal-overlay"') && finalMapsHtml.includes(' votes ('), 'Dedicated Show Final Maps view displays per-party vote totals on hover');
+    App.setFinalMapsModalOpen(false);
+    }
+
+    // 7.18 v0.19.7: State Chapters overhaul ($1M cost, stripped old effects, +$100K & +500 voters/state on off-cycle entry) & Candidate Popularity persuasion
+    {
+      // (a) State Chapter costs $1M and has zero old turnout effect
+      let gCh = Engine.createGame({ baseTemplateId: 'liberty', seed: 1978 });
+      gCh.treasury = 25;
+      const paSt = PCData.STATES.find((s) => s.id === 'PA');
+      const turnoutBefore = Engine.turnout(gCh, gCh.player, paSt);
+      const gChAfter = Engine.takeAction(gCh, 'chapter', { stateId: 'PA' });
+      assert(Math.abs((gCh.treasury - gChAfter.treasury) - 1.0) < 0.01, `Opening a State Chapter costs exactly $1.0M (${gCh.treasury} -> ${gChAfter.treasury})`);
+      const turnoutAfter = Engine.turnout(gChAfter, gChAfter.player, paSt);
+      assert(Math.abs(turnoutAfter - turnoutBefore) < 0.01, `State Chapters no longer grant old turnout bonus (${turnoutBefore} -> ${turnoutAfter})`);
+
+      // (b) Moving to Off-Cycle Elections grants +$100K/chapter and +500 voters/chapter in each state with a chapter
+      gChAfter.stateChapters = { PA: 3, MA: 2 };
+      gChAfter.stateOrganizations = gChAfter.stateOrganizations || {};
+      gChAfter.stateOrganizations.PA = { ...(gChAfter.stateOrganizations.PA || {}), liberty: { chapters: 3, strength: 55 } };
+      gChAfter.stateOrganizations.MA = { ...(gChAfter.stateOrganizations.MA || {}), liberty: { chapters: 2, strength: 40 } };
+      // Zero out other states for clean accounting
+      PCData.STATES.forEach((s) => {
+        if (s.id !== 'PA' && s.id !== 'MA' && gChAfter.stateOrganizations[s.id]?.liberty) {
+          gChAfter.stateOrganizations[s.id].liberty.chapters = 0;
+        }
+      });
+      const paLibBefore = Number(gChAfter.voterModel.states.find((s) => (s.stateId || s.id) === 'PA')?.affiliations?.liberty || 0);
+      const maLibBefore = Number(gChAfter.voterModel.states.find((s) => (s.stateId || s.id) === 'MA')?.affiliations?.liberty || 0);
+      const treasBeforeOc = gChAfter.treasury;
+      const OC197b = sandbox.window.OffCycleInterludeSystem;
+      const gChOc = OC197b.initializeOffCycleInterlude(gChAfter, 2029);
+      const paLibAfter = Number(gChOc.voterModel.states.find((s) => (s.stateId || s.id) === 'PA')?.affiliations?.liberty || 0);
+      const maLibAfter = Number(gChOc.voterModel.states.find((s) => (s.stateId || s.id) === 'MA')?.affiliations?.liberty || 0);
+      assert(gChOc.lastChapterCycleReward?.totalChapters === 5 && Math.abs(gChOc.lastChapterCycleReward?.treasuryM - 0.5) < 0.01, `5 State Chapters pay +$0.5M ($100K each) on off-cycle entry (got $${gChOc.lastChapterCycleReward?.treasuryM}M)`);
+      assert(paLibAfter >= paLibBefore + 1400 && maLibAfter >= maLibBefore + 900, `State Chapters add +500 voters/chapter in their states on off-cycle entry (PA: ${paLibBefore}->${paLibAfter}, MA: ${maLibBefore}->${maLibAfter})`);
+      assert(gChOc.treasury >= treasBeforeOc + 0.5 - 0.01, `Treasury includes +$0.5M chapter cycle reward (${treasBeforeOc} -> ${gChOc.treasury})`);
+
+      // (c) Candidate Popularity persuasion: +0.2/pt positive, -0.25/pt negative in general elections; +1.0 / -1.0 in primaries
+      assert(Math.abs(Engine.computeCandidatePopularityPersuasion({ netApproval: 10 }) - 2.0) < 0.001, 'General election: +10 popularity = +2.0 persuasion');
+      assert(Math.abs(Engine.computeCandidatePopularityPersuasion({ netApproval: -10 }) - (-2.5)) < 0.001, 'General election: -10 popularity = -2.5 persuasion');
+      assert(Math.abs(Engine.computeCandidatePopularityPersuasion({ netApproval: 10 }, { isPrimary: true }) - 10.0) < 0.001, 'Primary: +10 popularity = +10.0 persuasion');
+      assert(Math.abs(Engine.computeCandidatePopularityPersuasion({ netApproval: -10 }, { isPrimary: true }) - (-10.0)) < 0.001, 'Primary: -10 popularity = -10.0 persuasion');
+    }
   }
 
   console.log('\n====================================================================');

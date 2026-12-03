@@ -527,7 +527,19 @@
     }
 
     // Binary search or scan for latest drop with drop.timestamp <= currentMinute
-    const drops = race.drops;
+    const drops = Array.isArray(race.drops) ? race.drops : [];
+    if (drops.length === 0) {
+      const isCalledFallback = (currentMinute >= race.callMinutes) && !race.isRecountPending;
+      return {
+        pct: isCalledFallback ? 100 : 0,
+        liveLeader: race.finalWinner || 'people',
+        liveLead: Math.abs(Number(race.finalWinningMargin || 0)),
+        currentShares: { ...(race.finalShares || {}) },
+        currentVotes: { ...(race.finalVotes || {}) },
+        isCalled: isCalledFallback,
+        isRecountPending: Boolean(race.isRecountPending),
+      };
+    }
     let low = 0;
     let high = drops.length - 1;
     let best = 0;
@@ -671,6 +683,7 @@
       const priorPresMap = safeGame.priorPresidentialResults || safeGame.previousElection?.presidentialResults || null;
       Object.keys(presResultsWithDc).forEach((stateId) => {
         const presData = presResultsWithDc[stateId];
+        if (!presData || typeof presData !== 'object') return;
         const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
         const duration = getStateReportingDuration(stateId);
         const margin = Number(presData.margin || presData.lead || 0);
@@ -764,7 +777,9 @@
       });
     }
     senateResults.forEach((sen) => {
+      if (!sen || typeof sen !== 'object') return;
       const stateId = sen.stateId || sen.state;
+      if (!stateId) return;
       const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
       const duration = getStateReportingDuration(stateId);
       const margin = Number(sen.margin || 0);
@@ -807,7 +822,9 @@
 
     // 3. Gubernatorial Races
     governorResults.forEach((gov) => {
-      const stateId = gov.stateId;
+      if (!gov || typeof gov !== 'object') return;
+      const stateId = gov.stateId || gov.state;
+      if (!stateId) return;
       const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
       const duration = getStateReportingDuration(stateId);
       const margin = Number(gov.margin || 0);
@@ -915,6 +932,7 @@
     const houseLeanLookup = new Map(houseModelList.map((d) => [d.id, Number(d.lean ?? d.baselineLean ?? 0)]));
     const natEnvHouse = Number(safeGame.nationalEnvironment || 0);
     representatives.forEach((rep, repIdx) => {
+      if (!rep || typeof rep !== 'object') return;
       const distId = rep.districtId || rep.district || rep.id || `${rep.stateId || 'AL'}-${repIdx + 1}`;
       const stateId = rep.stateId || (distId ? String(distId).split('-')[0] : 'PA');
       const close = POLL_CLOSE_MINUTES[stateId] !== undefined ? POLL_CLOSE_MINUTES[stateId] : 60;
@@ -1076,7 +1094,7 @@
 
     return {
       year,
-      seed: game.seed || 'pc',
+      seed: safeGame.seed || 'pc',
       isPresidential,
       cycleType,
       totalEv: totalEvCount,
@@ -1138,7 +1156,7 @@
       const isCalled = state.isCalled;
 
       if (race.raceKind === 'president' && isOpen) {
-        const vMap = isCalled ? (race.finalVotes || state.liveVotes || {}) : (state.liveVotes || {});
+        const vMap = isCalled ? (race.finalVotes || state.currentVotes || state.liveVotes || {}) : (state.currentVotes || state.liveVotes || {});
         Object.entries(vMap).forEach(([pKey, v]) => {
           const n = Number(v || 0);
           if (n > 0) {
