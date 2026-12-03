@@ -13,12 +13,59 @@
     return pid === 'none' || pid === 'independent' || pid === 'unaffiliated' || pid === '' || pid === null || pid === undefined;
   }
 
-  // Bug #7 / #12: Game-Over rule when player loses all factions in their party
+  // Bug #7 / #12 + Batch C (#6): Game-Over rule when player loses all factions in their party (with institutional & core protection)
   function evaluateZeroFactionCollapse(game) {
     if (!game || !Array.isArray(game.factions) || game.factions.length === 0) return game;
     const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const remaining = game.factions.filter((f) => f && f.partyId === pid);
     if (remaining.length === 0 && !game.gameOver) {
+      const fedRepCount = Array.isArray(game.sittingMembers)
+        ? game.sittingMembers.filter((m) => m && (m.partyId === pid || m.party === pid) && ['house', 'senate', 'governor'].includes(m.office)).length
+        : 0;
+      const govCount = Object.values(game.governorships || {}).filter((gPid) => gPid === pid).length;
+      const hasInstitutionalHold = Number(game.seats || 0) > 0
+        || Number(game.senateSeats || 0) > 0
+        || Number(game.governorshipsCount || 0) > 0
+        || fedRepCount > 0
+        || govCount > 0;
+      const healthyBase = Number(game.trust?.supporters ?? 50) >= 50 && Number(game.treasury ?? 0) >= 0;
+
+      if (hasInstitutionalHold || healthyBase) {
+        // Trigger severe Leadership Crisis penalty & emergency founding core stabilization instead of instant collapse
+        const leadId = game.customFaction100k?.id || game.leadingFactionByParty?.[pid] || null;
+        let restored = false;
+        const nextFactions = game.factions.map((f) => {
+          if (!f || restored) return f;
+          const isCandidate = f.id === leadId || f.formerPartyId === pid || f.status === 'leading';
+          if (isCandidate && isUnaffiliatedPartyId(f.partyId)) {
+            restored = true;
+            return { ...f, partyId: pid, happiness: 55, frictionIndex: 30, ultimatumTurnsRemaining: null, lastFactionWarningIssued: false };
+          }
+          return f;
+        });
+        if (!restored && nextFactions[0]) {
+          const fallbackIdx = nextFactions.findIndex((f) => f && f.formerPartyId === pid);
+          const idx = fallbackIdx >= 0 ? fallbackIdx : -1;
+          if (idx >= 0) {
+            nextFactions[idx] = { ...nextFactions[idx], partyId: pid, happiness: 55, frictionIndex: 30, ultimatumTurnsRemaining: null };
+          }
+        }
+        const pName = game.player?.name || 'Your Party';
+        const crisisMsg = `LEADERSHIP CRISIS: ${pName}'s coalition fractured, forcing an emergency reorganization (-20 Member Morale, -15 Supporter Trust). Institutional officeholders kept the party intact.`;
+        const nextTrust = {
+          ...(game.trust || {}),
+          supporters: Math.max(0, Math.round((Number(game.trust?.supporters ?? 50) - 15) * 10) / 10),
+        };
+        return {
+          ...game,
+          factions: nextFactions,
+          trust: nextTrust,
+          sittingMemberHappiness: Math.max(0, Math.round(Number(game.sittingMemberHappiness ?? 60) - 20)),
+          lastNote: crisisMsg,
+          yearLog: [...(game.yearLog || []), { year: game.year || 2028, turn: (game.chairTurn || 0) + 1, action: crisisMsg }].slice(-80),
+        };
+      }
+
       const pName = game.player?.name || 'Your Party';
       const msg = `Every faction in ${pName} has abandoned the coalition. Without a voter base or allied wings, the party has collapsed.`;
       return {
@@ -81,11 +128,41 @@
         && Number(updatedGame.year || 2028) <= Number(updatedGame.startYear || 2028) + 6;
       const isLeadFoundingWing = f.status === 'leading'
         || f.id === updatedGame.leadingFactionByParty?.[f.partyId]
-        || ['soc_socialists', 'con_christian_dominionists', 'grn_eco_socialist_vanguard', 'lib_true_libertarians'].includes(f.id);
+        || (updatedGame.customFaction100k && f.id === updatedGame.customFaction100k.id)
+        || ['soc_socialists', 'con_christian_dominionists', 'grn_eco_socialist_vanguard', 'lib_true_libertarians', 'dem_liberal_establishment', 'gop_maga'].includes(f.id);
       if (isMinorProtectedWindow && frictionDelta > 0) {
         frictionDelta = round(frictionDelta * 0.5, 1);
       }
+
+      // Batch C (#11): 3-cycle Coalition Honeymoon halves friction gains & holds happiness >= 65 unless accord violated
+      const inAccordHoneymoon = Number(f.accordGraceCycles || 0) > 0;
+      if (inAccordHoneymoon) {
+        if (frictionDelta > 0) frictionDelta = round(frictionDelta * 0.5, 1);
+        if (curH < 65 && !f.accordViolated) {
+          f.happiness = 65;
+          if (updatedGame.factionHappiness) updatedGame.factionHappiness[f.id] = 65;
+          if (updatedGame.factionStandings) updatedGame.factionStandings[f.id] = 65;
+        }
+      }
+
       f.frictionIndex = clamp((f.frictionIndex || 0) + frictionDelta, 0, 100);
+      if (inAccordHoneymoon) {
+        f.frictionIndex = Math.min(f.frictionIndex, 45);
+        f.ultimatumTurnsRemaining = null;
+        f.accordGraceCycles = Math.max(0, Number(f.accordGraceCycles || 0) - 1);
+      }
+
+      // Batch C (#6): Protect founding core faction from silent bolting while supporter trust >= 50 and treasury >= 0
+      const playerCoreProtected = isPlayerFaction
+        && isLeadFoundingWing
+        && Number(updatedGame.trust?.supporters ?? 50) >= 50
+        && Number(updatedGame.treasury ?? 0) >= 0;
+      if (playerCoreProtected) {
+        f.frictionIndex = Math.min(f.frictionIndex, 55);
+        f.ultimatumTurnsRemaining = null;
+        continue;
+      }
+
       if (isMinorProtectedWindow && (isLeadFoundingWing || partyFactionCount <= 1) && curH >= 20) {
         f.frictionIndex = Math.min(f.frictionIndex, 55);
         f.ultimatumTurnsRemaining = null;
@@ -166,6 +243,10 @@
 
     for (const bf of (updatedGame.factions || [])) {
       if (!bf || !isUnaffiliatedPartyId(bf.partyId)) continue;
+      if (Number(bf.reCourtshipCooldownCycles || 0) > 0) {
+        bf.reCourtshipCooldownCycles = Math.max(0, Number(bf.reCourtshipCooldownCycles || 0) - 1);
+        continue;
+      }
       if (bf.boltedYear && (curYr - Number(bf.boltedYear)) < 2) continue;
       if (fcsReadmit && typeof fcsReadmit.isProtectedByAntiPoachingLock === 'function') {
         const lock = fcsReadmit.isProtectedByAntiPoachingLock(updatedGame, bf.id);
@@ -284,6 +365,24 @@
     const f = factions.find((x) => x.id === factionId);
     if (!f) return game;
     const sourcePartyId = !isUnaffiliatedPartyId(f.partyId) ? f.partyId : playerPartyId; // [QA-BATCH2-FIX] B2-05
+    const samePartyRemaining = factions.filter((x) => x && x.partyId === sourcePartyId && x.id !== factionId);
+    const isSourceFoundingCore = f.status === 'leading'
+      || f.id === game.leadingFactionByParty?.[sourcePartyId]
+      || (game.customFaction100k && f.id === game.customFaction100k.id)
+      || ['soc_socialists', 'con_christian_dominionists', 'grn_eco_socialist_vanguard', 'lib_true_libertarians', 'dem_liberal_establishment', 'gop_maga'].includes(f.id);
+    if (sourcePartyId === playerPartyId && isSourceFoundingCore && Number(game.trust?.supporters ?? 50) >= 50 && Number(game.treasury ?? 0) >= 0) {
+      return triggerInternalAnchorCrisis(game, factionId);
+    }
+    if (sourcePartyId === playerPartyId && samePartyRemaining.length === 0 && !f.lastFactionWarningIssued) {
+      f.lastFactionWarningIssued = true;
+      f.ultimatumTurnsRemaining = 2;
+      const warnMsg = `EMERGENCY CONVENTION WARNING: ${f.name} is your last remaining coalition faction and threatens secession in 2 cycles unless stabilized.`;
+      return {
+        ...game,
+        lastNote: warnMsg,
+        yearLog: [...(game.yearLog || []), { year: game.year || 2028, turn: (game.chairTurn || 0) + 1, action: warnMsg }].slice(-80),
+      };
+    }
 
     // 1. Status update: shift to Unaffiliated / Independent (REC-02 + REC-12)
     // v0.18.8 CAUCUS & DYNAMIC FACTION HOOK: Partner Exit Shock (-18 Happiness / +20 Friction on caucus partners)
@@ -297,6 +396,7 @@
 
     f.formerPartyId = sourcePartyId;
     f.boltedYear = game.year || 2028;
+    f.reCourtshipCooldownCycles = 2;
     f.reunificationCooldownYear = Number(game.year || 2028) + 6;
     f.activelyCourting = true;
     f.partyId = 'unaffiliated';
@@ -505,7 +605,13 @@
         canCourt: Number(game.factionHappiness?.[f.id] ?? f.happiness ?? 50) < 50,
       };
     }
-    // Bug #24 & Chunk 2.3: 6-year cooldown against immediately re-admitting a faction that just bolted from this same party
+    // Bug #24 + Batch C (#11): 2-cycle re-courtship cooldown after bolting & 6-year cooldown against immediate same-party reunification
+    if (Number(f.reCourtshipCooldownCycles || 0) > 0 || (f.boltedYear && (Number(game.year || 2028) - Number(f.boltedYear)) < 4)) {
+      return {
+        eligible: false,
+        reason: `${f.name} recently bolted (${f.boltedYear || 'recent cycle'}) and is in a 2-cycle re-courtship cooldown.`,
+      };
+    }
     if (f.formerPartyId === playerPartyId && ((f.reunificationCooldownYear && Number(game.year || 2028) < Number(f.reunificationCooldownYear)) || (f.boltedYear && ((Number(game.year || 2028) - Number(f.boltedYear)) < 6)))) {
       return {
         eligible: false,
@@ -767,66 +873,51 @@
       applyFactionHappinessDelta(game, cp.factionId, scaledDelta);
     });
     if (Array.isArray(game.politicians)) {
-      game.politicians.filter((p) => p.factionId === f.id).forEach((p) => { p.happiness = 65; });
+      game.politicians.filter((p) => p.factionId === f.id).forEach((p) => { p.happiness = 72; });
     }
+    // Bug #24 + Batch C (#11): 3-cycle Coalition Honeymoon & post-accord bolt-immunity cooldown
+    f.accordGraceCycles = 3;
+    f.accordCooldownUntilYear = Number(game.year || 2028) + 6;
+    f.reCourtshipCooldownCycles = 0;
+    f.accordViolated = false;
+    f.happiness = 72;
+    f.frictionIndex = 0;
+    f.ultimatumTurnsRemaining = null;
+    if (game.factionHappiness) game.factionHappiness[f.id] = 72;
+    if (game.factionStandings) game.factionStandings[f.id] = 72;
     if (Array.isArray(game.sittingMembers)) {
-      // Bug #24: Post-accord bolt-immunity cooldown & higher starting happiness
-      f.accordCooldownUntilYear = Number(game.year || 2028) + 6;
-      f.happiness = 72;
-      f.frictionIndex = 0;
-      f.ultimatumTurnsRemaining = null;
-      if (game.factionHappiness) game.factionHappiness[f.id] = 72;
-      if (game.factionStandings) game.factionStandings[f.id] = 72;
-      // Bug #5: Transfer adopted faction voters from independent into playerPartyId
-      const vmAcc = game.voterModel;
-      if (vmAcc && Array.isArray(vmAcc.states)) {
-        const _acDiv = (vmAcc.voterScale === '1:1' || Number(vmAcc.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
-        vmAcc.states.forEach((st) => {
-          const fv = Number(st.factions?.[f.id] || 0);
-          if (fv > 0 && st.affiliations) {
-            const sh = Math.round(fv / _acDiv);
-            const ded = Math.min(Number(st.affiliations.independent || 0), sh);
-            st.affiliations.independent = Math.max(0, Number(st.affiliations.independent || 0) - ded);
-            st.affiliations[playerPartyId] = Number(st.affiliations[playerPartyId] || 0) + ded;
-          }
-        });
-        const _acMult = (vmAcc.voterScale === '1:1' || Number(vmAcc.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
-        const sumP = vmAcc.states.reduce((s, st) => s + Number(st.affiliations?.[playerPartyId] || 0), 0);
-        const sumI = vmAcc.states.reduce((s, st) => s + Number(st.affiliations?.independent || 0), 0);
-        if (vmAcc.affiliations?.[playerPartyId]) {
-          vmAcc.affiliations[playerPartyId].sampleVoters = sumP;
-          vmAcc.affiliations[playerPartyId].representedVoters = sumP * _acMult;
-        }
-        if (vmAcc.affiliations?.independent) {
-          vmAcc.affiliations.independent.sampleVoters = sumI;
-          vmAcc.affiliations.independent.representedVoters = sumI * _acMult;
-        }
-        if (vmAcc.affiliations?.thirdParty?.byParty && ['liberty', 'green', 'constitution', 'socialist'].includes(playerPartyId)) {
-          vmAcc.affiliations.thirdParty.byParty[playerPartyId] = sumP;
-        }
-      }
       game.sittingMembers.filter((p) => p.factionId === f.id).forEach((p) => { p.happiness = 72; p.party = playerPartyId; p.partyId = playerPartyId; });
     }
 
-    // 5. Voter Influx: 100% of faction voters across all states move from Independent into Party
-    const vm = game.voterModel;
-    if (vm && Array.isArray(vm.states)) {
-      vm.states.forEach((state) => {
-        const fVoters = state.factions?.[factionId] || 0;
-        if (fVoters > 0) {
-          const shift = Math.round(fVoters);
-          state.affiliations.independent = Math.max(0, (state.affiliations.independent || 0) - shift);
-          state.affiliations[playerPartyId] = (state.affiliations[playerPartyId] || 0) + shift;
+    // Bug #5 + v1.0.0 QA #12: Transfer adopted faction voters ONCE cleanly from Independent into playerPartyId
+    const vmAcc = game.voterModel;
+    if (vmAcc && Array.isArray(vmAcc.states)) {
+      const _acDiv = (vmAcc.voterScale === '1:1' || Number(vmAcc.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
+      vmAcc.states.forEach((st) => {
+        const fv = Number(st.factions?.[f.id] || 0);
+        if (fv > 0 && st.affiliations) {
+          const sh = Math.round(fv / _acDiv);
+          const ded = Math.min(Number(st.affiliations.independent || 0), sh);
+          st.affiliations.independent = Math.max(0, Number(st.affiliations.independent || 0) - ded);
+          st.affiliations[playerPartyId] = Number(st.affiliations[playerPartyId] || 0) + ded;
         }
       });
-
-      // Reconcile national party totals
-      const _caMult = (vm.voterScale === '1:1' || Number(vm.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
-      const statePlayerSum = vm.states.reduce((sum, s) => sum + (s.affiliations[playerPartyId] || 0), 0) * _caMult;
-      const stateIndSum = vm.states.reduce((sum, s) => sum + (s.affiliations.independent || 0), 0) * _caMult;
-      if (vm.affiliations[playerPartyId]) vm.affiliations[playerPartyId].representedVoters = statePlayerSum;
-      if (vm.affiliations.independent) vm.affiliations.independent.representedVoters = stateIndSum;
+      const _acMult = (vmAcc.voterScale === '1:1' || Number(vmAcc.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
+      const sumP = vmAcc.states.reduce((s, st) => s + Number(st.affiliations?.[playerPartyId] || 0), 0);
+      const sumI = vmAcc.states.reduce((s, st) => s + Number(st.affiliations?.independent || 0), 0);
+      if (vmAcc.affiliations?.[playerPartyId]) {
+        vmAcc.affiliations[playerPartyId].sampleVoters = sumP;
+        vmAcc.affiliations[playerPartyId].representedVoters = sumP * _acMult;
+      }
+      if (vmAcc.affiliations?.independent) {
+        vmAcc.affiliations.independent.sampleVoters = sumI;
+        vmAcc.affiliations.independent.representedVoters = sumI * _acMult;
+      }
+      if (vmAcc.affiliations?.thirdParty?.byParty && ['liberty', 'green', 'constitution', 'socialist'].includes(playerPartyId)) {
+        vmAcc.affiliations.thirdParty.byParty[playerPartyId] = sumP;
+      }
     }
+    const vm = vmAcc;
 
     const accordVoters = Number(vm?.factions?.[f.id] ?? f.targetVoters ?? 0);
     const note = `Coalition Accord signed with ${f.name}: 100% of faction voters admitted to party rolls (${(accordVoters / 1_000_000).toFixed(2)}M voters).`;

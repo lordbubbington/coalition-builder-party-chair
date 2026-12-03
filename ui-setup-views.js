@@ -200,7 +200,7 @@
                 <b style="font-size:12px;color:var(--gold);display:block;margin-bottom:8px">${grpName}</b>
                 <div style="display:flex;flex-direction:column;gap:6px">
                   ${fList.map((f) => {
-                    const isAnchor = f.id === 'dem_liberal_establishment' || f.id === 'gop_maga';
+                    const isAnchor = Boolean(f.isIroncladAnchor) || f.id === 'dem_liberal_establishment' || f.id === 'gop_maga';
                     const isSelected = customSelectedFactionIds.includes(f.id);
                     const fEcon = f.sliders?.economic ?? f.economic ?? 5;
                     const fSoc = f.sliders?.social ?? f.social ?? 5;
@@ -383,7 +383,7 @@
 
     const isCustomMode = custom || selectedTemplate === 'custom';
     return `
-      <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.0.0</span></div></header>
+      <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.0.2</span></div></header>
       <main class="screen setup-screen">
         <section class="hero panel">
           <div class="eyebrow">Build a party that lasts</div>
@@ -411,7 +411,7 @@
             <!-- [v0.18.4 ATLAS-HOTSEAT] -->
             ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
             <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-            <p class="setup-foot">Version 1.0.0 · Political Power &amp; Party Strategy · Local autosave</p>
+            <p class="setup-foot">Version 1.0.2 · Political Power &amp; Party Strategy · Local autosave</p>
           </section>
           <aside class="panel setup-aside">
             <div class="eyebrow">The ${game?.year || 2028} turn loop</div>

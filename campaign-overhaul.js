@@ -1826,6 +1826,40 @@
       };
     }
 
+    // 7. National Mandate Rally ($0M, 1 action -> +5 * max(1, tier) PP)
+    if (actionId === 'campaign-national-mandate-rally') {
+      const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+      const fallbackTier = Number(game.partyTiers?.[pId] ?? game.partyTiers?.player ?? (isPlayerMajorParty(game) ? 5 : 1));
+      const rawTier = global.PartyChairEngine?.getPartyInstitutionalTier
+        ? global.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
+        : fallbackTier;
+      const playerTier = clamp(Math.round(Number(rawTier || 0)), 0, 5);
+      const ppGain = 5 * Math.max(1, playerTier);
+      const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      let nextGame = {
+        ...game,
+        campaign: {
+          ...c,
+          monthlyActionsLeft: remAct,
+          weeklyActionsLeft: remAct,
+        },
+      };
+      if (global.PartyChairEngine?.addPoliticalPower) {
+        nextGame = global.PartyChairEngine.addPoliticalPower(nextGame, ppGain, 'player');
+      } else {
+        const curPp = Math.max(0, Math.round(Number(nextGame.politicalPower ?? nextGame.parties?.[pId]?.politicalPower ?? nextGame.parties?.player?.politicalPower ?? 0)));
+        const nextPp = clamp(curPp + ppGain, 0, 9999);
+        nextGame.politicalPower = nextPp;
+        if (nextGame.parties) {
+          nextGame.parties = { ...nextGame.parties };
+          if (nextGame.parties[pId]) nextGame.parties[pId] = { ...nextGame.parties[pId], politicalPower: nextPp };
+          if (nextGame.parties.player) nextGame.parties.player = { ...nextGame.parties.player, politicalPower: nextPp };
+        }
+      }
+      nextGame.lastNote = `National Mandate Rally energized Tier ${playerTier} supporters nationwide (+${ppGain} Political Power).`;
+      return nextGame;
+    }
+
     return null;
   }
 

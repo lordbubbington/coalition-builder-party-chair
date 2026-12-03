@@ -363,7 +363,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     const el = e && e.target;
     if (el && el.id && ACTION_STATE_SELECT_IDS.has(el.id) && el.value) {
       actionStateSelections[el.id] = el.value;
-      if (el.id === 'chapter-state' || el.id === 'ballot-init-state') {
+      if (el.id === 'chapter-state' || el.id === 'ballot-init-state' || el.id === 'reg-state') {
         if (typeof render === 'function') render();
       }
     }
@@ -1703,7 +1703,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.0.0</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.0.2</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1731,7 +1731,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.0.0 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.0.2 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -3398,15 +3398,22 @@ function step4WorkMarkup() {
           const regTier = getPlayerTierInfo(game).tier;
           const regSpec = window.PartyChairEngine?.getRegistrationTierSpec
             ? window.PartyChairEngine.getRegistrationTierSpec(regTier)
-            : { cost: regTier, yield: [100, 1000, 2000, 3000, 5000, 10000][regTier] || 100 };
-          const regDisabled = disabled || !canAffordPp(8) || (game.treasury < regSpec.cost);
+            : { cost: 0, ppCost: regTier * 2, yield: [250, 1000, 2500, 5000, 7500, 10000][regTier] ?? 250 };
+          const regPpCost = Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : (regTier * 2);
+          const regStateId = getSelectedActionState('reg-state', mapState);
+          const regUsedInState = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[regStateId] || 0)));
+          const regAtStateCap = regUsedInState >= 100000;
+          const regDisabled = disabled || !canAffordPp(regPpCost) || regAtStateCap;
           return `
         <div class="action-card v164-registration-card">
-          <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>8 PP · $${regSpec.cost}M</span></div>
-          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters at current institutional status).</p>
+          <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>${regPpCost} PP · Free ($0M)</span></div>
+          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters · ${regUsedInState.toLocaleString()}/100,000 cycle state limit).</p>
           <div class="inline-controls">
-            <select id="reg-state">${STATES.map((s) => `<option value="${s.id}" ${s.id === getSelectedActionState('reg-state', mapState) ? 'selected' : ''}>${s.id} · ${safe(s.name)}</option>`).join('')}</select>
-            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>Register (8 PP)</button>
+            <select id="reg-state">${STATES.map((s) => {
+              const sUsed = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[s.id] || 0)));
+              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)}${sUsed > 0 ? ` (${sUsed.toLocaleString()}/100k)` : ''}</option>`;
+            }).join('')}</select>
+            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regAtStateCap ? '100k Cycle Cap' : `Register (${regPpCost} PP)`}</button>
           </div>
         </div>`;
         })()}
@@ -3537,6 +3544,27 @@ function step4WorkMarkup() {
             <button type="button" class="button button-small button-gold" data-action="fundraise" ${disabled || !canAffordPp(3) ? 'disabled' : ''}>Drive (3 PP)</button>
           </div>
         </div>
+
+        <!-- 8b. Convert Treasury into Political Power -->
+        ${(() => {
+          const ppBought = Math.max(0, Math.round(Number(game.ppPurchasesThisCycle || 0)));
+          const nextCostM = ppBought + 1;
+          const curPp = window.PartyChairEngine?.getPoliticalPower
+            ? window.PartyChairEngine.getPoliticalPower(game, 'player')
+            : Math.min(9999, Math.max(0, Math.round(Number(game?.politicalPower ?? 0))));
+          const atPpCap = curPp >= 9999;
+          const canAffordCash = Number(game.treasury || 0) + 1e-9 >= nextCostM;
+          const electionClosed = game.lastElection?.year === game.year;
+          return `
+        <div class="action-card">
+          <div class="action-head"><i>⚡</i><b>Convert Treasury into Political Power</b><span>0 Acts · $${nextCostM}M · +1 PP</span></div>
+          <p>Convert party treasury reserves into immediate Political Power without spending an action. Cost escalates +$1M per purchase each cycle (${ppBought} bought this cycle).</p>
+          <div class="inline-controls" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span style="font-size:12px;color:var(--muted)">Next cost: <b>$${nextCostM}M</b> · Balance: <b>${curPp.toLocaleString('en-US')}/9,999 PP</b></span>
+            <button type="button" class="button button-small button-gold" id="btn-buy-political-power" data-action="buy-political-power" ${electionClosed || atPpCap || !canAffordCash ? 'disabled' : ''}>${atPpCap ? 'At 9,999 PP Cap' : `Buy +1 PP ($${nextCostM}M)`}</button>
+          </div>
+        </div>`;
+        })()}
 
         <!-- 9. Launch Presidential Ballot Access Petition Drive -->
         ${(() => {
@@ -6049,6 +6077,22 @@ function campaignDashboardMarkup() {
             <button type="button" class="button button-gold" style="margin-top:8px" data-v0180-action="campaign-viral-telethon" ${actionsLeft <= 0 || c.telethonUsedMonth === gsMonth ? 'disabled' : ''}>${c.telethonUsedMonth === gsMonth ? 'Used This Month' : 'Launch Viral Telethon →'}</button>
           </div>` : ''}
 
+          ${(() => {
+            const mandatePpGain = 5 * Math.max(1, gsTier);
+            const curCampPp = window.PartyChairEngine?.getPoliticalPower
+              ? window.PartyChairEngine.getPoliticalPower(game, 'player')
+              : Math.min(9999, Math.max(0, Math.round(Number(game?.politicalPower ?? 0))));
+            return `
+          <div class="v08-action-card">
+            <div>
+              <span class="v08-action-cost">COST: $0M · 1 ACTION · +${mandatePpGain} PP</span>
+              <h3>National Mandate Rally</h3>
+              <p>Energize core supporters nationwide to immediately build +${mandatePpGain} Political Power (5 × Tier ${Math.max(1, gsTier)}).</p>
+            </div>
+            <button type="button" class="button button-gold" style="margin-top:8px" id="btn-national-mandate-rally" data-v0180-action="campaign-national-mandate-rally" ${actionsLeft <= 0 || curCampPp >= 9999 ? 'disabled' : ''}>Build Political Power (+${mandatePpGain} PP)</button>
+          </div>`;
+          })()}
+
           ${gsMonth <= 3 || gsDossiers.length ? `
           <div class="v08-action-card">
             <div>
@@ -6586,17 +6630,27 @@ function autopsyModalMarkup() {
               return found ? (found.name || found.title || qid) : String(qid || '').replace(/-/g, ' ');
             };
             const mainRows = qOutcomes.length > 0
-              ? qOutcomes.map((q) => `
+              ? qOutcomes.map((q) => {
+                  const ppAmt = Number(q.ppAwarded || 0);
+                  const ppBadge = q.completed && ppAmt > 0
+                    ? `<span style="font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(226,189,112,0.16);color:#e2bd70">+${ppAmt} PP</span>`
+                    : '';
+                  return `
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#101a26;border:1px solid ${q.completed ? 'rgba(85,191,120,0.45)' : 'var(--line)'};border-radius:8px">
                     <div>
                       <b style="font-size:13.5px">${safe(q.questName || q.name || resolveQuestTitle(q.questId))}</b>
+                      ${q.difficulty && q.difficulty !== 'NONE' ? `<span style="margin-left:6px;font-size:11px;color:var(--muted)">(${safe(q.difficulty)})</span>` : ''}
                       ${q.rewardText ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${safe(q.rewardText)}</div>` : ''}
                     </div>
-                    <span style="font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:${q.completed ? 'rgba(85,191,120,0.16)' : 'rgba(232,136,126,0.16)'};color:${q.completed ? '#55bf78' : '#e8887e'}">
-                      ${q.completed ? 'Achieved ✓' : 'Not Achieved ✕'}
-                    </span>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                      ${ppBadge}
+                      <span style="font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:${q.completed ? 'rgba(85,191,120,0.16)' : 'rgba(232,136,126,0.16)'};color:${q.completed ? '#55bf78' : '#e8887e'}">
+                        ${q.completed ? 'Achieved ✓' : 'Not Achieved ✕'}
+                      </span>
+                    </div>
                   </div>
-                `).join('')
+                `;
+                }).join('')
               : (mainPrios.length > 0
                   ? mainPrios.map((qid) => `
                       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
@@ -7646,7 +7700,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.0.0 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.0.2 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -10403,7 +10457,7 @@ function campaignMarkup() {
   const identity = playerIdentity();
   const currentPp = window.PartyChairEngine?.getPoliticalPower
     ? window.PartyChairEngine.getPoliticalPower(game, 'player')
-    : Math.min(999, Math.max(0, Math.round(Number(game?.politicalPower ?? game?.parties?.[identity]?.politicalPower ?? game?.parties?.player?.politicalPower ?? 0))));
+    : Math.min(9999, Math.max(0, Math.round(Number(game?.politicalPower ?? game?.parties?.[identity]?.politicalPower ?? game?.parties?.player?.politicalPower ?? 0))));
   const customEmblemSvg = player.custom && player.customEmblem ? renderCustomEmblemSvg(player.customEmblem) : '';
   const stateControlCount = Object.values(game.stateLegislatures || {}).filter((chambers) => chambers?.[0] === identity).length;
   const stateSeatTotal = window.PartyChairData.VERSION_05_STATE_HOUSE_SEATS.totalSeats;
@@ -10438,7 +10492,9 @@ function campaignMarkup() {
 
   const currentPpHud = window.PartyChairEngine?.getPoliticalPower
     ? window.PartyChairEngine.getPoliticalPower(game)
-    : Number(game.politicalPower ?? 50);
+    : Math.min(9999, Math.max(0, Math.round(Number(game.politicalPower ?? 50))));
+  const currentPpDisplay = Number(currentPp || 0).toLocaleString('en-US');
+  const currentPpHudDisplay = Number(currentPpHud || 0).toLocaleString('en-US');
 
   return `
     <header class="topbar">
@@ -10446,7 +10502,7 @@ function campaignMarkup() {
       <div class="top-status">
         <span style="--party:${player.color}" class="status-party">${safe(player.name)}</span>
         <span class="status-divider"></span>
-        <span>${game.phase === 'organizing' ? `${game?.year || 2028} · THE RECRUITMENT PHASE (${currentPpHud} PP Available)` : game.campaign?.active ? `${game?.year || 2028} · CAMPAIGN MONTH ${game.campaign.week}/5` : `${game?.year || 2028} · ELECTION COMPLETE`}</span>
+        <span>${game.phase === 'organizing' ? `${game?.year || 2028} · THE RECRUITMENT PHASE (${currentPpHudDisplay} PP Available)` : game.campaign?.active ? `${game?.year || 2028} · CAMPAIGN MONTH ${game.campaign.week}/5` : `${game?.year || 2028} · ELECTION COMPLETE`}</span>
         ${window.PartySystemsUI ? window.PartySystemsUI.renderTopBarEraBadge(game) : ''}
         ${/* [v0.18.4 MEDIA-SHOCKS] */ window.MediaShocksSystem ? window.MediaShocksSystem.renderTopHudPill(game) : ''}
         ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHeaderControls(game) : ''}
@@ -10462,22 +10518,22 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.0.0</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.0.2</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
-            <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHud} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
+            <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
           </div>
         </div>
         <div class="v07-header-badges">
           ${institutionalStatusBadgeMarkup(game)}
           ${partyDoctrineBadgeMarkup(game)}
           ${window.PartySystemsUI?.renderCoalitionStabilityHud ? window.PartySystemsUI.renderCoalitionStabilityHud(game) : ''}
-          <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPp}/999 PP</b></span>
+          <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPpDisplay}/9,999 PP</b></span>
           <span class="v07-happiness-pill">Sitting Member Happiness: <b>${Math.round(game.sittingMemberHappiness ?? 70)}/100</b></span>
           ${game.campaign?.active
             ? `<span class="v07-happiness-pill">Campaign Actions: <b>${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8}</b></span>
                <span class="v07-happiness-pill">Wave Momentum: <b>${game.campaign.waveMomentum >= 0 ? 'D' : 'R'}+${Math.abs(game.campaign.waveMomentum || 0).toFixed(1)}</b></span>`
-            : `<span class="v07-happiness-pill">Political Power: <b>${currentPpHud} PP</b></span>`}
+            : `<span class="v07-happiness-pill">Political Power: <b>${currentPpHudDisplay} PP</b></span>`}
         </div>
       </section>
 
@@ -10485,7 +10541,7 @@ function campaignMarkup() {
 
       <section class="resource-strip panel">
         <div class="resource-main"><small>National Committee Budget</small><b>${money(game.treasury)}</b>${institutionalStatusBadgeMarkup(game, true)}</div>
-        <div class="resource-main" data-hud-resource="political-power"><small>Political Power</small><b>${currentPp} PP</b><span>Max 999 · Rolls over</span></div>
+        <div class="resource-main" data-hud-resource="political-power"><small>Political Power</small><b>${currentPpDisplay} PP</b><span>Max 9,999 · Rolls over</span></div>
         <div class="resource-main"><small>Represented Voters</small><b>${formatMillions(modeledVotersForParty(identity))}M</b><span>of ${formatMillions(totalModeledElectorate())}M represented voters${game?.partySystems?.robotCitizenship?.active ? ' (Human + Synthetic)' : ''}</span></div>
         <div class="resource-main"><small>50-State Chapters</small><b>${totalPlayerStateChapters().toLocaleString()}</b><span>Incl. Youth Chapters</span></div>
         <div class="resource-main"><small>State Houses Controlled</small><b>${stateControlCount}</b><span>${playerStateHouseSeats().toLocaleString()} of ${stateSeatTotal.toLocaleString()} seats</span></div>
@@ -10535,8 +10591,35 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.0.0</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.0.2</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
+}
+
+function renderPpMilestoneModalMarkup(g) {
+  const popups = Array.isArray(g?.pendingMilestonePopups) ? g.pendingMilestonePopups.filter(Boolean) : [];
+  if (!popups.length) return '';
+  const totalBonus = popups.reduce((s, m) => s + Number(m.pp || 0), 0);
+  return `
+    <div class="modal-backdrop" id="pp-milestone-modal-overlay" style="position:fixed;inset:0;background:rgba(5,10,18,0.82);z-index:10010;display:flex;align-items:center;justify-content:center;padding:20px">
+      <div class="panel" style="max-width:540px;width:100%;border:2px solid var(--gold);padding:22px;background:#0e1726">
+        <div class="eyebrow" style="color:var(--gold)">★ Historic Party Milestone · +${totalBonus.toLocaleString('en-US')} Political Power</div>
+        <h2 style="margin:6px 0 8px">Movement Breakthrough${popups.length > 1 ? 's' : ''} Achieved!</h2>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 14px">Your party reached historic institutional and electoral benchmarks and earned bonus Political Power:</p>
+        <ul style="margin:0 0 18px;padding-left:0;list-style:none;display:flex;flex-direction:column;gap:8px">
+          ${popups.map((m) => `
+            <li style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:#101a26;border:1px solid rgba(226,189,112,0.35);border-radius:8px">
+              <div>
+                <b style="font-size:13.5px">${safe(m.title)}</b>
+                ${m.description ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${safe(m.description)}</div>` : ''}
+              </div>
+              <span style="font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(226,189,112,0.18);color:var(--gold);white-space:nowrap">+${Number(m.pp || 0).toLocaleString('en-US')} PP</span>
+            </li>
+          `).join('')}
+        </ul>
+        <button type="button" class="button button-gold" id="btn-dismiss-pp-milestones" style="width:100%;font-weight:700">Claim &amp; Continue →</button>
+      </div>
+    </div>
+  `;
 }
 
 function syncGameSessionState() {
@@ -11898,7 +11981,7 @@ function render() {
   }
   // [PERF-STRESS-FIX] B3-02: never suppress Game Over overlay with off-cycle-interlude early return
   if (game && game.phase === 'off-cycle-interlude' && !game.gameOver && window.OffCycleInterludeSystem) {
-    app.innerHTML = window.OffCycleInterludeSystem.renderScreen(game) + renderSaveSlotsModalMarkup();
+    app.innerHTML = window.OffCycleInterludeSystem.renderScreen(game) + renderSaveSlotsModalMarkup() + renderPpMilestoneModalMarkup(game);
     if (game) saveGame(game);
     bind();
     window.OffCycleInterludeSystem.bindUI(game, { setGame: (g) => { game = g; }, render, saveGame });
@@ -11921,7 +12004,7 @@ function render() {
   const atlasHotseatOverlay = window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderOverlays(game, MAPS) : '';
   // [v0.18.5 CAMPAIGN-EVENTS]
   const campaignEventsOverlay = window.CampaignEventsSystem ? window.CampaignEventsSystem.renderOverlays(game) : '';
-  app.innerHTML = (game ? campaignMarkup() : setupMarkup()) + gameOverOverlay + renderSaveSlotsModalMarkup() + (game ? renderPrimaryArchiveModalMarkup() : '') + atlasHotseatOverlay + campaignEventsOverlay;
+  app.innerHTML = (game ? campaignMarkup() : setupMarkup()) + gameOverOverlay + renderSaveSlotsModalMarkup() + (game ? renderPrimaryArchiveModalMarkup() : '') + atlasHotseatOverlay + campaignEventsOverlay + (game ? renderPpMilestoneModalMarkup(game) : '');
   if (game) saveGame(game);
   bind();
   // [v0.18.4 ATLAS-HOTSEAT]
@@ -12625,6 +12708,15 @@ function bind() {
   }));
   document.querySelectorAll('[data-custom-faction]').forEach((cb) => cb.addEventListener('change', () => {
     const fid = cb.dataset.customFaction;
+    const cat = (window.PartyChairEngine?.getFactionsCatalog?.() || window.PartyChairData?.FACTIONS_CATALOG || []);
+    const targetF = cat.find((x) => x && x.id === fid);
+    const isAnchor = Boolean(targetF?.isIroncladAnchor) || fid === 'dem_liberal_establishment' || fid === 'gop_maga';
+    if (isAnchor) {
+      cb.checked = false;
+      customSelectedFactionIds = customSelectedFactionIds.filter((x) => x !== fid);
+      render();
+      return;
+    }
     if (cb.checked) {
       if (!customSelectedFactionIds.includes(fid)) customSelectedFactionIds.push(fid);
     } else {
@@ -13069,6 +13161,10 @@ function bind() {
   }));
   document.querySelector('#btn-dismiss-tier-up-modal')?.addEventListener('click', () => {
     dispatchAction('dismiss-tier-up-modal', {});
+    render();
+  });
+  document.querySelector('#btn-dismiss-pp-milestones')?.addEventListener('click', () => {
+    dispatchAction('dismiss-pp-milestones', {});
     render();
   });
   document.querySelectorAll('[data-close-summit]').forEach((btn) => btn.addEventListener('click', () => {

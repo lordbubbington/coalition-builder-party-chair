@@ -329,8 +329,8 @@
 
       // 1. Evaluate net registered voters added from stateDeltas
       const deltas = vm?.stateDeltas?.[stateId] || {};
-      const demAdded = Number(deltas.people ?? deltas.dem ?? (game.player?.baseTemplateId === 'people' ? deltas.player : 0) ?? 0);
-      const repAdded = Number(deltas.heritage ?? deltas.rep ?? (game.player?.baseTemplateId === 'heritage' ? deltas.player : 0) ?? 0);
+      const demAdded = Number(deltas.people ?? deltas.dem ?? (!game.player?.custom && game.player?.baseTemplateId === 'people' ? deltas.player : 0) ?? 0);
+      const repAdded = Number(deltas.heritage ?? deltas.rep ?? (!game.player?.custom && game.player?.baseTemplateId === 'heritage' ? deltas.player : 0) ?? 0);
 
       // +25,000 net voters = 0.35 pts
       if (demAdded > 0) {

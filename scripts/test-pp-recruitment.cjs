@@ -43,16 +43,16 @@ function test(name, fn) {
 
 console.log('=== PP-1C RECRUITMENT PHASE OVERHAUL TEST SUITE ===');
 
-test('1. Political Power resource helpers clamp [0, 999] and enforce tier fallback', () => {
+test('1. Political Power resource helpers clamp [0, 9999] and enforce tier fallback', () => {
   const g0 = Eng.createGame('green', { seed: 101 }); // minor party
   assert.strictEqual(g0.actionsLeft, 0, 'createGame organizing starts with actionsLeft = 0');
   assert.strictEqual(g0.organizingActionsRemaining, 0, 'createGame starts with organizingActionsRemaining = 0');
   assert.ok(Number.isFinite(Eng.getPoliticalPower(g0)), 'starting PP is finite');
 
-  const capped = Eng.setPoliticalPower(g0, 1500);
-  assert.strictEqual(Eng.getPoliticalPower(capped), 999, 'PP caps at 999');
+  const capped = Eng.setPoliticalPower(g0, 15000);
+  assert.strictEqual(Eng.getPoliticalPower(capped), 9999, 'PP caps at 9999');
 
-  const floored = Eng.addPoliticalPower(capped, -5000);
+  const floored = Eng.addPoliticalPower(capped, -15000);
   assert.strictEqual(Eng.getPoliticalPower(floored), 0, 'PP floors at 0');
 
   const deny = Eng.spendRecruitmentPoliticalPower(Eng.setPoliticalPower(g0, 4), 5, 'test');
@@ -334,12 +334,12 @@ test('5. All 12 Migrated Strategic Actions charge exact PP costs and never spend
     assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeBill - 5, 'pass-bill spent 0 PP');
   }
 
-  // 5f. Statewide Voter Registration & Outreach (8 PP + cash)
+  // 5f. Statewide Voter Registration & Outreach (10 PP at Tier 5, Free $0M)
   const ppBeforeReg = Eng.getPoliticalPower(cur);
   const trBeforeReg = cur.treasury;
   cur = Eng.takeAction(cur, 'voter-registration-drive', { stateId: 'PA' });
-  assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeReg - 8, 'voter-registration-drive spent 8 PP');
-  assert.ok(cur.treasury < trBeforeReg, 'voter-registration-drive kept tier cash cost');
+  assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeReg - 10, 'voter-registration-drive spent 10 PP (2 PP * Tier 5)');
+  assert.strictEqual(cur.treasury, trBeforeReg, 'voter-registration-drive has $0M monetary cost');
 
   // 5g. Small-Donor Drive (fundraise: 3 PP)
   const ppBeforeFund = Eng.getPoliticalPower(cur);

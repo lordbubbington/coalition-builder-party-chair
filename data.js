@@ -3580,9 +3580,9 @@ const CUSTOM_PARTY_ORIGINS = [
   {
     id: 'grassroots_viral',
     name: 'Grassroots Viral Movement',
-    startingBudget: 30,
+    startingBudget: 20,
     upsides: '1.5× Small-Donor fundraising yield; 2× Volunteer Drive voter registration efficiency; +12 starting Fame for newly recruited nominees.',
-    downsides: 'Lower starting budget ($30M); volatile media attention cycles and slower corporate or institutional donor scaling.',
+    downsides: 'Lower starting budget ($20M; $8M if starting Tier 0); volatile media attention cycles and slower corporate or institutional donor scaling.',
   },
   {
     id: 'executive_third_way',

@@ -555,7 +555,7 @@
 
   /**
    * Annual between-cycle state voting population growth:
-   * Each year, each state grows by a random 1%..10%.
+   * Realistic 0.2%..1.25%/yr growth per state with carrying-capacity taper above 300M non-synthetic voters.
    * Half (50%) of new voters are split equally across independent/unaffiliated factions;
    * the other half (50%) are distributed across all factions proportionally to the state's current makeup.
    */
@@ -572,21 +572,42 @@
       const id = String(f.id || '');
       return ['independent', 'none', 'unaffiliated'].includes(pid) || id.startsWith('swg_') || id.startsWith('unaff_');
     };
+    const isSyntheticFactionKey = (fid) => {
+      const k = String(fid || '').toLowerCase();
+      return k.includes('synthetic') || k.includes('robot_');
+    };
     const globalIndIds = liveFacs.filter(isIndFaction).map((f) => f.id);
     const partyByFactionId = new Map(liveFacs.map((f) => [f.id, f.partyId]));
     const numYears = Math.max(1, Math.round(Number(years) || 1));
+    const sunBeltStates = new Set(['TX', 'FL', 'AZ', 'NC', 'GA', 'NV', 'UT', 'ID', 'TN', 'SC']);
 
     const annualRecords = [];
     for (let yIdx = 0; yIdx < numYears; yIdx++) {
       const growthYear = Number(startYear || 2028) + yIdx + 1;
+      const nonSynTotal = voterModel.states.reduce((acc, s) => {
+        const rep = Math.max(0, Number(s.representedVoters || s.sampleVoters || 0));
+        if (s.factions && typeof s.factions === 'object') {
+          let synInState = 0;
+          Object.entries(s.factions).forEach(([fk, fv]) => {
+            if (isSyntheticFactionKey(fk)) synInState += Math.max(0, Number(fv || 0));
+          });
+          return acc + Math.max(0, rep - synInState);
+        }
+        return acc + rep;
+      }, 0);
+      const capTaper = nonSynTotal > 300000000
+        ? Math.max(0.05, 1 - (nonSynTotal - 300000000) / 80000000)
+        : 1;
+
       voterModel.states.forEach((st) => {
         const sid = st.stateId || st.id || 'US';
         const basePop = Math.max(0, Math.round(Number(st.representedVoters || st.sampleVoters || 0)));
         if (basePop <= 0) return;
 
-        // Random 1%..10% annual growth per state
+        // Batch C (#13): Realistic 0.2%..1.25% annual growth per state (calibrated so 50 cycles stays ~220M-360M)
         const u = popGrowthSeededUnit(`annualPopGrowth:${seed}:${growthYear}:${sid}`);
-        const rate = 0.01 + u * 0.09; // [0.01, 0.10]
+        const baseRate = 0.002 + u * 0.009 + (sunBeltStates.has(sid) ? 0.0015 : 0);
+        const rate = baseRate * capTaper;
         const newVoters = Math.round(basePop * rate);
         if (newVoters <= 0) return;
 

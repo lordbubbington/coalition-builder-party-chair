@@ -87,14 +87,17 @@ function runAllTests() {
   assert.strictEqual(demIncome.officeControl.ppBySource.stateSenateChambers, 2);
   assert.strictEqual(demIncome.officeControl.ppBySource.governorships, 8);
   assert.strictEqual(demIncome.officeControl.ppBySource.presidency, 25);
-  assert.strictEqual(demIncome.totalPP, 366, `Expected 366 PP for major party, got ${demIncome.totalPP}`);
+  assert.strictEqual(demIncome.stateTrifectas.count, 2, 'Dem has CA and NY trifectas');
+  assert.strictEqual(demIncome.stateTrifectas.totalPP, 10, '2 State Trifectas = +10 PP');
+  assert.strictEqual(demIncome.totalPP, 376, `Expected 376 PP for major party, got ${demIncome.totalPP}`);
 
   // Republican rival office control payout:
-  // House 213 (+213), Senate 47 (+94), SH 1 (+1), SS 2 (+2: PA & TX), Gov 1 (+2), Pres 0 = 312 PP
+  // House 213 (+213), Senate 47 (+94), SH 1 (+1), SS 2 (+2: PA & TX), Gov 1 (+2), Pres 0, TX trifecta (+5) = 317 PP
   const gopIncome = PPIncome.computeCycleIncomeForParty(majorGame, 'heritage');
-  assert.strictEqual(gopIncome.totalPP, 312, `Expected 312 PP for GOP rival, got ${gopIncome.totalPP}`);
+  assert.strictEqual(gopIncome.stateTrifectas.count, 1, 'GOP has TX trifecta');
+  assert.strictEqual(gopIncome.totalPP, 317, `Expected 317 PP for GOP rival, got ${gopIncome.totalPP}`);
 
-  console.log('PASS [Test 1] Major-party office control payouts verified cleanly (Dem=366 PP, GOP=312 PP).');
+  console.log('PASS [Test 1] Major-party office control + State Trifecta payouts verified cleanly (Dem=376 PP, GOP=317 PP).');
 
   // --------------------------------------------------------------------------
   // TEST 2: 3rd-Party Between-Cycle Income & Per-Category Caps of 10
@@ -143,7 +146,8 @@ function runAllTests() {
   assert.strictEqual(libIncome.thirdParty.ppBySource.stateSenateReps, 5, '5 State Senate reps should grant +5 PP');
   assert.strictEqual(libIncome.thirdParty.counts.minorStatewideOfficials, 12);
   assert.strictEqual(libIncome.thirdParty.ppBySource.minorStatewideOfficials, 10, 'Minor statewide officials PP must cap at 10');
-  assert.strictEqual(libIncome.totalPP, 25, `Expected 25 PP for Libertarian third party, got ${libIncome.totalPP}`);
+  assert.strictEqual(libIncome.tierPerformance.ppBySource.tier1StateLegSeats, 26, 'Tier 1 earns +1 PP per State Leg seat won (21+5)');
+  assert.strictEqual(libIncome.totalPP, 51, `Expected 51 PP (25 3rd-party + 26 Tier 1 seats) for Libertarian, got ${libIncome.totalPP}`);
 
   // Also test custom third party under caps
   const customSmallGame = {
@@ -190,27 +194,28 @@ function runAllTests() {
   console.log('PASS [Test 3] State chapter +1 PP on open/upgrade and +10 PP on hitting max level verified.');
 
   // --------------------------------------------------------------------------
-  // TEST 4: 999 PP Hard Cap, Idempotency & Income Breakdown Formatter
+  // TEST 4: 9,999 PP Hard Cap, Idempotency & Income Breakdown Formatter
   // --------------------------------------------------------------------------
   const nearCapGame = buildMajorTestGame();
-  nearCapGame.politicalPower = 900;
+  nearCapGame.politicalPower = 9900;
   const paid1 = PPIncome.applyCyclePoliticalPowerIncome(nearCapGame);
-  assert.strictEqual(PPIncome.getPoliticalPower(paid1, 'people'), 999, 'PP must clamp strictly at 999');
+  assert.strictEqual(PPIncome.getPoliticalPower(paid1, 'people'), 9999, 'PP must clamp strictly at 9,999');
   assert.strictEqual(paid1.lastCyclePPReward.clampedAtCap, true);
   assert.strictEqual(paid1.lastCyclePPReward.actualGain, 99);
-  assert.strictEqual(paid1.lastCyclePPReward.totalPP, 366);
-  assert.strictEqual(PPIncome.getPoliticalPower(paid1, 'heritage'), 362, 'Rival GOP 50 + 312 = 362 PP');
+  assert.strictEqual(paid1.lastCyclePPReward.totalPP, 376);
+  assert.strictEqual(PPIncome.getPoliticalPower(paid1, 'heritage'), 367, 'Rival GOP 50 + 317 = 367 PP');
 
   // Re-invoking for same year must be a no-op (prevents double payout across Off-Cycle -> Next Cycle)
   const paid2 = PPIncome.applyCyclePoliticalPowerIncome(paid1);
-  assert.strictEqual(PPIncome.getPoliticalPower(paid2, 'people'), 999);
-  assert.strictEqual(PPIncome.getPoliticalPower(paid2, 'heritage'), 362);
+  assert.strictEqual(PPIncome.getPoliticalPower(paid2, 'people'), 9999);
+  assert.strictEqual(PPIncome.getPoliticalPower(paid2, 'heritage'), 367);
 
   // Breakdown payload + HTML formatter alongside cash rewards
   const mockCash = { totalM: 270.0, presWon: 1, govWon: 4, senateWon: 2, houseWon: 222, stateHouseWon: 0, stateSenateWon: 0, minorStatewideWon: 0 };
   const summary = PPIncome.formatCycleIncomeSummary(paid1.lastCyclePPReward, mockCash);
   assert(summary.combinedHeadline.includes('+99 PP') && summary.combinedHeadline.includes('+$270.00M'));
   assert(summary.ppLines.some((l) => l.includes('U.S. House Seats: +222 PP')));
+  assert(summary.ppLines.some((l) => l.includes('State Trifectas (2 × +5 PP): +10 PP')));
   assert(summary.ppLines.some((l) => l.includes('Presidency Controlled: +25 PP')));
   const html = PPIncome.renderCycleIncomeBreakdownMarkup(paid1.lastCyclePPReward, mockCash);
   assert(html.includes('pp-cycle-income-summary') && html.includes('+$270.00M'));
@@ -221,7 +226,7 @@ function runAllTests() {
     getPoliticalPower: (g) => g.customCorePP || 0,
     addPoliticalPower: (g, amt) => {
       externalAddCalled = true;
-      return { ...g, customCorePP: Math.min(999, (g.customCorePP || 0) + amt) };
+      return { ...g, customCorePP: Math.min(9999, (g.customCorePP || 0) + amt) };
     },
   };
   const hookedRes = PPIncome.applyStateChapterIncome({ year: 2028, customCorePP: 10 }, 'PA', {
@@ -232,7 +237,7 @@ function runAllTests() {
   assert.strictEqual(externalAddCalled, true, 'External core PP adapter hook must be invoked when supplied');
   assert.strictEqual(hookedRes.game.customCorePP, 11);
 
-  console.log('PASS [Test 4] 999 cap, idempotency guard, breakdown formatter, and external core hook verified.');
+  console.log('PASS [Test 4] 9,999 cap, idempotency guard, breakdown formatter, and external core hook verified.');
   console.log('ALL POLITICAL POWER INCOME TESTS PASSED!');
 }
 

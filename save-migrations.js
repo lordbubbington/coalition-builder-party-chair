@@ -10,6 +10,8 @@
   const SAVE_SCHEMA_VERSION = 9;
 
   const LEGACY_STORAGE_KEYS = [
+    'partyChairGame.save.v1.0.1',
+    'partyChairGame.save.v1.0.0',
     'partyChairGame.save.v19.3',
     'partyChairGame.save.v19.2',
     'partyChairGame.save.v19.1.1',
@@ -412,7 +414,7 @@
     if (!isPlainObject(out.redistrictingCommissions)) out.redistrictingCommissions = {};
 
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
-      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
     }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
@@ -475,7 +477,7 @@
     }
 
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
-      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
     }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
@@ -602,7 +604,7 @@
     }
 
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
-      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 999);
+      out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
     }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;

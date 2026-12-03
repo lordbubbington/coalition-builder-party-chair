@@ -92,21 +92,21 @@ check('Shaped drive across sample states allocates most voters to urban bastion 
 // --- CHECK 2: Tier Matrix Cost/Yield Invariance (REQ-277 Regression) ---
 console.log('\n--- CHECK 2: Tier Matrix Invariance ---');
 const expectedMatrix = {
-  0: { cost: 0, yield: 100 },
-  1: { cost: 1, yield: 1000 },
-  2: { cost: 2, yield: 2000 },
-  3: { cost: 3, yield: 3000 },
-  4: { cost: 4, yield: 5000 },
-  5: { cost: 5, yield: 10000 },
+  0: { cost: 0, ppCost: 0, yield: 250 },
+  1: { cost: 0, ppCost: 2, yield: 1000 },
+  2: { cost: 0, ppCost: 4, yield: 2500 },
+  3: { cost: 0, ppCost: 6, yield: 5000 },
+  4: { cost: 0, ppCost: 8, yield: 7500 },
+  5: { cost: 0, ppCost: 10, yield: 10000 },
 };
 let matrixIntact = true;
 for (let t = 0; t <= 5; t++) {
   const spec = Engine.getRegistrationTierSpec(t);
-  if (spec.cost !== expectedMatrix[t].cost || spec.yield !== expectedMatrix[t].yield) {
+  if (spec.cost !== expectedMatrix[t].cost || spec.ppCost !== expectedMatrix[t].ppCost || spec.yield !== expectedMatrix[t].yield) {
     matrixIntact = false;
   }
 }
-check('REQ-277 Tier cost/yield matrix strictly unchanged', matrixIntact);
+check('v1.0.2 Free $0M / 2 PP per tier / 250-10K Tier matrix matches spec', matrixIntact);
 
 // --- CHECK 3: 155,000,000 Voter Conservation & Per-State Zero Variance ---
 console.log('\n--- CHECK 3: Zero-Variance 155M Conservation ---');

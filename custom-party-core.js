@@ -7,17 +7,77 @@
 (function (root) {
   'use strict';
 
-  function filterCompatibleCustomFactions(rawChosen, customOrigin, schismParentPartyId, catFactions) {
-    // Anchor Lock Defense: dem_liberal_establishment & gop_maga cannot leave
-    const safeChosen = (Array.isArray(rawChosen) ? rawChosen : []).filter(
-      (id) => id !== 'dem_liberal_establishment' && id !== 'gop_maga'
+  const EXTREMIST_FACTION_IDS = new Set([
+    'lib_ancaps',
+    'con_christian_dominionists',
+    'soc_socialists',
+    'soc_communists',
+    'unaff_the_klan',
+    'unaff_groypers',
+  ]);
+
+  function isIroncladAnchorFaction(faction, factionId = null) {
+    const id = factionId || faction?.id;
+    return Boolean(faction?.isIroncladAnchor) || id === 'dem_liberal_establishment' || id === 'gop_maga';
+  }
+
+  function isExtremistFaction(faction, factionId = null) {
+    const id = factionId || faction?.id;
+    return Boolean(faction?.isExtremist || faction?.extremist || (id && EXTREMIST_FACTION_IDS.has(id)));
+  }
+
+  function isSchismOrigin(customOrigin) {
+    return customOrigin === 'major_schism' || customOrigin === 'party_schism';
+  }
+
+  function selectDeterministicAnchorFallback(rawChosen, schismParentPartyId, catFactions, factionLookup) {
+    const nonAnchor = (catFactions || []).filter((f) => f && f.id && !isIroncladAnchorFaction(f, f.id));
+    if (nonAnchor.length === 0) return null;
+    const attemptedRef = (Array.isArray(rawChosen) ? rawChosen : [])
+      .map((id) => factionLookup.get(id))
+      .find(Boolean);
+    const parentPool = schismParentPartyId
+      ? nonAnchor.filter((f) => f.partyId === schismParentPartyId)
+      : [];
+    const unaffPool = nonAnchor.filter(
+      (f) => ['unaffiliated', 'independent', 'none'].includes(f.partyId)
+        || String(f.id).startsWith('swg_')
+        || String(f.id).startsWith('unaff_')
     );
+    const candidatePool = parentPool.length > 0 ? parentPool : (unaffPool.length > 0 ? unaffPool : nonAnchor);
+    const sorted = candidatePool.slice().sort((a, b) => {
+      if (attemptedRef && parentPool.length > 0) {
+        const refEcon = Number(attemptedRef.sliders?.economic ?? attemptedRef.economic ?? 5);
+        const refSoc = Number(attemptedRef.sliders?.social ?? attemptedRef.social ?? 5);
+        const distA = Math.abs(Number(a.sliders?.economic ?? a.economic ?? 5) - refEcon)
+          + Math.abs(Number(a.sliders?.social ?? a.social ?? 5) - refSoc);
+        const distB = Math.abs(Number(b.sliders?.economic ?? b.economic ?? 5) - refEcon)
+          + Math.abs(Number(b.sliders?.social ?? b.social ?? 5) - refSoc);
+        if (Math.abs(distA - distB) > 1e-9) return distA - distB;
+      }
+      const vA = Number(a.targetVoters || window.PartyChairData?.FACTION_NATIONAL_TOTALS?.[a.id] || 0);
+      const vB = Number(b.targetVoters || window.PartyChairData?.FACTION_NATIONAL_TOTALS?.[b.id] || 0);
+      if (vB !== vA) return vB - vA;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    return sorted[0] || null;
+  }
+
+  function filterCompatibleCustomFactions(rawChosen, customOrigin, schismParentPartyId, catFactions) {
+    const factionLookup = new Map((catFactions || []).map((f) => [f.id, f]));
+    const rawList = Array.isArray(rawChosen) ? rawChosen : [];
+    const strippedAnchorIds = [];
+    // Anchor Lock Defense: isIroncladAnchor factions (dem_liberal_establishment & gop_maga) cannot leave
+    const safeChosen = rawList.filter((id) => {
+      const blocked = isIroncladAnchorFaction(factionLookup.get(id), id);
+      if (blocked) strippedAnchorIds.push(id);
+      return !blocked;
+    });
     // Bug #18: Centroid-based compatibility tolerance (enables cross-party centrist & single-party replacement coalitions)
     const validChosenIds = [];
-    const factionLookup = new Map((catFactions || []).map((f) => [f.id, f]));
     const centroidTol = (customOrigin === 'executive_third_way' || customOrigin === 'civic_reform')
       ? 3.2
-      : (customOrigin === 'major_schism' ? 3.5 : 2.8);
+      : (isSchismOrigin(customOrigin) ? 3.5 : 2.8);
 
     for (const fid of safeChosen) {
       const f = factionLookup.get(fid);
@@ -28,7 +88,7 @@
         validChosenIds.push(fid);
         continue;
       }
-      const sameSchismParent = customOrigin === 'major_schism' && schismParentPartyId && f.partyId === schismParentPartyId;
+      const sameSchismParent = isSchismOrigin(customOrigin) && schismParentPartyId && f.partyId === schismParentPartyId;
       if (sameSchismParent) {
         validChosenIds.push(fid);
         continue;
@@ -39,7 +99,16 @@
         validChosenIds.push(fid);
       }
     }
-    return { validChosenIds, factionLookup };
+
+    let fallbackApplied = false;
+    if (validChosenIds.length === 0) {
+      const fb = selectDeterministicAnchorFallback(rawList, schismParentPartyId, catFactions, factionLookup);
+      if (fb) {
+        validChosenIds.push(fb.id);
+        fallbackApplied = true;
+      }
+    }
+    return { validChosenIds, factionLookup, fallbackApplied, strippedAnchorIds };
   }
 
   // [v0.18.8 PLAYTEST-FIX #11] Derive full platform issuePositions directly from the chosen Leading Faction's sliders & keyIssues
@@ -277,12 +346,22 @@
         ? opts.selectedFactionIds
         : (Array.isArray(opts.startingSelectedFactionIds) ? opts.startingSelectedFactionIds : []);
       const catFactions = getFactionsCatalog();
-      const { validChosenIds, factionLookup } = filterCompatibleCustomFactions(
+      const { validChosenIds, factionLookup, fallbackApplied, strippedAnchorIds } = filterCompatibleCustomFactions(
         rawChosen,
         customOrigin,
         schismParentPartyId,
         catFactions
       );
+
+      if (fallbackApplied && validChosenIds.length > 0) {
+        const fbFaction = factionLookup.get(validChosenIds[0]);
+        const fbName = fbFaction?.name || validChosenIds[0];
+        const warningMsg = strippedAnchorIds.length > 0
+          ? `Anchor lock prevented splitting ${strippedAnchorIds.join(', ')} from parent party; fell back to compatible faction ${fbName}.`
+          : `Custom founding selection required a compatible fallback faction; initialized with ${fbName}.`;
+        game.lastNote = warningMsg;
+        game._customAnchorFallbackNote = warningMsg;
+      }
 
       player.startingSelectedFactionIds = validChosenIds;
 
@@ -353,6 +432,7 @@
           sampleVoters: _c1to1Nat ? Math.round(totalVotersTransferred) : Math.round(totalVotersTransferred / 100),
           representedVoters: totalVotersTransferred,
         };
+        game.voterModel._customFactionIds = validChosenIds.slice();
         ['people', 'heritage', 'independent', 'liberty', 'green', 'constitution', 'socialist'].forEach((ak) => {
           const stSum = game.voterModel.states.reduce((s, st) => s + Number(st.affiliations?.[ak] || 0), 0);
           if (game.voterModel.affiliations[ak]) {
@@ -475,19 +555,27 @@
       player.baseShare = (totalVotersTransferred / 155000000) * 100;
     }
 
-    // Dynamic Starting Ascent Tier, Focus Slots, Ballot Access, Treasury & Approval Calibration (v0.16.9)
-    // [MC-BALANCE-TUNE] MC-01: Derive custom starting voters dynamically from seeded voters when no 100k UI override was forced
+    // Dynamic Starting Ascent Tier, Focus Slots, Ballot Access, Treasury & Approval Calibration (v0.16.9 + v1.0.0 QA #3)
     const actualStartingVoters = Math.round((player.baseShare / 100) * 155000000) || (customOrigin === 'not_major_movement' ? 350000 : 100000);
+    const selectedFidsForTier = Array.isArray(player.startingSelectedFactionIds) ? player.startingSelectedFactionIds : [];
+    const tierFactionLookup = new Map((getFactionsCatalog() || []).map((f) => [f.id, f]));
+    const isAllExtremist = customOrigin !== 'not_major_movement'
+      && selectedFidsForTier.length > 0
+      && selectedFidsForTier.every((fid) => isExtremistFaction(tierFactionLookup.get(fid), fid));
+    const forceTierZero = isAllExtremist || actualStartingVoters < 350000;
+
     let voterStartTier = 0;
-    if (actualStartingVoters >= 25000000) voterStartTier = 5;
+    if (forceTierZero) voterStartTier = 0;
+    else if (actualStartingVoters >= 25000000) voterStartTier = 5;
     else if (actualStartingVoters >= 12000000) voterStartTier = 4;
     else if (actualStartingVoters >= 5000000) voterStartTier = 3;
     else if (actualStartingVoters >= 2000000) voterStartTier = 2;
-    else if (actualStartingVoters >= 350000) voterStartTier = 1;
-    else voterStartTier = 0;
+    else voterStartTier = 1;
     const rawComputedTier = computePartyInstitutionalTierRaw(game, 'player');
-    // Bug #19: Cap Turn 1 tier so voter share isn't jumped straight to Tier 5 on medium splinters
-    const startTier = clamp(Math.max(voterStartTier, Math.min(voterStartTier + 1, rawComputedTier)), 0, 5);
+    // Tier 0 extremist / <350k parties must undergo the Ascension Gauntlet before entering Tier 1
+    const startTier = forceTierZero
+      ? 0
+      : clamp(Math.max(voterStartTier, Math.min(voterStartTier + 1, rawComputedTier)), 0, 5);
 
     const startFocusSlots = startTier <= 0 ? 1 : startTier >= 5 ? 7 : startTier >= 3 ? 5 : 3;
 
@@ -502,18 +590,28 @@
       game.priorities.additional = Array.from({ length: startFocusSlots }, () => ({ type: 'issue', targetId: '' }));
     }
 
-    // Bug #19/#20: Preserve advertised origin startingWarChest as floor (2x starting balances)
+    // Align Tier 0 extremist/<350k custom parties to Tier 0 parity ($8M) and grassroots_viral Tier 1 to $15M-$20M
     const majorBaselineBudget = window.PartyChairV07?.STARTING_BUDGETS?.major ?? 300;
+    const effectiveOriginWarChest = forceTierZero
+      ? Math.min(startingWarChest, 8.0)
+      : (customOrigin === 'grassroots_viral' && startTier <= 1
+        ? clamp(startingWarChest, 15.0, 20.0)
+        : startingWarChest);
     const customTierTreasuryMap = {
-      0: startingWarChest,
-      1: Math.max(20.0, startingWarChest),
-      2: Math.max(50.0, startingWarChest),
-      3: Math.max(90.0, startingWarChest),
-      4: Math.max(170.0, startingWarChest),
+      0: effectiveOriginWarChest,
+      1: Math.max(customOrigin === 'grassroots_viral' ? 15.0 : 20.0, effectiveOriginWarChest),
+      2: Math.max(50.0, effectiveOriginWarChest),
+      3: Math.max(90.0, effectiveOriginWarChest),
+      4: Math.max(170.0, effectiveOriginWarChest),
       5: majorBaselineBudget,
     };
-    const tierBaseTreasury = customTierTreasuryMap[startTier] ?? startingWarChest;
-    game.treasury = Math.max(2.0, round(tierBaseTreasury + archetypeTreasuryDelta, 2));
+    const tierBaseTreasury = forceTierZero
+      ? 8.0
+      : (customTierTreasuryMap[startTier] ?? effectiveOriginWarChest);
+    const baseAndArchetype = tierBaseTreasury + archetypeTreasuryDelta;
+    game.treasury = forceTierZero
+      ? Math.min(10.0, Math.max(2.0, round(baseAndArchetype, 2)))
+      : Math.max(2.0, round(baseAndArchetype, 2));
 
     // Tier-scaled downballot ballot access
     const downballotStateCountByTier = { 0: 0, 1: 3, 2: 10, 3: 20, 4: 35, 5: 50 };

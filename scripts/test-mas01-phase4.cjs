@@ -427,14 +427,14 @@ async function runTests() {
 
   console.log('\n--- SUITE 7: Actions Regression, Save/Load Persistence, Presidential Spoiler & Off-Cycle ---');
   {
-    // 7.1 Organizing actions work (fundraise, chapter, voter-registration-drive)
+    // 7.1 Organizing actions work (fundraise, chapter, voter-registration-drive) under v1.0.0 PP economy
     const gOrg = Engine.createGame({ baseTemplateId: 'people' });
     const gFund = Engine.takeAction(gOrg, 'fundraise', {});
-    assert(gFund.treasury > gOrg.treasury && gFund.actionsLeft === gOrg.actionsLeft - 1, 'Organizing fundraise action increases treasury and decrements actions');
+    assert(gFund.treasury > gOrg.treasury && gFund.politicalPower < gOrg.politicalPower && gFund.actionsLeft === gOrg.actionsLeft, 'Organizing fundraise action increases treasury, spends PP, and leaves actions intact');
     const gChap = Engine.takeAction(gOrg, 'chapter', { stateId: 'WY' });
     assert(gChap.treasury < gOrg.treasury, 'Organizing chapter action deducts treasury');
     const gReg = Engine.takeAction(gOrg, 'voter-registration-drive', { stateId: 'PA' });
-    assert(gReg.actionsLeft === gOrg.actionsLeft - 1, 'Organizing voter-registration-drive decrements actions');
+    assert(gReg.politicalPower < gOrg.politicalPower && gReg.actionsLeft === gOrg.actionsLeft, 'Organizing voter-registration-drive spends PP and preserves actions');
 
     // 7.2 Campaign actions work & persist identically across save/reload (no action reset or effect reversal)
     let gCamp = Engine.createGame({ baseTemplateId: 'people' });
@@ -668,7 +668,7 @@ async function runTests() {
     // Convert 1 action -> slates by tier: T0:+1, T1:+2, T2:+3, T3:+5, T4:+10, T5 disabled
     assert(Engine.getSlatesAddedPerAction(0) === 1 && Engine.getSlatesAddedPerAction(1) === 2 && Engine.getSlatesAddedPerAction(2) === 3 && Engine.getSlatesAddedPerAction(3) === 5 && Engine.getSlatesAddedPerAction(4) === 10 && Engine.getSlatesAddedPerAction(5) === 0, 'Slates-per-action scaling matches Tier 0..5 spec (1, 2, 3, 5, 10, 0)');
     const gConv = Engine.takeAction(gPool, 'convert-action-to-state-leg-slates', {});
-    assert(gConv.stateLegSlatePool === 11 && gConv.actionsLeft === actsPreSlate - 1, `Tier 1 convert action adds +2 slates to pool (${gConv.stateLegSlatePool}) and costs 1 action`);
+    assert(gConv.stateLegSlatePool === 11 && gConv.politicalPower === gPool.politicalPower - (Engine.RECRUITMENT_PP_COSTS?.contestSlates ?? 10) && gConv.actionsLeft === actsPreSlate, `Tier 1 convert slates adds +2 slates to pool (${gConv.stateLegSlatePool}) and spends PP without costing an action`);
     const gRand = Engine.takeAction(gConv, 'assign-state-leg-slates-randomly', {});
     assert(gRand.stateLegSlatePool === 0 && gRand.actionsLeft === gConv.actionsLeft, 'Assign Randomly distributes entire slate pool without costing an action');
 
@@ -852,6 +852,336 @@ async function runTests() {
     const arPollRaw = { people: 32.0, heritage: 55.0, player: 11.0, green: 1.0 };
     const arDuv = Engine.applyDuvergerDefectionToShares(gPop, arPollRaw, 'AR', 'senate', { raceKey: 'senate:AR' });
     assert(arDuv.shares.heritage >= 55.0 && arDuv.shares.player < 11.0, `AR open-state GOP (55% poll, 8.4% formal reg) does NOT bleed Reverse-Duverger votes to Libertarians (GOP=${arDuv.shares.heritage}%, Lib=${arDuv.shares.player}%)`);
+
+    // 7.16 v1.0.0 Batch A (#1): Custom Anchor Split Fallback & Survives Cycle 1 -> Cycle 3
+    let gMagaSplit = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Patriot Split',
+      customOrigin: 'party_schism',
+      schismParentPartyId: 'heritage',
+      selectedFactionIds: ['gop_maga'],
+    });
+    const magaPlayerFacs = (gMagaSplit.factions || []).filter((f) => f.partyId === 'player');
+    assert(magaPlayerFacs.length >= 1 && (gMagaSplit.voterModel?.affiliations?.player?.representedVoters || 0) > 0, `Batch A #1: MAGA anchor split falls back cleanly (${magaPlayerFacs.length} factions, ${gMagaSplit.voterModel?.affiliations?.player?.representedVoters || 0} voters)`);
+    assert(String(gMagaSplit.lastNote || '').toLowerCase().includes('anchor'), `Batch A #1: Anchor split records warning lastNote (${gMagaSplit.lastNote})`);
+    for (let cyc = 0; cyc < 2; cyc++) {
+      gMagaSplit = { ...gMagaSplit, phase: 'complete', lastElection: { year: gMagaSplit.year, type: gMagaSplit.year % 4 === 0 ? 'presidential' : 'midterm', nationalVote: { people: 48, heritage: 47, player: 3 } } };
+      gMagaSplit = Engine.startNextCycle(gMagaSplit);
+    }
+    assert(!gMagaSplit.gameOver && ((gMagaSplit.factions || []).filter((f) => f.partyId === 'player').length >= 1), `Batch A #1: MAGA fallback party survives Cycle 1 -> Cycle 3 without party collapse (year=${gMagaSplit.year})`);
+
+    // 7.17 v1.0.0 Batch A (#2 & #3): Custom Extremist Tier 0 / <=$10M start + >=3 deterministic 2028 primary candidates -> valid nomineeId
+    let gExt = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Ultra Front',
+      customOrigin: 'grassroots_viral',
+      selectedFactionIds: ['unaff_groypers', 'unaff_the_klan'],
+    });
+    assert(Engine.getPartyInstitutionalTier(gExt, 'player') === 0 && gExt.treasury <= 10, `Batch A #3: Custom Extremist starts Tier 0 with <=$10M treasury (tier=${Engine.getPartyInstitutionalTier(gExt, 'player')}, treasury=$${gExt.treasury}M)`);
+    const gViralT1 = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Grassroots Liberty',
+      customOrigin: 'grassroots_viral',
+      selectedFactionIds: ['lib_true_libertarians'],
+    });
+    assert(gViralT1.treasury >= 15 && gViralT1.treasury <= 20, `Batch A #3: Non-extremist grassroots_viral Tier 1 caps starting treasury at $15M-$20M ($${gViralT1.treasury}M)`);
+
+    let gExtPri = Engine.takeAction(gExt, 'start-presidential-primary', {});
+    const extCands = gExtPri.activePresidentialPrimary?.candidates || [];
+    const extPlayerFacSet = new Set((gExt.factions || []).filter((f) => f.partyId === 'player').map((f) => f.id));
+    assert(gExtPri.phase === 'presidential-primary' && extCands.length >= 3 && extCands.every((c) => extPlayerFacSet.has(c.factionId)) && new Set(extCands.map((c) => c.name.toLowerCase())).size === extCands.length, `Batch A #2: Custom Extremist 2028 primary spawns >=3 unique party-faction candidates (count=${extCands.length})`);
+    gExtPri = Engine.takeAction(gExtPri, 'primary-skip-to-end', {});
+    gExtPri = Engine.takeAction(gExtPri, 'finish-presidential-primary', {});
+    assert(Boolean(gExtPri.nomineeId) && gExtPri.primariesResolved === true, `Batch A #2: Custom Extremist 2028 primary completes cleanly to valid nominee (${gExtPri.nomineeId})`);
+
+    const gCent = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Center Coalition',
+      customOrigin: 'civic_reform',
+      selectedFactionIds: ['swg_true_centrists'],
+    });
+    const gCentPri = Engine.takeAction(gCent, 'start-presidential-primary', {});
+    const centCands = gCentPri.activePresidentialPrimary?.candidates || [];
+    const centFacSet = new Set((gCent.factions || []).filter((f) => f.partyId === 'player').map((f) => f.id));
+    assert(centCands.length >= 3 && centCands.every((c) => centFacSet.has(c.factionId)), `Batch A #2: Custom Centrist 2028 primary spawns >=3 unique party-faction candidates (count=${centCands.length})`);
+
+    // 7.18 v1.0.0 Batch A (#12): Custom Left Split does not double-count 'player' voters under 'people' or Accord voters
+    let gLeft = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Left Split',
+      customOrigin: 'major_schism',
+      schismParentPartyId: 'people',
+      selectedFactionIds: ['dem_bernie_bros', 'dem_capital_l_left'],
+    });
+    const popBeforeLeftRealign = gLeft.voterModel.representedVoters;
+    const realignLeft = Engine.realignVotingBlocksBetweenElections(gLeft, { year: 2028, type: 'presidential', nationalVote: { people: 40, heritage: 45, player: 12, liberty: 2, green: 1 } });
+    const popAfterLeftRealign = realignLeft.voterModel.representedVoters;
+    const leftPlayerVoters = realignLeft.voterModel.affiliations.player.representedVoters;
+    assert(Math.abs(popAfterLeftRealign - popBeforeLeftRealign) <= 1000 && leftPlayerVoters < 30_000_000, `Batch A #12: Custom Left Split realignment conserves electorate (${popBeforeLeftRealign} -> ${popAfterLeftRealign}) without double-counting player (${leftPlayerVoters})`);
+    // Coalition Accord voter influx must not double-credit st.affiliations[player]
+    const unaffTarget = (gLeft.factions || []).find((f) => f.id === 'swg_true_centrists');
+    const gAccTest = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Accord Check',
+      customOrigin: 'civic_reform',
+      selectedFactionIds: ['dem_blue_dog'],
+    });
+    gAccTest.actionsLeft = 10;
+    gAccTest.organizingActionsRemaining = 10;
+    const playerVBeforeAcc = gAccTest.voterModel.affiliations.player.representedVoters;
+    const swgExpectV = Number(gAccTest.voterModel.factions?.[unaffTarget.id] || unaffTarget.targetVoters || 0);
+    const accRes = Engine.signCoalitionAccord(gAccTest, unaffTarget.id, {
+      blocked: false,
+      sliderShifts: [],
+      cohabitationPreview: [],
+    });
+    const playerVAfterAcc = accRes.voterModel.affiliations.player.representedVoters;
+    const accDelta = playerVAfterAcc - playerVBeforeAcc;
+    assert(accDelta > 0 && accDelta <= swgExpectV + 1000, `Batch A #12: Coalition Accord adds faction voters once (delta=${accDelta}, faction=${swgExpectV})`);
+    // Verify 25-cycle-bounded Left Split realignment does not explode or double-count player under 'people'
+    let gLeftRun = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Left Split 25c',
+      customOrigin: 'major_schism',
+      schismParentPartyId: 'people',
+      selectedFactionIds: ['dem_bernie_bros', 'dem_capital_l_left'],
+    });
+    for (let cy = 0; cy < 5; cy++) {
+      const rOut = Engine.realignVotingBlocksBetweenElections(gLeftRun, {
+        year: gLeftRun.year,
+        type: 'presidential',
+        nationalVote: { people: 38, heritage: 44, player: 14, liberty: 2, green: 2 },
+      });
+      gLeftRun = { ...gLeftRun, voterModel: rOut.voterModel, player: rOut.player, rivals: rOut.rivals, year: gLeftRun.year + 2 };
+    }
+    const leftRunShare = (gLeftRun.voterModel.affiliations.player.representedVoters / gLeftRun.voterModel.representedVoters) * 100;
+    assert(leftRunShare < 22 && gLeftRun.voterModel.representedVoters === 155000000, `Batch A #12: Multi-cycle Left Split realignment stays proportional (${leftRunShare.toFixed(1)}%, total=${gLeftRun.voterModel.representedVoters})`);
+    // Custom setup UI must disable Ironclad Anchors
+    loadScript('ui-setup-views.js');
+    const setupMarkup = sandbox.window.UiSetupViews.customPartyCreatorMarkup({
+      STATES: sandbox.window.PartyChairData.STATES,
+      customSelectedEmblem: 'compass',
+      customOrigin: 'major_schism',
+      customCharterTraits: [],
+      custom100kStateAllocations: {},
+      custom100kName: '',
+      custom100kSliders: { economic: 5, social: 5 },
+      custom100kIssues: ['healthcare-model', 'campaign-finance'],
+      customSelectedFactionIds: [],
+      customLeadingFactionId: null,
+      customSchismParent: 'heritage',
+      customPartyName: 'Test Custom',
+      customPartyCode: 'TST',
+      customFoundingStateId: 'PA',
+      customPartyColor: '#8b5cf6',
+      customPartyMotto: '',
+      customLeaderName: 'Test Leader',
+      selectedLeaderArchetype: null,
+    }, {
+      safe: (s) => String(s ?? ''),
+      getCustomLeaderArchetypes: () => [],
+      renderCurrentPoliticianPicker: () => '',
+      customPlatformMarkup: () => '',
+    });
+    assert(/data-custom-faction="gop_maga"[^>]*disabled/.test(setupMarkup) && /data-custom-faction="dem_liberal_establishment"[^>]*disabled/.test(setupMarkup), 'Batch A #1: Custom Party setup UI disables Ironclad Anchor faction checkboxes (gop_maga & dem_liberal_establishment)');
+  }
+
+  // 7.19 v1.0.0 Batch B (#15, #14, #9, #10): House breakthrough removal, faction mapping, MA State Leg scaling & low-reg sweep guards
+  {
+    // #15a: Fresh 2028 Green Party with 0 actions wins 0 CA U.S. House seats
+    const gGreen28 = Engine.createGame({ baseTemplateId: 'green' });
+    const greenHouseRes = Engine.calculateDistrictElection(gGreen28, 2028);
+    const caGreenSeats = (greenHouseRes.districtResults || []).filter((d) => d.stateId === 'CA' && (d.partyId === 'player' || d.partyId === 'green')).length;
+    assert(caGreenSeats === 0, `Batch B #15: Fresh 2028 Green Party (0 actions) wins 0 CA U.S. House seats (got ${caGreenSeats})`);
+
+    // #15b: Newly generated set-party & custom-party House reps always carry own-party factions (never wrong-party gop_cubans)
+    const setGreenProfile = Engine.generatedMember('green', gGreen28.seed, 500000 + 2028 * 100 + 1, gGreen28);
+    const greenFacIds = new Set(Engine.factionsForParty('green', gGreen28).map((f) => f.id));
+    assert(greenFacIds.has(setGreenProfile.faction) && !/^gop_|^dem_/.test(setGreenProfile.faction), `Batch B #15: Set-party Green rep uses valid Green faction (got ${setGreenProfile.faction})`);
+
+    const gGreenWin = JSON.parse(JSON.stringify(gGreen28));
+    gGreenWin.districtCampaigns = { ...(gGreenWin.districtCampaigns || {}), 'CA-12': 65 };
+    gGreenWin.primaryResults = [...(gGreenWin.primaryResults || []), { raceId: 'house:CA-12', partyId: 'player', nomineeId: 'test-ca12', winner: 'Test Nominee', quality: 8 }];
+    const greenWinHouse = Engine.calculateDistrictElection(gGreenWin, 2028);
+    const ca12Winner = (greenWinHouse.districtResults || []).find((d) => d.districtId === 'CA-12');
+    assert(ca12Winner && (ca12Winner.partyId === 'player' || ca12Winner.partyId === 'green') && greenFacIds.has(ca12Winner.faction), `Batch B #15: Winning set-party CA-12 Green House rep gets valid Green faction (party=${ca12Winner?.partyId}, faction=${ca12Winner?.faction})`);
+
+    const gCustomRep = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Civic Vanguard',
+      customOrigin: 'civic_reform',
+      selectedFactionIds: ['swg_true_centrists'],
+    });
+    const customProfile = Engine.generatedMember('player', gCustomRep.seed, 500000 + 2028 * 100 + 2, gCustomRep);
+    const customFacIds = new Set(Engine.factionsForParty('player', gCustomRep).map((f) => f.id));
+    assert(customFacIds.has(customProfile.faction) && customProfile.faction !== 'gop_cubans', `Batch B #15: Custom party rep uses own custom faction (got ${customProfile.faction})`);
+
+    // #14: Tier 1 Libertarian (0.51% reg, 1 slate, approval 35) in MA gets <4% State House share and 0 MA State House seats
+    const gLibMA = Engine.createGame({ baseTemplateId: 'liberty' });
+    gLibMA.contestedStateHouseSlates = { ...(gLibMA.contestedStateHouseSlates || {}), MA: 1 };
+    gLibMA.contestedStateLegSlates = { ...(gLibMA.contestedStateLegSlates || {}), MA: true };
+    gLibMA.partyApprovals = {
+      ...(gLibMA.partyApprovals || {}),
+      people: { approval: 40, leaderPopularity: 40 },
+      heritage: { approval: 40, leaderPopularity: 40 },
+      liberty: { approval: 35, leaderPopularity: 35 },
+      player: { approval: 35, leaderPopularity: 35 },
+    };
+    const maLegShares = Engine.computeStateLegislatureVoteShares(gLibMA, 'MA', { chamber: 'lower', includePlayerAlias: true });
+    const maLibForecastPct = Number(maLegShares.liberty ?? maLegShares.player ?? 0);
+    const maAllocCounts = Engine.reallocateStateHouseSeatCounts(gLibMA.stateHouseSeatCounts, gLibMA.stateLegislatures, gLibMA.stateLegislatures, gLibMA);
+    const maLibSeats = Number(maAllocCounts.MA?.liberty ?? maAllocCounts.MA?.player ?? 0);
+    assert(maLibForecastPct < 4.0 && maLibSeats === 0, `Batch B #14: Tier 1 Libertarian in MA (0.51% reg, 1 slate) projects <4% (${maLibForecastPct}%) and wins 0 State House seats (got ${maLibSeats})`);
+
+    // #9 & #10: Tiny-base (<3% national reg) Tier 5 party with high national approval cannot sweep >250 House seats or >50% of a state's districts
+    const gTinySweep = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Momentum Surge',
+      customOrigin: 'grassroots_viral',
+      selectedFactionIds: ['lib_true_libertarians'],
+    });
+    gTinySweep.partyTiers = { ...(gTinySweep.partyTiers || {}), player: 5 };
+    gTinySweep.partyApprovals = { ...(gTinySweep.partyApprovals || {}), player: { approval: 85, leaderPopularity: 85 } };
+    gTinySweep.publicMood = 12;
+    gTinySweep.trust = 80;
+    const tinyHouseRes = Engine.calculateDistrictElection(gTinySweep, 2028);
+    const tinyPlayerSeats = Number(tinyHouseRes.seats?.player || 0);
+    const maxStatePctWon = Math.max(0, ...Object.values(tinyHouseRes.byState || {}).map((stRow) => {
+      const tot = Number(stRow?.total || 0);
+      const won = Number(stRow?.seats?.player || 0);
+      return tot > 0 ? (won / tot) * 100 : 0;
+    }));
+    assert(tinyPlayerSeats < 250 && maxStatePctWon <= 50, `Batch B #9/#10: <10% registration party cannot sweep 250+ House seats (${tinyPlayerSeats}) or >50% of any state delegation (${maxStatePctWon.toFixed(1)}%)`);
+
+    // #9: Ascending winner realignment grows voter registration faster proportionally while strictly conserving 155M electorate
+    const gAscend = Engine.createGame({
+      baseTemplateId: 'custom',
+      customName: 'Rising Coalition',
+      customOrigin: 'civic_reform',
+      selectedFactionIds: ['dem_blue_dog'],
+    });
+    const ascBeforeV = Number(gAscend.voterModel.affiliations.player.representedVoters || 0);
+    const ascTotalBefore = Number(gAscend.voterModel.representedVoters || 0);
+    const ascRealign = Engine.realignVotingBlocksBetweenElections(gAscend, {
+      year: 2028,
+      type: 'presidential',
+      presidentialWinner: 'player',
+      house: { seats: { people: 185, heritage: 160, player: 90 } },
+      nationalVote: { people: 36, heritage: 34, player: 28, liberty: 1, green: 1 },
+    });
+    const ascAfterV = Number(ascRealign.voterModel.affiliations.player.representedVoters || 0);
+    const ascTotalAfter = Number(ascRealign.voterModel.representedVoters || 0);
+    assert(ascAfterV > ascBeforeV + 2_000_000 && Math.abs(ascTotalAfter - ascTotalBefore) <= 1000, `Batch B #9: Conserved winner realignment grows ascending winner base (${ascBeforeV} -> ${ascAfterV}) while conserving electorate (${ascTotalBefore} -> ${ascTotalAfter})`);
+  }
+
+  console.log('\n[Phase 13] QA v1.0.0 Batch C Regressions (#4, #5, #6, #7, #8, #11, #13)...');
+  {
+    // #4: Generated first & last name diversity (no *100000 hash bug)
+    const firstNames = new Set();
+    const lastNames = new Set();
+    for (let i = 0; i < 60; i++) {
+      const pol = Engine.generateFreshPoliticianForSeat({
+        office: 'house',
+        stateId: 'PA',
+        districtId: `PA-${String((i % 17) + 1).padStart(2, '0')}`,
+        partyId: 'people',
+        year: 2030 + i,
+        seed: 2028 + i * 7,
+        salt: `batchc-${i}`,
+      });
+      const parts = String(pol?.name || '').trim().split(/\s+/);
+      if (parts[0]) firstNames.add(parts[0]);
+      if (parts[1]) lastNames.add(parts[1]);
+    }
+    assert(firstNames.size >= 25 && lastNames.size >= 25, `Batch C #4: 60 spawns produce diverse first/last names (${firstNames.size} first, ${lastNames.size} last)`);
+
+    // #7: generatePrimaryField has zero duplicate candidates & applies repeat-loser fatigue
+    const gPri7 = Engine.createGame({ baseTemplateId: 'people' });
+    gPri7.year = 2032;
+    gPri7.presidentialLosses = { ...(gPri7.presidentialLosses || {}) };
+    const pField = Engine.generatePrimaryField(gPri7, 'people');
+    const seenPriIds = new Set();
+    const seenPriNames = new Set();
+    let dupPriCount = 0;
+    pField.forEach((c) => {
+      const cid = String(c?.id || '').toLowerCase();
+      const cname = String(c?.name || '').toLowerCase();
+      if (seenPriIds.has(cid) || seenPriNames.has(cname)) dupPriCount += 1;
+      seenPriIds.add(cid);
+      seenPriNames.add(cname);
+    });
+    assert(dupPriCount === 0 && pField.length >= 3, `Batch C #7: generatePrimaryField returns >= 3 unique candidates with 0 duplicates (got ${pField.length}, dup=${dupPriCount})`);
+    const targetRepeat = pField[0];
+    if (targetRepeat) {
+      gPri7.presidentialLosses[String(targetRepeat.name).toLowerCase()] = 2;
+      const pFieldAfterLoss = Engine.generatePrimaryField(gPri7, 'people');
+      const stillPicked = pFieldAfterLoss.some((c) => String(c.name).toLowerCase() === String(targetRepeat.name).toLowerCase());
+      assert(!stillPicked, `Batch C #7: Non-President candidate with 2 consecutive presidential losses (${targetRepeat.name}) is rotated out by primary fatigue`);
+    }
+
+    // #5: Independent trust mean-reverts toward tier equilibrium instead of pinning permanently at 0 after 10 cycles
+    let gTrust5 = Engine.createGame({ baseTemplateId: 'green' });
+    gTrust5.trust = { ...(gTrust5.trust || {}), independents: 0 };
+    for (let cyc = 0; cyc < 10; cyc++) {
+      gTrust5.phase = 'general-campaign';
+      gTrust5 = Engine.resolveVersion01GeneralElection(gTrust5);
+      gTrust5.phase = 'complete';
+      gTrust5 = Engine.startNextCycle(gTrust5);
+    }
+    const indTrustAfter10 = Number(gTrust5.trust?.independents ?? 0);
+    assert(indTrustAfter10 >= 5 && indTrustAfter10 <= 55, `Batch C #5: Independent trust recovers from 0 toward tier equilibrium after 10 cycles (got ${indTrustAfter10})`);
+
+    // #6: Institutional hold / healthy supporter trust blocks silent core bolting & party_collapse game over
+    let gCol6 = Engine.createGame({ baseTemplateId: 'constitution' });
+    gCol6.seats = 4;
+    gCol6.trust = { ...(gCol6.trust || {}), supporters: 65 };
+    gCol6.treasury = 12;
+    const coreCon = (gCol6.factions || []).find((f) => f.id === 'con_christian_dominionists')
+      || (gCol6.factions || []).find((f) => f.partyId === 'constitution');
+    const afterCoreBoltAttempt = Engine.boltFaction(gCol6, coreCon.id);
+    assert(!afterCoreBoltAttempt.gameOver && (afterCoreBoltAttempt.factions || []).some((f) => f.id === coreCon.id && f.partyId === 'constitution'), 'Batch C #6: Founding core faction cannot silently bolt while supporter trust >= 50 and treasury >= 0');
+    gCol6.factions = (gCol6.factions || []).map((f) => (f.partyId === 'constitution' ? { ...f, partyId: 'unaffiliated', formerPartyId: 'constitution' } : f));
+    const fcCol6 = require('../faction-core.js');
+    const afterZeroHold = fcCol6.evaluateZeroFactionCollapse(gCol6);
+    assert(!afterZeroHold.gameOver && afterZeroHold.sittingMemberHappiness < (gCol6.sittingMemberHappiness ?? 60), 'Batch C #6: Party holding federal seats does not suffer instant party_collapse game over; converts to Leadership Crisis penalty');
+
+    // #8: Legacy drawCampaignEvent disabled & no stale currentEvent spawned on startCampaignPhase
+    let gEv8 = Engine.createGame({ baseTemplateId: 'people' });
+    assert(Engine.drawCampaignEvent(gEv8, 1) === null, 'Batch C #8: Legacy drawCampaignEvent() returns null while campaign events are disabled');
+    gEv8 = Engine.startCampaignPhase(gEv8);
+    assert(gEv8.campaign?.currentEvent === null && gEv8.campaign?.eventResolved === true, 'Batch C #8: startCampaignPhase does not inject legacy currentEvent while disabled');
+
+    // #11: Coalition accord grants 3-cycle honeymoon & bolting enforces 2-cycle re-courtship cooldown
+    const fcMod = require('../faction-core.js');
+    let gChurn = Engine.createGame({ baseTemplateId: 'people' });
+    const oppFac = (gChurn.factions || []).find((f) => f.partyId === 'heritage' && f.id !== 'gop_maga');
+    if (oppFac) {
+      gChurn = Engine.boltFaction(gChurn, oppFac.id);
+      const boltedRef = gChurn.factions.find((f) => f.id === oppFac.id);
+      assert(boltedRef.reCourtshipCooldownCycles === 2, `Batch C #11: Bolted faction receives 2-cycle reCourtshipCooldownCycles (got ${boltedRef.reCourtshipCooldownCycles})`);
+      const summitBlocked = fcMod.checkSummitEligibility(gChurn, oppFac.id, { computeFactionKeyIssuesDistance: () => 1.5 });
+      assert(summitBlocked.eligible === false && /cooldown/i.test(summitBlocked.reason), 'Batch C #11: Immediate post-bolt summit courtship is blocked by 2-cycle cooldown');
+      gChurn.treasury = 50;
+      const courtBlocked = Engine.takeAction(gChurn, 'court-bolted-faction', { factionId: oppFac.id });
+      assert(courtBlocked.factions.find((f) => f.id === oppFac.id).partyId === 'unaffiliated', 'Batch C #11: court-bolted-faction rejects immediate reunification during 2-cycle cooldown');
+      // After accord, accordGraceCycles = 3 protects faction across 3 friction evaluations
+      boltedRef.accordGraceCycles = 3;
+      boltedRef.accordCooldownUntilYear = 0;
+      boltedRef.partyId = 'people';
+      boltedRef.reCourtshipCooldownCycles = 0;
+      gChurn.factionHappiness = { ...(gChurn.factionHappiness || {}), [oppFac.id]: 42 };
+      const afterHoneymoon = Engine.evaluateFactionFriction(gChurn);
+      const hmFac = afterHoneymoon.factions.find((f) => f.id === oppFac.id);
+      assert(hmFac.accordGraceCycles === 2 && hmFac.partyId === 'people' && hmFac.happiness >= 65, `Batch C #11: Coalition honeymoon stabilizes accord faction across cycles (grace=${hmFac.accordGraceCycles}, H=${hmFac.happiness})`);
+    }
+
+    // #13: 50-cycle (100-year) annual voter growth stays calibrated within ~220M-360M without exponential overflow
+    const Demo09 = require('../demographics-0.9.js');
+    const gPop13 = Engine.createGame({ baseTemplateId: 'people' });
+    const startPop13 = Number(gPop13.voterModel.representedVoters || 0);
+    Demo09.applyAnnualStatePopulationGrowth(gPop13.voterModel, gPop13.factions, gPop13.seed, 2028, 100);
+    const endPop13 = Number(gPop13.voterModel.representedVoters || 0);
+    assert(endPop13 >= 220_000_000 && endPop13 <= 360_000_000, `Batch C #13: 50-cycle (100-year) annual growth calibrates electorate cleanly (${(startPop13 / 1e6).toFixed(1)}M -> ${(endPop13 / 1e6).toFixed(1)}M)`);
   }
 
   console.log('\n====================================================================');

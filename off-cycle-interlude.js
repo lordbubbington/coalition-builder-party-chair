@@ -90,6 +90,7 @@
     'oc-media-buildout': { track: 'party', label: 'Build relationships with media', tiers: [0, 0, 0] },
     'oc-faction-mend': { track: 'party', label: 'Coalition Fence-Mending', tiers: [0, 0, 0] },
     'oc-federal-scout': { track: 'party', label: 'Scout Federal Primary Recruit', tiers: [0, 0, 0] },
+    'oc-power-push': { track: 'party', label: 'Grassroots Clout Summit', tiers: [0, 0, 0] },
     'oc-ad-blitz': { track: 'election', label: 'Special-Election Ad Blitz', tiers: [5.0, 1.5, 0.6] },
     'oc-turnout-surge': { track: 'election', label: 'Grassroots Turnout Surge', tiers: [0, 0, 0] },
     'oc-deploy-surrogate': { track: 'election', label: 'Deploy National Surrogate', tiers: [0, 0, 0] },
@@ -139,6 +140,8 @@
     'oc-faction-mend': 'oc-faction-mend',
     'off-cycle-federal-scout': 'oc-federal-scout',
     'oc-federal-scout': 'oc-federal-scout',
+    'off-cycle-power-push': 'oc-power-push',
+    'oc-power-push': 'oc-power-push',
     'off-cycle-ad-blitz': 'oc-ad-blitz',
     'oc-ad-blitz': 'oc-ad-blitz',
     'off-cycle-turnout-surge': 'oc-turnout-surge',
@@ -911,6 +914,42 @@
       };
     }
 
+    if (actionId === 'oc-power-push') {
+      const safeTier = Math.max(0, Math.min(5, Math.round(Number(tier || 0))));
+      const ppGain = 5 * Math.max(1, safeTier);
+      const eng = getEngine();
+      const ppInc = (typeof window !== 'undefined' && window.PoliticalPowerIncome)
+        || (typeof global !== 'undefined' && global.PoliticalPowerIncome)
+        || null;
+      let nextState = { ...working };
+      if (eng?.addPoliticalPower) {
+        nextState = eng.addPoliticalPower(nextState, ppGain, 'player');
+      } else if (ppInc?.addPoliticalPower) {
+        nextState = ppInc.addPoliticalPower(nextState, ppGain, 'player');
+      } else {
+        const curPp = Math.max(0, Math.round(Number(nextState.politicalPower ?? nextState.parties?.[playerPid]?.politicalPower ?? nextState.parties?.player?.politicalPower ?? 0)));
+        const nextPp = Math.min(9999, curPp + ppGain);
+        nextState.politicalPower = nextPp;
+        if (nextState.parties) {
+          nextState.parties = { ...nextState.parties };
+          if (nextState.parties[playerPid]) nextState.parties[playerPid] = { ...nextState.parties[playerPid], politicalPower: nextPp };
+          if (nextState.parties.player) nextState.parties.player = { ...nextState.parties.player, politicalPower: nextPp };
+        }
+      }
+      note = `Grassroots Clout Summit rallied party operatives (+${ppGain} Political Power · Tier ${safeTier}).`;
+      return {
+        ...nextState,
+        offCycle: {
+          ...oc,
+          posture: effectivePosture,
+          actionsRemaining: oc.actionsRemaining - 1,
+          partyBuildingSpent: (oc.partyBuildingSpent || 0) + 1,
+          actionLog: [...(oc.actionLog || []), { actor: playerPid, actionId, ppGain, note }],
+        },
+        lastNote: note,
+      };
+    }
+
     return game;
   }
 
@@ -1632,7 +1671,7 @@
       applied: false,
     };
 
-    return {
+    let resolvedOcState = {
       ...game,
       ...officeUpdates,
       ...(nextVoterModel ? { voterModel: nextVoterModel } : {}),
@@ -1655,6 +1694,11 @@
       },
       lastNote: headline,
     };
+    const engOc = getEngine();
+    if (engOc?.evaluateAndAwardPpMilestones) {
+      resolvedOcState = engOc.evaluateAndAwardPpMilestones(resolvedOcState);
+    }
+    return resolvedOcState;
   }
 
   // --------------------------------------------------------------------------
@@ -2215,6 +2259,13 @@
 
     const preview = !oc.resolved ? computeLiveBellwetherPreview(working, oc) : null;
 
+    const currentPp = (() => {
+      const eng = getEngine();
+      if (eng?.getPoliticalPower) return eng.getPoliticalPower(working, 'player');
+      return Math.min(9999, Math.max(0, Math.round(Number(working.politicalPower ?? working.parties?.[playerPid]?.politicalPower ?? working.parties?.player?.politicalPower ?? 0))));
+    })();
+    const ppPushGain = 5 * Math.max(1, Math.min(5, Math.round(Number(tier || 0))));
+
     const topbarHtml = `
       <header class="topbar">
         <div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div>
@@ -2224,6 +2275,8 @@
           <span>${safeHtml(oc.oddYear)} OFF-CYCLE INTERLUDE</span>
           <span class="status-divider"></span>
           <span>TREASURY $${treasury.toFixed(1)}M</span>
+          <span class="status-divider"></span>
+          <span>PP ${currentPp.toLocaleString('en-US')}/9,999</span>
           <button type="button" class="text-button" id="open-save-slots-oc" data-dup-id="open-save-slots">Saves (5 Slots)</button>
         </div>
       </header>
@@ -2237,6 +2290,7 @@
             <h1>${safeHtml(oc.oddYear)} Off-Cycle Interlude · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Actions Remaining`}</h1>
             <div class="oc-header-badges">
               <span class="oc-stat-badge">Treasury: <b>$${treasury.toFixed(1)}M</b></span>
+              <span class="oc-stat-badge">Political Power: <b>${currentPp.toLocaleString('en-US')} / 9,999 PP</b></span>
               <span class="oc-stat-badge">Actions Spent: <b>${totalSpent} / ${oc.maxActions}</b></span>
             </div>
           </div>
@@ -2353,6 +2407,7 @@
     const mendGuard = describeAvailability('party', mendCost, !partyFactions.length ? 'No party factions available' : null);
     const scoutCost = getActionCashCost(working, 'oc-federal-scout', playerPid);
     const scoutGuard = describeAvailability('party', scoutCost);
+    const powerPushGuard = describeAvailability('party', 0, currentPp >= 9999 ? 'At 9,999 PP cap' : null);
 
     const adCost = getActionCashCost(working, 'oc-ad-blitz', playerPid);
     const adGuard = describeAvailability('election', adCost, !selectedRace ? 'No active race' : null);
@@ -2471,6 +2526,19 @@
               <button type="button" class="button button-small button-gold" data-oc-action="oc-federal-scout" ${scoutGuard.disabled ? 'disabled' : ''}>Scout Recruit</button>
             </div>
             ${scoutGuard.reason ? `<small class="oc-disabled-reason">${safeHtml(scoutGuard.reason)}</small>` : ''}
+          </div>
+
+          <div class="oc-action-card ${powerPushGuard.disabled ? 'is-disabled' : ''}">
+            <div class="oc-action-top">
+              <b>Grassroots Clout Summit</b>
+              <span>1 Act · Free</span>
+            </div>
+            <p>Rally activists to immediately build +${ppPushGain} Political Power (5 × Tier ${Math.max(1, tier)}).</p>
+            <div class="oc-action-controls">
+              <span class="oc-inline-meta">Reward: <b class="pos">+${ppPushGain} PP</b></span>
+              <button type="button" class="button button-small button-gold" data-oc-action="oc-power-push" ${powerPushGuard.disabled ? 'disabled' : ''}>Build Political Power (+${ppPushGain} PP)</button>
+            </div>
+            ${powerPushGuard.reason ? `<small class="oc-disabled-reason">${safeHtml(powerPushGuard.reason)}</small>` : ''}
           </div>
 
           <div class="oc-target-picker" style="margin-top:8px;">
