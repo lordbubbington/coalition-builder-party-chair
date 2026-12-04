@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ============================================================
-echo  Building Coalition Builder: Party Chair (v1.0.3)...
+echo  Building Coalition Builder: Party Chair (v1.1.0)...
 echo ============================================================
 echo.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%~dp0' -Include *.ps1,*.cs,*.bat -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue"

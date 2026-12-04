@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.0.3",
-  "description": "Coalition Builder: Party Chair — Version 1.0.3 (Political Power Overhaul + v0.19.7 Faction Turnout & Performance Integration)",
+  "version": "1.1.0",
+  "description": "Coalition Builder: Party Chair — Version 1.1.0 (Evolution Engine Core & 7th Party System Registry)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",
