@@ -368,6 +368,10 @@
       });
     }
 
+    const psePrimMod = (typeof window !== 'undefined' && window.PartySystemsEngine) || (typeof global !== 'undefined' && global.PartySystemsEngine) || null;
+    if (psePrimMod && typeof psePrimMod.applySeventhSystemPrimaryOverrides === 'function') {
+      return psePrimMod.applySeventhSystemPrimaryOverrides(game, partyId, field);
+    }
     return field;
   }
 
@@ -1286,6 +1290,11 @@
       game.campaign.active = true;
       game.campaign.week = 1;
       game.campaign.weeklyActionsLeft = 5;
+    }
+
+    const pseFinMod = (typeof window !== 'undefined' && window.PartySystemsEngine) || (typeof global !== 'undefined' && global.PartySystemsEngine) || null;
+    if (pseFinMod && typeof pseFinMod.recordSeventhSystemPrimaryOutcome === 'function') {
+      pseFinMod.recordSeventhSystemPrimaryOutcome(game, playerParty, primaries);
     }
 
     game.lastNote = `The ${nominee ? nominee.name : 'Nominee'} ticket is officially crowned. The General Election Campaign Phase begins!`;

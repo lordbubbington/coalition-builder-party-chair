@@ -5333,7 +5333,9 @@
   }
 
   function getCandidateMarginModifier(game, candidate, stateId = null, ctx = {}) {
-    return Number(dispatchEraHook(game, 'getCandidateMarginModifier', candidate, stateId, ctx) ?? 0);
+    const eraDelta = Number(dispatchEraHook(game, 'getCandidateMarginModifier', candidate, stateId, ctx) ?? 0);
+    const eeDelta = Number(evaluateSeventhSystemTrajectories(game, { ...ctx, candidate, stateId })?.candidateMarginDelta || 0);
+    return eraDelta + eeDelta;
   }
 
   function getVolunteerDriveMultiplier(game, ctx = {}) {

@@ -11136,6 +11136,12 @@ function _presidentialStateMarginUncached(game, stateId) {
     const demCandMod = pse.getCandidateMarginModifier(game, presDem || { partyId: 'people' }, stateId, { opponent: presRep, partyId: 'people' });
     const repCandMod = pse.getCandidateMarginModifier(game, presRep || { partyId: 'heritage' }, stateId, { opponent: presDem, partyId: 'heritage' });
     margin += (demCandMod - repCandMod);
+    if (typeof pse.evaluateSeventhSystemTrajectories === 'function') {
+      const demEv = pse.evaluateSeventhSystemTrajectories(game, { partyId: 'people', stateId, candidate: presDem });
+      const repEv = pse.evaluateSeventhSystemTrajectories(game, { partyId: 'heritage', stateId, candidate: presRep });
+      margin += ((Number(demEv?.supportDelta || 0) + Number(demEv?.midtermPenaltyDelta || 0))
+        - (Number(repEv?.supportDelta || 0) + Number(repEv?.midtermPenaltyDelta || 0)));
+    }
   }
   // [v0.19.6.5] Faction happiness & cohabitation turnout differential
   const demFactionTurnout = computeFactionHappinessTurnoutFactor(game, 'people').factor;
@@ -12108,6 +12114,11 @@ function supportByState(game, state, options = {}) {
     if (pseSup && nominee) {
       const candMod = pseSup.getCandidateMarginModifier(game, nominee, stateId, { partyId: identityId });
       if (candMod) rawScore = Math.max(minFloor, rawScore + candMod * 0.5);
+    }
+    if (pseSup && typeof pseSup.evaluateSeventhSystemTrajectories === 'function') {
+      const evTraj = pseSup.evaluateSeventhSystemTrajectories(game, { partyId: identityId, stateId, candidate: nominee || null });
+      const evDelta = Number(evTraj?.supportDelta || 0) + Number(evTraj?.midtermPenaltyDelta || 0);
+      if (evDelta) rawScore = Math.max(minFloor, rawScore + evDelta);
     }
     // v0.18.2 (#10, #16): Apply Spoiler Wedge minor-party boost & multi-party 3-cycle chapter cushion
     const _spBoost = Number(game.campaign?.spoilerMinorBoosts?.[stateId]?.[identityId] ?? game.campaign?.spoilerMinorBoosts?.[stateId]?.[party.id] ?? 0);
@@ -17903,7 +17914,19 @@ function generatePrimaryField(game, partyId = null, customRng = null) {
     if (cname) finalSeenNames.add(cname);
     dedupedCandidates.push(c);
   });
-  return dedupedCandidates;
+  let finalPrimaryField = dedupedCandidates;
+  const psePrimField = getPartySystemsEngine();
+  if (psePrimField) {
+    if (typeof psePrimField.applySeventhSystemPrimaryOverrides === 'function') {
+      finalPrimaryField = psePrimField.applySeventhSystemPrimaryOverrides(game, resolvedParty, finalPrimaryField);
+    }
+    if (year === 2028 && resolvedParty === 'people' && typeof psePrimField.applyNewDemMajorityPrimaryHook === 'function') {
+      const hookBox = { candidates: finalPrimaryField };
+      psePrimField.applyNewDemMajorityPrimaryHook(game, hookBox);
+      if (Array.isArray(hookBox.candidates)) finalPrimaryField = hookBox.candidates;
+    }
+  }
+  return finalPrimaryField;
 }
 
 function applyRandomizationPartition(sharesMap, X = 15, top5Ids = null, customRng = null) {
@@ -18602,7 +18625,7 @@ function simulateFullPrimaryForParty(game, partyId) {
     };
   }
 
-  return {
+  const simOutcome = {
     partyId,
     year,
     nomineeId: nominee?.id || null,
@@ -18618,6 +18641,11 @@ function simulateFullPrimaryForParty(game, partyId) {
       boltWarningsTriggered,
     },
   };
+  const pseSimPrim = getPartySystemsEngine();
+  if (pseSimPrim?.recordSeventhSystemPrimaryOutcome) {
+    pseSimPrim.recordSeventhSystemPrimaryOutcome(game, partyId, simOutcome);
+  }
+  return simOutcome;
 }
 
 function startPresidentialPrimary(game) {
@@ -18669,7 +18697,7 @@ function startPresidentialPrimary(game) {
     }
   });
 
-  return {
+  let startedPrimaryGame = {
     ...game,
     phase: 'presidential-primary',
     presidentialTicket: syncedTicket,
@@ -18707,6 +18735,11 @@ function startPresidentialPrimary(game) {
     },
     lastNote: `Entered the ${year} Presidential Primary! Customize your Primary Order or proceed to Debate Day 1.`,
   };
+  const pseStartPrim = getPartySystemsEngine();
+  if (year === 2028 && pseStartPrim?.applyNewDemMajorityPrimaryHook) {
+    startedPrimaryGame = pseStartPrim.applyNewDemMajorityPrimaryHook(startedPrimaryGame, startedPrimaryGame.activePresidentialPrimary);
+  }
+  return startedPrimaryGame;
 }
 
 function filterPrimarySupport(game, candidateId, options = null) {
@@ -19075,7 +19108,7 @@ function finalizePresidentialPrimary(game, nextP) {
 
   const nextTicket = { ...(game.presidentialTicket || {}), [nextP.partyId]: nextP.nomineeName };
   const withKickoffBuff = applyKickoffStateVoterBuff(game, nextP.partyId);
-  return {
+  let finalizedGame = {
     ...withKickoffBuff,
     factionHappiness: nextFH,
     factionStandings: nextFS,
@@ -19086,6 +19119,11 @@ function finalizePresidentialPrimary(game, nextP) {
     activePresidentialPrimary: nextP,
     lastNote: `${nextP.nomineeName} has clinched the ${year} presidential nomination!${nextP.neutralityBonusAwarded ? ' (+5% Neutrality Bonus awarded to all factions!)' : ''}`,
   };
+  const pseFinPrim = getPartySystemsEngine();
+  if (pseFinPrim?.recordSeventhSystemPrimaryOutcome) {
+    finalizedGame = pseFinPrim.recordSeventhSystemPrimaryOutcome(finalizedGame, nextP.partyId, nextP);
+  }
+  return finalizedGame;
 }
 
 function advancePrimaryCalendar(game, opts = {}) {
