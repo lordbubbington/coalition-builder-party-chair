@@ -3658,6 +3658,1208 @@
     return meta?.dossier?.campaignAdvisory || psd?.ERA_CAMPAIGN_ADVISORIES?.[eraId] || '';
   }
 
+  // ============================================================================
+  // EVOLUTION ENGINE — 7TH PARTY SYSTEM SPLINTERS & REALIGNMENT ([EE-1C])
+  // Clean modular registry entries & handlers ready for Wave 2 registration
+  // ============================================================================
+
+  const SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS = {
+    gop_moderate_fiscal: {
+      id: 'gop_moderate_fiscal',
+      baseTemplateId: 'gop_moderate_fiscal',
+      name: 'Moderate Republican Party',
+      shortName: 'Moderate GOP',
+      color: '#38BDF8',
+      economic: 0.72,
+      social: -0.05,
+      climate: 0.10,
+      local: 0.25,
+      baseShare: 18,
+      tier: 5,
+      isMajor: false,
+      isSpawned: true,
+    },
+    gop_free_market_party: {
+      id: 'gop_free_market_party',
+      baseTemplateId: 'gop_free_market_party',
+      name: 'Free-Market Party',
+      shortName: 'Free-Market',
+      color: '#0EA5E9',
+      economic: 0.85,
+      social: -0.10,
+      climate: 0.05,
+      local: 0.30,
+      baseShare: 13,
+      tier: 4,
+      isMajor: false,
+      isSpawned: true,
+    },
+    gop_faith_party: {
+      id: 'gop_faith_party',
+      baseTemplateId: 'gop_faith_party',
+      name: 'Faith & Heritage Party',
+      shortName: 'Faith',
+      color: '#7C3AED',
+      economic: 0.28,
+      social: 0.88,
+      climate: -0.55,
+      local: 0.55,
+      baseShare: 13,
+      tier: 4,
+      isMajor: false,
+      isSpawned: true,
+    },
+    the_progressive_party: {
+      id: 'the_progressive_party',
+      baseTemplateId: 'the_progressive_party',
+      name: 'The Progressive Party',
+      shortName: 'Progressive',
+      color: '#9333EA',
+      economic: -0.78,
+      social: -0.72,
+      climate: -0.85,
+      local: 0.25,
+      baseShare: 15,
+      tier: 4,
+      isMajor: false,
+      isSpawned: true,
+    },
+    centrist: {
+      id: 'centrist',
+      baseTemplateId: 'centrist',
+      name: 'Centrist',
+      shortName: 'Centrist',
+      color: '#10B981',
+      economic: 0.05,
+      social: 0.05,
+      climate: 0.0,
+      local: 0.15,
+      baseShare: 22,
+      tier: 5,
+      isMajor: true,
+      isSpawned: true,
+    },
+  };
+
+  const BLUE_DOGS_RIOT_CENTRIST_FACTIONS = [
+    'dem_blue_dog',
+    'swg_hard_hats',
+    'swg_religious_moderates',
+    'swg_working_class_latinos',
+    'swg_true_centrists',
+    'dem_traditional_latin',
+    'gop_mormons',
+  ];
+
+  const BLUE_DOGS_RIOT_DEM_JOIN_FACTIONS = ['swg_girlypops', 'grn_yimby'];
+
+  const GOP_FRACTURE_NATIONALIST_FACTIONS = [
+    'gop_maga',
+    'gop_faith_and_flag',
+    'gop_blood_and_soil',
+    'gop_paleocons',
+    'gop_traditional_farmers',
+    'gop_cubans',
+    'gop_mormons',
+  ];
+
+  const GOP_FRACTURE_MODERATE_FACTIONS = [
+    'gop_western_mavericks',
+    'gop_suburban_moderates',
+    'gop_market_country_club',
+    'gop_neo_cons',
+  ];
+
+  const GOP_SHATTER_FALLBACK_CAUCUSES = [
+    {
+      id: 'caucus_gop_maga',
+      name: 'The MAGA Caucus',
+      partyId: 'heritage',
+      targetPartyId: 'heritage',
+      targetPartyName: 'MAGA Nationalist Party',
+      shortName: 'MAGA',
+      memberFactionIds: ['gop_maga', 'gop_blood_and_soil', 'gop_paleocons', 'gop_cubans'],
+    },
+    {
+      id: 'caucus_gop_free_market',
+      name: 'The Free-Market Caucus',
+      partyId: 'heritage',
+      targetPartyId: 'gop_free_market_party',
+      targetPartyName: 'Free-Market Party',
+      shortName: 'Free-Market',
+      memberFactionIds: ['gop_western_mavericks', 'gop_suburban_moderates', 'gop_market_country_club', 'gop_neo_cons'],
+    },
+    {
+      id: 'caucus_gop_faith',
+      name: 'The Faith Caucus',
+      partyId: 'heritage',
+      targetPartyId: 'gop_faith_party',
+      targetPartyName: 'Faith & Heritage Party',
+      shortName: 'Faith',
+      memberFactionIds: ['gop_faith_and_flag', 'gop_traditional_farmers', 'gop_mormons'],
+    },
+  ];
+
+  const DEM_BREAK_PROGRESSIVE_FACTIONS = ['dem_capital_l_left', 'dem_bernie_bros'];
+  const DEM_BREAK_CENTRIST_FACTIONS = ['dem_blue_dog', 'dem_neo_liberals', 'dem_abundance', 'dem_traditional_latin'];
+
+  function ensureSeventhSplinterState(game) {
+    if (!game || typeof game !== 'object') return {};
+    game.partySystems = game.partySystems || createInitialPartySystemsState(game);
+    const es = ensureEraState(game);
+    if (!es.seventhSplinters || typeof es.seventhSplinters !== 'object') {
+      es.seventhSplinters = {
+        gopFracture: { fired: false, cyclesChecked: 0, fractureYear: null, wingPartyIds: [] },
+        gopShatter: { fired: false, shatterYear: null, partyIds: [] },
+        demBreak: { fired: false, highFrictionActive: false, breakYear: null, targetBreakYear: null, splinterPartyId: null },
+        blueDogsRiot: { triggered: false, triggeredYear: null, pendingExecution: false, executed: false, executedYear: null, triggerPresident: null },
+        roganPrimaryStatus: { active: false, politicianId: 'pol_joe_rogan', name: 'Joe Rogan', partyId: 'heritage', fame: 90, startSharePct: 30, wonNomination: false, droppedOut: false, primaryRuns: 0 },
+      };
+    }
+    return es.seventhSplinters;
+  }
+
+  function ensureFactionRecordsExist(game, factionIds = []) {
+    game.factions = Array.isArray(game.factions) ? [...game.factions] : [];
+    const catalog = getChairData().FACTIONS_CATALOG || [];
+    factionIds.forEach((fid) => {
+      if (!game.factions.some((f) => f && f.id === fid)) {
+        const cat = catalog.find((f) => f && f.id === fid);
+        if (cat) {
+          game.factions.push({
+            ...cat,
+            sliders: cat.sliders ? { ...cat.sliders } : { social: 5, economic: 5, governance: 5 },
+            keyIssues: Array.isArray(cat.keyIssues) ? [...cat.keyIssues] : [],
+          });
+        }
+      }
+    });
+    return game.factions;
+  }
+
+  function buildStancesForSplinterParty(game, partyDef) {
+    const activeIssues = getActiveIssuesForGame(game);
+    const econBase = clamp(round(5.5 + Number(partyDef.economic || 0) * 4.0, 1), 1, 10);
+    const socBase = clamp(round(5.5 + Number(partyDef.social || 0) * 4.0, 1), 1, 10);
+    const climBase = clamp(round(5.5 + Number(partyDef.climate || 0) * 4.0, 1), 1, 10);
+    const locBase = clamp(round(5.5 + Number(partyDef.local || 0) * 4.0, 1), 1, 10);
+    const map = {};
+    activeIssues.forEach((iss) => {
+      if (iss.axis === 'climate' || iss.pillarId === 'climate-policy') map[iss.id] = climBase;
+      else if (iss.axis === 'social' || iss.pillarId === 'social-cultural') map[iss.id] = socBase;
+      else if (iss.axis === 'local' || iss.pillarId === 'governance-power') map[iss.id] = locBase;
+      else map[iss.id] = econBase;
+    });
+    return map;
+  }
+
+  function registerEvolutionSplinterParty(game, rawPartyDef, options = {}) {
+    const partyDef = { ...rawPartyDef };
+    const pid = partyDef.id;
+    const chair = getChairData();
+    const regions = chair.REGIONS || ['Northeast', 'Midwest', 'South', 'West'];
+    const states = chair.STATES || [];
+    const playerKey = resolvePlayerPartyKey(game);
+
+    game.rivals = Array.isArray(game.rivals) ? [...game.rivals] : [];
+    game.partyTiers = { ...(game.partyTiers || {}) };
+    game.partyNames = { ...(game.partyNames || {}) };
+    game.organizations = game.organizations || {};
+    game.stateOrganizations = game.stateOrganizations || {};
+    game.partyIssuePositions = { ...(game.partyIssuePositions || {}) };
+    game.parties = game.parties && typeof game.parties === 'object' ? { ...game.parties } : {};
+
+    const stances = buildStancesForSplinterParty(game, partyDef);
+    if (playerKey !== pid && !game.rivals.some((r) => r && (r.id === pid || r.baseTemplateId === pid))) {
+      game.rivals.push({
+        id: pid,
+        baseTemplateId: pid,
+        name: partyDef.name,
+        shortName: partyDef.shortName || partyDef.name,
+        color: partyDef.color || '#64748B',
+        economic: Number(partyDef.economic ?? 0),
+        social: Number(partyDef.social ?? 0),
+        climate: Number(partyDef.climate ?? 0),
+        local: Number(partyDef.local ?? 0),
+        baseShare: Number(partyDef.baseShare ?? 15),
+        isMajor: Boolean(partyDef.isMajor),
+        isSpawned: true,
+        isSplinterParty: true,
+        trust: { supporters: 74, independents: 58, opponents: 30 },
+        issuePositions: stances,
+      });
+    }
+
+    game.partyTiers[pid] = Number(options.tier ?? partyDef.tier ?? 4);
+    game.partyNames[pid] = partyDef.name;
+    const es = ensureEraState(game);
+    es.renamedParties = { ...(es.renamedParties || {}), [pid]: partyDef.name };
+    game.partyIssuePositions[pid] = game.partyIssuePositions[pid] || stances;
+
+    if (!game.organizations[pid]) {
+      game.organizations[pid] = {
+        treasury: Number(options.treasury ?? (game.partyTiers[pid] >= 5 ? 90 : 50)),
+        memberships: Number(options.memberships ?? 120),
+        chapters: Object.fromEntries(regions.map((r) => [r, game.partyTiers[pid] >= 5 ? 16 : 10])),
+        leaders: [],
+        factionStandings: {},
+      };
+    }
+
+    if (!game.parties[pid]) {
+      game.parties[pid] = {
+        id: pid,
+        name: partyDef.name,
+        color: partyDef.color || '#64748B',
+        treasury: game.organizations[pid].treasury,
+        issuePositions: game.partyIssuePositions[pid],
+      };
+    }
+
+    states.forEach((st) => {
+      if (st.id === 'DC') return;
+      game.stateOrganizations[st.id] ||= {};
+      if (!game.stateOrganizations[st.id][pid]) {
+        game.stateOrganizations[st.id][pid] = {
+          chapters: game.partyTiers[pid] >= 5 ? 8 : 5,
+          strength: game.partyTiers[pid] >= 5 ? 72 : 58,
+        };
+      }
+    });
+
+    grantFullNationwideBallotAccess(game, pid);
+    return pid;
+  }
+
+  function transferFactionsAndVotersToParty(game, factionIds = [], targetPartyId, options = {}) {
+    if (!game || !targetPartyId || !Array.isArray(factionIds) || !factionIds.length) {
+      return { movedFactionIds: [], transferredVoters: 0, movedOfficials: 0 };
+    }
+    const targetSet = new Set(factionIds);
+    ensureFactionRecordsExist(game, factionIds);
+    game.factionHappiness = { ...(game.factionHappiness || {}) };
+    game.factionStandings = { ...(game.factionStandings || {}) };
+    game.factionConfidence = { ...(game.factionConfidence || {}) };
+
+    const previousPartyByFaction = {};
+    const movedFactionIds = [];
+    game.factions = game.factions.map((f) => {
+      if (!f || !targetSet.has(f.id)) return f;
+      previousPartyByFaction[f.id] = f.partyId || 'independent';
+      movedFactionIds.push(f.id);
+      const nextH = options.resetHappiness !== undefined
+        ? Number(options.resetHappiness)
+        : clamp(Number(game.factionHappiness[f.id] ?? f.happiness ?? 68), 35, 100);
+      game.factionHappiness[f.id] = nextH;
+      game.factionStandings[f.id] = nextH;
+      game.factionConfidence[f.id] = clamp(Number(game.factionConfidence[f.id] ?? f.confidence ?? 62), 30, 100);
+      return {
+        ...f,
+        formerPartyId: f.partyId || f.formerPartyId || null,
+        partyId: targetPartyId,
+        frictionIndex: options.resetFriction ? 0 : (f.frictionIndex || 0),
+        ultimatumTurnsRemaining: options.resetFriction ? null : f.ultimatumTurnsRemaining,
+        happiness: nextH,
+      };
+    });
+
+    let movedOfficials = 0;
+    const remapOfficial = (rec) => {
+      if (!rec || !targetSet.has(rec.factionId || rec.faction)) return rec;
+      movedOfficials += 1;
+      return {
+        ...rec,
+        previousParty: rec.party || rec.partyId || rec.caucus || null,
+        party: targetPartyId,
+        partyId: targetPartyId,
+        caucus: targetPartyId,
+      };
+    };
+    if (Array.isArray(game.sittingMembers)) {
+      game.sittingMembers = game.sittingMembers.map(remapOfficial);
+      if (game.governorships) {
+        game.sittingMembers.forEach((m) => {
+          if (m && m.office === 'governor' && m.stateId && targetSet.has(m.factionId || m.faction)) {
+            game.governorships[m.stateId] = targetPartyId;
+          }
+        });
+      }
+    }
+    if (Array.isArray(game.politicians)) {
+      game.politicians = game.politicians.map(remapOfficial);
+    }
+
+    let transferredVoters = 0;
+    const vm = game.voterModel;
+    if (vm && Array.isArray(vm.states)) {
+      const scaleMult = (vm.voterScale === '1:1' || Number(vm.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
+      vm.states.forEach((st) => {
+        if (!st || !st.affiliations) return;
+        st.factions = st.factions || {};
+        factionIds.forEach((fid) => {
+          const prevPid = previousPartyByFaction[fid];
+          const sourceKey = (!prevPid || prevPid === 'unaffiliated' || prevPid === 'none') ? 'independent' : prevPid;
+          if (sourceKey === targetPartyId) return;
+          const fVoters = Math.max(0, Number(st.factions[fid] || 0));
+          if (fVoters <= 0) return;
+          const desiredSample = Math.round(fVoters / scaleMult);
+          const availSample = Math.max(0, Number(st.affiliations[sourceKey] || 0));
+          const shiftSample = Math.min(availSample, desiredSample);
+          if (shiftSample > 0) {
+            st.affiliations[sourceKey] = availSample - shiftSample;
+            st.affiliations[targetPartyId] = Number(st.affiliations[targetPartyId] || 0) + shiftSample;
+            transferredVoters += shiftSample * scaleMult;
+          }
+        });
+      });
+      reconcileVoterModelTotals(vm);
+    }
+
+    if (Array.isArray(game.caucuses)) {
+      game.caucuses = game.caucuses.map((c) => {
+        if (!c || !Array.isArray(c.memberFactionIds)) return c;
+        const hits = c.memberFactionIds.filter((fid) => targetSet.has(fid));
+        if (hits.length === c.memberFactionIds.length && hits.length > 0) {
+          return { ...c, partyId: targetPartyId };
+        }
+        return c;
+      });
+    }
+
+    return { movedFactionIds, transferredVoters, movedOfficials };
+  }
+
+  function appendSeventhSystemLog(game, note) {
+    if (!game || !note) return;
+    game.lastNote = note;
+    game.yearLog = [
+      ...(Array.isArray(game.yearLog) ? game.yearLog : []),
+      { year: Number(game.year || 2028), turn: (game.chairTurn || 0) + 1, action: note },
+    ].slice(-80);
+  }
+
+  function applyRepublicansFracture(game, ctx = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+    const spl = ensureSeventhSplinterState(working);
+    const yr = Number(ctx.year ?? working.year ?? 2028);
+    if (spl.gopFracture.fired && !ctx.force) return working;
+
+    const modDef = SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS.gop_moderate_fiscal;
+    registerEvolutionSplinterParty(working, modDef, { tier: 5, treasury: 85 });
+
+    // Rebrand nationalist GOP wing clearly while retaining 'heritage' key compatibility
+    const natName = ctx.nationalistPartyName || 'Republican Nationalist Wing';
+    working.partyNames = { ...(working.partyNames || {}), heritage: natName };
+    const es = ensureEraState(working);
+    es.renamedParties = { ...(es.renamedParties || {}), heritage: natName };
+    if (working.player && !working.player.custom && working.player.baseTemplateId === 'heritage') {
+      working.player = { ...working.player, name: natName };
+    }
+    if (Array.isArray(working.rivals)) {
+      working.rivals = working.rivals.map((r) => (
+        (r && (r.id === 'heritage' || r.baseTemplateId === 'heritage')) ? { ...r, name: natName } : r
+      ));
+    }
+
+    // Move moderate / fiscally focused wing out while keeping nationalist / religious / MAGA wing on 'heritage'
+    transferFactionsAndVotersToParty(working, GOP_FRACTURE_NATIONALIST_FACTIONS, 'heritage', { resetFriction: false });
+    const xfer = transferFactionsAndVotersToParty(working, GOP_FRACTURE_MODERATE_FACTIONS, 'gop_moderate_fiscal', { resetHappiness: 72, resetFriction: true });
+
+    if (Array.isArray(working.caucuses)) {
+      working.caucuses = working.caucuses.map((c) => (
+        c && c.id === 'caucus_gop_free_market' ? { ...c, partyId: 'gop_moderate_fiscal' } : c
+      ));
+    }
+
+    spl.gopFracture = {
+      ...spl.gopFracture,
+      fired: true,
+      fractureYear: yr,
+      wingPartyIds: ['heritage', 'gop_moderate_fiscal'],
+      wings: {
+        nationalist: { partyId: 'heritage', name: natName, factionIds: [...GOP_FRACTURE_NATIONALIST_FACTIONS] },
+        moderate: { partyId: 'gop_moderate_fiscal', name: modDef.name, factionIds: [...GOP_FRACTURE_MODERATE_FACTIONS] },
+      },
+      demBreakWeightOverride: 80,
+      transferredVoters: xfer.transferredVoters,
+    };
+
+    const sys7 = working.partySystems?.evolutionEngine?.systems?.[7];
+    if (sys7 && sys7.flags) {
+      sys7.flags.gopFractureFired = true;
+      sys7.demOverrideApplied = sys7.demOverrideApplied || 'gop_fracture_80pct';
+    }
+
+    appendSeventhSystemLog(
+      working,
+      `7TH PARTY SYSTEM FRACTURE (${yr}): Republicans Fracture into two rival wings — ${natName} and the ${modDef.name}!`
+    );
+    return working;
+  }
+
+  function applyRepublicansShatter(game, ctx = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+    const spl = ensureSeventhSplinterState(working);
+    const yr = Number(ctx.year ?? working.year ?? 2032);
+    if (spl.gopShatter.fired && !ctx.force) return working;
+    if (yr < 2032 && !ctx.force) return working;
+
+    // Resolve all 3 Republican caucuses (prefer live game.caucuses, fallback to canonical 3 GOP caucuses)
+    const liveGopCaucuses = Array.isArray(working.caucuses)
+      ? working.caucuses.filter((c) => c && c.partyId === 'heritage' && Array.isArray(c.memberFactionIds) && c.memberFactionIds.length > 0)
+      : [];
+
+    const caucusDefs = [];
+    if (liveGopCaucuses.length >= 3) {
+      const assigned = new Set();
+      liveGopCaucuses.slice(0, 3).forEach((c, idx) => {
+        c.memberFactionIds.forEach((fid) => assigned.add(fid));
+        const fallback = GOP_SHATTER_FALLBACK_CAUCUSES[idx] || GOP_SHATTER_FALLBACK_CAUCUSES[0];
+        const slug = String(c.id || `caucus_${idx}`).replace(/^caucus_/, '');
+        const pid = idx === 0
+          ? 'heritage'
+          : (fallback.targetPartyId || `gop_caucus_${slug}`);
+        const pName = idx === 0
+          ? (c.name ? `${c.name.replace(/^The\s+/i, '')} Party` : 'MAGA Nationalist Party')
+          : (fallback.targetPartyName || `${c.name.replace(/\s*Caucus$/i, '')} Party`);
+        caucusDefs.push({
+          caucusId: c.id,
+          caucusName: c.name,
+          partyId: pid,
+          partyName: pName,
+          shortName: fallback.shortName || c.shortName || pName,
+          factionIds: [...c.memberFactionIds],
+        });
+      });
+      // Assign any stray heritage factions to closest caucus (idx 1 free market / idx 0 maga)
+      const strayFids = (working.factions || [])
+        .filter((f) => f && f.partyId === 'heritage' && !assigned.has(f.id))
+        .map((f) => f.id);
+      strayFids.forEach((fid) => {
+        const targetBucket = GOP_FRACTURE_MODERATE_FACTIONS.includes(fid) ? (caucusDefs[1] || caucusDefs[0]) : caucusDefs[0];
+        targetBucket.factionIds.push(fid);
+      });
+    } else {
+      GOP_SHATTER_FALLBACK_CAUCUSES.forEach((fb) => {
+        caucusDefs.push({
+          caucusId: fb.id,
+          caucusName: fb.name,
+          partyId: fb.targetPartyId,
+          partyName: fb.targetPartyName,
+          shortName: fb.shortName,
+          factionIds: [...fb.memberFactionIds],
+        });
+      });
+    }
+
+    const partyIds = [];
+    caucusDefs.forEach((cd, idx) => {
+      const baseDef = SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS[cd.partyId] || {
+        id: cd.partyId,
+        baseTemplateId: cd.partyId,
+        name: cd.partyName,
+        shortName: cd.shortName,
+        color: idx === 1 ? '#0EA5E9' : '#7C3AED',
+        economic: idx === 1 ? 0.85 : 0.35,
+        social: idx === 1 ? -0.10 : 0.85,
+        climate: -0.35,
+        local: 0.40,
+        baseShare: 14,
+        tier: 4,
+      };
+      if (cd.partyId === 'heritage') {
+        working.partyNames = { ...(working.partyNames || {}), heritage: cd.partyName };
+        const es = ensureEraState(working);
+        es.renamedParties = { ...(es.renamedParties || {}), heritage: cd.partyName };
+        if (working.player && !working.player.custom && working.player.baseTemplateId === 'heritage') {
+          working.player = { ...working.player, name: cd.partyName };
+        }
+        if (Array.isArray(working.rivals)) {
+          working.rivals = working.rivals.map((r) => (
+            (r && (r.id === 'heritage' || r.baseTemplateId === 'heritage')) ? { ...r, name: cd.partyName } : r
+          ));
+        }
+      } else {
+        registerEvolutionSplinterParty(working, { ...baseDef, id: cd.partyId, baseTemplateId: cd.partyId, name: cd.partyName, shortName: cd.shortName }, { tier: 4, treasury: 55 });
+      }
+      transferFactionsAndVotersToParty(working, cd.factionIds, cd.partyId, { resetHappiness: 70, resetFriction: true });
+      if (Array.isArray(working.caucuses)) {
+        working.caucuses = working.caucuses.map((c) => (
+          c && c.id === cd.caucusId ? { ...c, partyId: cd.partyId } : c
+        ));
+      }
+      partyIds.push(cd.partyId);
+    });
+
+    spl.gopShatter = {
+      fired: true,
+      shatterYear: yr,
+      partyIds,
+      caucusSplits: caucusDefs.map((cd) => ({
+        caucusId: cd.caucusId,
+        caucusName: cd.caucusName,
+        partyId: cd.partyId,
+        partyName: cd.partyName,
+        factionIds: [...cd.factionIds],
+      })),
+    };
+
+    const sys7 = working.partySystems?.evolutionEngine?.systems?.[7];
+    if (sys7 && sys7.flags) {
+      sys7.flags.gopShatterFired = true;
+    }
+
+    appendSeventhSystemLog(
+      working,
+      `REPUBLICANS SHATTER (${yr}): All 3 Republican caucuses broke into independent parties (${caucusDefs.map((c) => c.partyName).join(', ')})!`
+    );
+    return working;
+  }
+
+  function applyDemocratsBreakFriction(game, ctx = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+    const spl = ensureSeventhSplinterState(working);
+    const yr = Number(ctx.year ?? working.year ?? 2028);
+    if (spl.demBreak.fired || yr < 2032) return working;
+
+    const progress = clamp((yr - 2032) / 8, 0.25, 1.0);
+    const intensity = Number(ctx.intensity ?? progress);
+    const happHit = round(5 + 9 * Math.max(progress, intensity), 1);
+    const fricBoost = round(12 + 12 * Math.max(progress, intensity), 1);
+
+    const targets = new Set([...DEM_BREAK_PROGRESSIVE_FACTIONS, ...DEM_BREAK_CENTRIST_FACTIONS]);
+    working.factionHappiness = { ...(working.factionHappiness || {}) };
+    working.factionStandings = { ...(working.factionStandings || {}) };
+    if (Array.isArray(working.factions)) {
+      working.factions = working.factions.map((f) => {
+        if (!f || f.partyId !== 'people' || !targets.has(f.id)) return f;
+        const curH = Number(working.factionHappiness[f.id] ?? f.happiness ?? 55);
+        const nextH = clamp(round(curH - happHit, 1), 15, 100);
+        const minFric = yr >= 2035 ? 65 : 45;
+        const nextF = clamp(Math.max(minFric, round(Number(f.frictionIndex || 0) + fricBoost, 1)), 0, 100);
+        working.factionHappiness[f.id] = nextH;
+        working.factionStandings[f.id] = nextH;
+        return { ...f, happiness: nextH, frictionIndex: nextF };
+      });
+    }
+
+    spl.demBreak.highFrictionActive = true;
+    spl.demBreak.lastFrictionYear = yr;
+    return working;
+  }
+
+  function applyDemocratsBreakSpawn(game, ctx = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+    const spl = ensureSeventhSplinterState(working);
+    const yr = Number(ctx.year ?? working.year ?? 2038);
+    if (spl.demBreak.fired && !ctx.force) return working;
+    if ((yr < 2036 || yr > 2040) && !ctx.force && yr < 2040) return working;
+
+    const progDef = SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS.the_progressive_party;
+    registerEvolutionSplinterParty(working, progDef, { tier: 4, treasury: 60 });
+    const xfer = transferFactionsAndVotersToParty(working, DEM_BREAK_PROGRESSIVE_FACTIONS, 'the_progressive_party', { resetHappiness: 75, resetFriction: true });
+
+    if (Array.isArray(working.caucuses)) {
+      working.caucuses = working.caucuses.map((c) => (
+        c && c.id === 'caucus_dem_progressive' ? { ...c, partyId: 'the_progressive_party' } : c
+      ));
+    }
+
+    spl.demBreak = {
+      ...spl.demBreak,
+      fired: true,
+      highFrictionActive: false,
+      breakYear: yr,
+      splinterPartyId: 'the_progressive_party',
+      splinterPartyName: progDef.name,
+      transferredVoters: xfer.transferredVoters,
+    };
+
+    const sys7 = working.partySystems?.evolutionEngine?.systems?.[7];
+    if (sys7 && sys7.flags) {
+      sys7.flags.democratsBreakFired = true;
+    }
+
+    appendSeventhSystemLog(
+      working,
+      `THE DEMOCRATS BREAK (${yr}): Progressive–Centrist rupture spawns ${progDef.name}!`
+    );
+    return working;
+  }
+
+  function computeDemocraticPresidentIdeology(game, electionOutcome = null) {
+    const out = electionOutcome || game?.lastElection || {};
+    const playerKey = resolvePlayerPartyKey(game);
+    const rawWinner = out.presidentialWinner || out.presidential?.winner || out.winner || game?.currentPresident?.partyId || game?.governingParty || null;
+    const winnerParty = rawWinner === 'player' ? playerKey : rawWinner;
+    const isDemocraticPresident = winnerParty === 'people';
+    if (!isDemocraticPresident) {
+      return {
+        isDemocraticPresident: false,
+        winnerParty,
+        economic: null,
+        social: null,
+        ideologySum: null,
+        meetsThreshold: false,
+      };
+    }
+
+    const candObj = out.winnerCandidate
+      || out.presidential?.winnerCandidate
+      || out.presidentCandidate
+      || null;
+    const nomineeName = String(
+      candObj?.name
+      || out.nomineeName
+      || out.presidential?.winnerNominee
+      || out.partyNominees?.people
+      || game?.currentPresident?.name
+      || game?.presidentialTicket?.people
+      || ''
+    ).trim();
+    const nomLower = nomineeName.toLowerCase();
+
+    const pool = [
+      ...(candObj ? [candObj] : []),
+      ...(game?.currentPresident ? [game.currentPresident] : []),
+      ...(Array.isArray(game?.politicians) ? game.politicians : []),
+      ...(Array.isArray(game?.sittingMembers) ? game.sittingMembers : []),
+      ...(Array.isArray(game?.candidates) ? game.candidates : []),
+    ];
+    const matchedPol = pool.find((p) => (
+      p && (
+        (out.nomineeId && p.id === out.nomineeId)
+        || (nomLower && String(p.name || '').trim().toLowerCase() === nomLower)
+      )
+    )) || candObj || game?.currentPresident || null;
+
+    const factionId = matchedPol?.factionId || out.winnerFactionId || out.presidential?.winnerFactionId || null;
+    const allFactions = [
+      ...(Array.isArray(game?.factions) ? game.factions : []),
+      ...(getChairData().FACTIONS_CATALOG || []),
+    ];
+    const facObj = factionId
+      ? allFactions.find((f) => f && (f.id === factionId || f.name === factionId))
+      : null;
+
+    const rawEcon = candObj?.sliders?.economic
+      ?? candObj?.economic
+      ?? facObj?.sliders?.economic
+      ?? matchedPol?.sliders?.economic
+      ?? matchedPol?.economic;
+    const rawSoc = candObj?.sliders?.social
+      ?? candObj?.social
+      ?? facObj?.sliders?.social
+      ?? matchedPol?.sliders?.social
+      ?? matchedPol?.social;
+
+    const economic = Number.isFinite(Number(rawEcon)) ? Number(rawEcon) : null;
+    const social = Number.isFinite(Number(rawSoc)) ? Number(rawSoc) : null;
+    const ideologySum = (economic !== null && social !== null) ? round(economic + social, 4) : null;
+
+    return {
+      isDemocraticPresident: true,
+      winnerParty,
+      nomineeName,
+      factionId: facObj?.id || factionId || null,
+      economic,
+      social,
+      ideologySum,
+      meetsThreshold: ideologySum !== null && ideologySum <= 6,
+    };
+  }
+
+  function addRoganitesNewMembers(game, addedMembers = 5_000_000) {
+    const vm = game?.voterModel;
+    if (!vm || !Array.isArray(vm.states) || vm.states.length === 0) return 0;
+    const is1to1 = (vm.voterScale === '1:1' || Number(vm.sampleVoters || 0) >= 10_000_000);
+    const scaleMult = is1to1 ? 1 : 100;
+
+    // Weight distribution across states by existing Podcast Bros distribution (or representedVoters fallback)
+    const rawWeights = vm.states.map((st) => Math.max(0, Number(st.factions?.swg_podcast_bros || 0)));
+    let wSum = rawWeights.reduce((a, b) => a + b, 0);
+    const fallbackWeights = vm.states.map((st) => Math.max(1, Number(st.representedVoters || st.sampleVoters || 1)));
+    const useWeights = wSum > 0 ? rawWeights : fallbackWeights;
+    wSum = useWeights.reduce((a, b) => a + b, 0) || 1;
+
+    // Exact largest-remainder distribution aligned to sample scale so sum === exact 5,000,000 with 0 voter-model drift
+    const totalTargetSamples = Math.round(addedMembers / scaleMult);
+    const rawAlloc = useWeights.map((w) => (totalTargetSamples * w) / wSum);
+    const ints = rawAlloc.map((x) => Math.floor(x));
+    const rem = totalTargetSamples - ints.reduce((a, b) => a + b, 0);
+    const byFrac = rawAlloc.map((x, idx) => ({ idx, frac: x - ints[idx] })).sort((a, b) => b.frac - a.frac);
+    for (let i = 0; i < rem; i += 1) {
+      ints[byFrac[i % byFrac.length].idx] += 1;
+    }
+
+    let totalAdded = 0;
+    vm.states.forEach((st, idx) => {
+      const addSample = ints[idx] || 0;
+      const addV = addSample * scaleMult;
+      if (addV <= 0) return;
+      st.factions = st.factions || {};
+      st.factions.swg_podcast_bros = Math.round(Number(st.factions.swg_podcast_bros || 0) + addV);
+      st.affiliations = st.affiliations || {};
+      st.affiliations.heritage = Math.round(Number(st.affiliations.heritage || 0) + addSample);
+      st.representedVoters = Math.round(Number(st.representedVoters || 0) + addV);
+      st.sampleVoters = Math.round(Number(st.sampleVoters || 0) + addSample);
+      totalAdded += addV;
+    });
+
+    reconcileVoterModelTotals(vm);
+    return totalAdded;
+  }
+
+  function createOrUpdateJoeRoganPolitician(game, year = 2032) {
+    game.politicians = Array.isArray(game.politicians) ? [...game.politicians] : [];
+    const existingIdx = game.politicians.findIndex((p) => (
+      p && (p.id === 'pol_joe_rogan' || String(p.name || '').trim().toLowerCase() === 'joe rogan')
+    ));
+    const baseRec = {
+      id: 'pol_joe_rogan',
+      name: 'Joe Rogan',
+      party: 'heritage',
+      partyId: 'heritage',
+      caucus: 'heritage',
+      factionId: 'swg_podcast_bros',
+      faction: 'Roganites',
+      stateId: 'TX',
+      office: null,
+      formerOffice: null,
+      age: 60 + Math.max(0, Number(year || 2032) - 2028),
+      fame: 90,
+      quality: 7.6,
+      skill: 4,
+      sliders: { economic: 4.5, social: 6.5, governance: 9 },
+      traits: ['Outsider', 'Media Maverick'],
+      alwaysRunPrimary: true,
+      primaryStartSharePct: 30,
+      isRoganPrimaryContender: true,
+      retired: false,
+      isFormerPresident: false,
+    };
+    if (existingIdx >= 0) {
+      game.politicians[existingIdx] = { ...game.politicians[existingIdx], ...baseRec };
+    } else {
+      game.politicians.push(baseRec);
+    }
+    return baseRec;
+  }
+
+  function executeBlueDogsRiotRealignment(game, ctx = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+    const spl = ensureSeventhSplinterState(working);
+    const yr = Number(ctx.year ?? working.year ?? 2032);
+    if (spl.blueDogsRiot.executed && !ctx.force) return working;
+
+    // 1. Ensure all referenced factions exist & change Mormons ideology to 6 and 6 BEFORE voter/party assignment
+    ensureFactionRecordsExist(working, [
+      ...BLUE_DOGS_RIOT_CENTRIST_FACTIONS,
+      ...BLUE_DOGS_RIOT_DEM_JOIN_FACTIONS,
+      'swg_podcast_bros',
+    ]);
+    working.factions = working.factions.map((f) => {
+      if (!f || f.id !== 'gop_mormons') return f;
+      return {
+        ...f,
+        sliders: { ...(f.sliders || {}), economic: 6, social: 6 },
+        stances: f.stances ? { ...f.stances, fiscal: 6, social: 6 } : { fiscal: 6, social: 6 },
+      };
+    });
+
+    // Spawn "Centrist" Party & move the 7 factions into it
+    const centristDef = SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS.centrist;
+    registerEvolutionSplinterParty(working, centristDef, { tier: 5, treasury: 95 });
+    const centristXfer = transferFactionsAndVotersToParty(working, BLUE_DOGS_RIOT_CENTRIST_FACTIONS, 'centrist', { resetHappiness: 74, resetFriction: true });
+
+    // 2. Girlypops and YIMBYs join the Democratic Party ('people')
+    const demXfer = transferFactionsAndVotersToParty(working, BLUE_DOGS_RIOT_DEM_JOIN_FACTIONS, 'people', { resetHappiness: 72, resetFriction: true });
+
+    // 3. Podcast Bros renamed "Roganites", join the Republican Party ('heritage'), and gain 5 million members
+    working.factions = working.factions.map((f) => {
+      if (!f || f.id !== 'swg_podcast_bros') return f;
+      return {
+        ...f,
+        formerName: f.name || 'Podcast Bros',
+        name: 'Roganites',
+        targetVoters: Math.round(Number(f.targetVoters || 0) + 5_000_000),
+      };
+    });
+    transferFactionsAndVotersToParty(working, ['swg_podcast_bros'], 'heritage', { resetHappiness: 78, resetFriction: true });
+    const addedRoganiteMembers = addRoganitesNewMembers(working, 5_000_000);
+
+    // 4. Joe Rogan becomes a Republican figure with 90 fame & 30% primary start (always runs until nomination or dropout)
+    const roganPol = createOrUpdateJoeRoganPolitician(working, yr);
+
+    spl.blueDogsRiot = {
+      ...spl.blueDogsRiot,
+      triggered: true,
+      pendingExecution: false,
+      executed: true,
+      executedYear: yr,
+      centristPartyId: 'centrist',
+      centristFactions: [...BLUE_DOGS_RIOT_CENTRIST_FACTIONS],
+      centristTransferredVoters: centristXfer.transferredVoters,
+      demJoinedFactions: [...BLUE_DOGS_RIOT_DEM_JOIN_FACTIONS],
+      demJoinedVoters: demXfer.transferredVoters,
+      roganiteAddedMembers: addedRoganiteMembers,
+    };
+    spl.roganPrimaryStatus = {
+      active: true,
+      politicianId: roganPol.id,
+      name: roganPol.name,
+      partyId: 'heritage',
+      fame: 90,
+      startSharePct: 30,
+      wonNomination: false,
+      droppedOut: false,
+      primaryRuns: 0,
+    };
+
+    const sys7 = working.partySystems?.evolutionEngine?.systems?.[7];
+    if (sys7 && sys7.flags) {
+      sys7.flags.blueDogsRiotFired = true;
+    }
+
+    appendSeventhSystemLog(
+      working,
+      `THE BLUE DOGS RIOT (${yr}): Seven centrist/populist factions formed the Centrist Party, Girlypops & YIMBYs joined Democrats, Podcast Bros rebranded as Roganites (+5M members) in the GOP, and Joe Rogan entered GOP politics!`
+    );
+    return working;
+  }
+
+  function applySeventhSystemPrimaryOverrides(game, partyId, candidates = []) {
+    if (!game || !Array.isArray(candidates)) return candidates;
+    const resolvedParty = partyId === 'player'
+      ? (game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people'))
+      : partyId;
+    if (resolvedParty !== 'heritage') return candidates;
+
+    const spl = game.partySystems?.eraState?.seventhSplinters;
+    const roganSt = spl?.roganPrimaryStatus;
+    if (!spl?.blueDogsRiot?.executed || !roganSt || !roganSt.active || roganSt.wonNomination || roganSt.droppedOut) {
+      return candidates;
+    }
+
+    const targetStartPct = Number(roganSt.startSharePct ?? 30);
+    const list = candidates.map((c) => ({ ...c }));
+    let roganIdx = list.findIndex((c) => (
+      c && (c.id === 'pol_joe_rogan' || String(c.name || '').trim().toLowerCase() === 'joe rogan')
+    ));
+    if (roganIdx < 0) {
+      const roganPol = (game.politicians || []).find((p) => p && (p.id === 'pol_joe_rogan' || String(p.name || '').trim().toLowerCase() === 'joe rogan'))
+        || { id: 'pol_joe_rogan', name: 'Joe Rogan', stateId: 'TX', fame: 90, quality: 7.6, sliders: { economic: 4.5, social: 6.5, governance: 9 }, traits: ['Outsider', 'Media Maverick'] };
+      list.push({
+        id: roganPol.id || 'pol_joe_rogan',
+        name: roganPol.name || 'Joe Rogan',
+        office: null,
+        stateId: roganPol.stateId || 'TX',
+        party: 'heritage',
+        factionId: 'swg_podcast_bros',
+        factionName: 'Roganites',
+        factionStatus: 'minor',
+        sliders: roganPol.sliders || { economic: 4.5, social: 6.5, governance: 9 },
+        quality: Number(roganPol.quality ?? 7.6),
+        fame: 90,
+        traits: Array.isArray(roganPol.traits) ? roganPol.traits : ['Outsider', 'Media Maverick'],
+        isGenerated: false,
+        startsAtHalfBaseline: false,
+        alwaysRunPrimary: true,
+        primaryStartSharePct: targetStartPct,
+        color: '#EA580C',
+        debateLift: 0,
+        delegates: 0,
+        droppedOut: false,
+        nationalPoll: targetStartPct,
+        alignedFactionIds: ['swg_podcast_bros'],
+      });
+      roganIdx = list.length - 1;
+    } else {
+      list[roganIdx].fame = 90;
+      list[roganIdx].factionId = list[roganIdx].factionId || 'swg_podcast_bros';
+      list[roganIdx].alwaysRunPrimary = true;
+      list[roganIdx].primaryStartSharePct = targetStartPct;
+      list[roganIdx].droppedOut = false;
+    }
+
+    // Rebalance nationalPoll so Joe Rogan starts at exact 30% and remaining contenders split 70%
+    if (list.length === 1) {
+      list[0].nationalPoll = 100;
+      return list;
+    }
+    const others = list.filter((_, i) => i !== roganIdx);
+    const otherSum = others.reduce((s, c) => s + Math.max(0.01, Number(c.nationalPoll || 1)), 0) || 1;
+    const remainingShare = Math.max(0, 100 - targetStartPct);
+    list.forEach((c, i) => {
+      if (i === roganIdx) {
+        c.nationalPoll = round(targetStartPct, 2);
+      } else {
+        c.nationalPoll = round((Math.max(0.01, Number(c.nationalPoll || 1)) / otherSum) * remainingShare, 2);
+      }
+    });
+    return list;
+  }
+
+  function recordSeventhSystemPrimaryOutcome(game, partyId, primaryResult = {}) {
+    if (!game || typeof game !== 'object') return game;
+    const resolvedParty = partyId === 'player'
+      ? (game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people'))
+      : partyId;
+    if (resolvedParty !== 'heritage') return game;
+    const spl = ensureSeventhSplinterState(game);
+    const roganSt = spl.roganPrimaryStatus;
+    if (!roganSt || !roganSt.active) return game;
+
+    const cands = Array.isArray(primaryResult.candidates) ? primaryResult.candidates : [];
+    const roganCand = cands.find((c) => c && (c.id === 'pol_joe_rogan' || String(c.name || '').trim().toLowerCase() === 'joe rogan'));
+    const winnerId = primaryResult.winnerId || primaryResult.nomineeId || null;
+    const nomineeName = String(primaryResult.nomineeName || '').trim().toLowerCase();
+    const won = winnerId === 'pol_joe_rogan' || nomineeName === 'joe rogan';
+    const dropped = Boolean(roganCand?.droppedOut);
+
+    roganSt.primaryRuns = Number(roganSt.primaryRuns || 0) + 1;
+    if (won) {
+      roganSt.wonNomination = true;
+      roganSt.active = false;
+    } else if (dropped) {
+      roganSt.droppedOut = true;
+      roganSt.active = false;
+    }
+    return game;
+  }
+
+  // Modular registry entries for 7th Party System Splinters & Realignment (GOP + Dem)
+  const SEVENTH_SYSTEM_SPLINTER_FUTURES = {
+    heritage: [
+      {
+        id: 'gop_fracture',
+        name: 'Republicans Fracture',
+        party: 'heritage',
+        partyKey: 'heritage',
+        weight: 10,
+        category: 'splinter',
+        engineControlled: true,
+        maxCycles: 10,
+        cycleProbability: 0.10,
+        crossPartyEffects: [
+          {
+            targetParty: 'people',
+            type: 'set_weight',
+            targetFutureId: 'dem_the_democrats_break',
+            weight: 80,
+            probability: 0.80,
+            scaleRemainingWeights: true,
+            reason: 'gop_fracture_80pct',
+          },
+        ],
+        description: '10% chance in each of the first 10 cycles to split GOP into Nationalist/MAGA & Moderate/Fiscal wings; raises The Democrats Break weight to 80%.',
+        checkTrigger(game, sysState = {}, ctx = {}) {
+          const spl = ensureSeventhSplinterState(game);
+          if (spl.gopFracture.fired || sysState.flags?.gopFractureFired) return { triggered: false, alreadyFired: true };
+          const nextCycle = Number(ctx.cycleIndex ?? (Number(spl.gopFracture.cyclesChecked || 0) + 1));
+          if (nextCycle > 10) return { triggered: false, windowExpired: true, cycleIndex: nextCycle };
+          const seed = game?.seed ?? 2028;
+          const yr = Number(ctx.year ?? game?.year ?? 2028);
+          const roll = typeof ctx.rng === 'function'
+            ? Number(ctx.rng())
+            : fnvHash(`ee7:gop_fracture:${seed}:${yr}:c${nextCycle}`);
+          return {
+            triggered: Boolean(ctx.force) || roll < 0.10,
+            roll: round(roll, 6),
+            threshold: 0.10,
+            cycleIndex: nextCycle,
+          };
+        },
+        onCycleStart(game, ctx = {}) {
+          const spl = ensureSeventhSplinterState(game);
+          if (spl.gopFracture.fired && !ctx.force) return game;
+          const res = this.checkTrigger(game, ctx.systemState || {}, ctx);
+          spl.gopFracture.cyclesChecked = Math.min(10, Number(res.cycleIndex || (spl.gopFracture.cyclesChecked || 0) + 1));
+          if (ctx.systemState?.flags) {
+            ctx.systemState.flags.fractureCyclesChecked = spl.gopFracture.cyclesChecked;
+          }
+          if (res.triggered) {
+            return applyRepublicansFracture(game, ctx);
+          }
+          return game;
+        },
+        onTrigger(game, ctx = {}) {
+          return applyRepublicansFracture(game, ctx);
+        },
+      },
+      {
+        id: 'gop_shatter',
+        name: 'Republicans Shatter',
+        party: 'heritage',
+        partyKey: 'heritage',
+        weight: 5,
+        category: 'splinter',
+        engineControlled: true,
+        earliestYear: 2032,
+        description: 'All 3 caucuses in the Republican Party break apart to form their own parties as soon as 2032.',
+        checkTrigger(game, sysState = {}, ctx = {}) {
+          const spl = ensureSeventhSplinterState(game);
+          if (spl.gopShatter.fired || sysState.flags?.gopShatterFired) return { triggered: false, alreadyFired: true };
+          const yr = Number(ctx.year ?? game?.year ?? 2028);
+          return {
+            triggered: Boolean(ctx.force) || yr >= 2032,
+            year: yr,
+            earliestYear: 2032,
+          };
+        },
+        onCycleStart(game, ctx = {}) {
+          const res = this.checkTrigger(game, ctx.systemState || {}, ctx);
+          if (res.triggered) {
+            return applyRepublicansShatter(game, ctx);
+          }
+          return game;
+        },
+        onTrigger(game, ctx = {}) {
+          return applyRepublicansShatter(game, ctx);
+        },
+      },
+    ],
+    people: [
+      {
+        id: 'dem_the_democrats_break',
+        name: 'The Democrats Break',
+        party: 'people',
+        partyKey: 'people',
+        weight: 10,
+        overrideWeightOnGopFracture: 80,
+        category: 'splinter',
+        engineControlled: true,
+        frictionStartYear: 2032,
+        spawnWindowStart: 2036,
+        spawnWindowEnd: 2040,
+        splinterPartyName: 'The Progressive Party',
+        description: 'Keeps progressive–centrist Democratic friction high late in the era and spawns The Progressive Party between 2036 and 2040.',
+        checkTrigger(game, sysState = {}, ctx = {}) {
+          const spl = ensureSeventhSplinterState(game);
+          if (spl.demBreak.fired || sysState.flags?.democratsBreakFired) return { triggered: false, alreadyFired: true };
+          const yr = Number(ctx.year ?? game?.year ?? 2028);
+          if (ctx.force) return { triggered: true, year: yr, targetBreakYear: yr };
+          if (yr < 2036) return { triggered: false, year: yr, reason: 'before_window_2036' };
+          if (!spl.demBreak.targetBreakYear) {
+            const slots = [2036, 2038, 2040];
+            const pick = Math.floor(fnvHash(`ee7:dem_break_year:${game?.seed ?? 2028}`) * slots.length) % slots.length;
+            spl.demBreak.targetBreakYear = slots[pick];
+          }
+          const targetYr = clamp(Number(spl.demBreak.targetBreakYear), 2036, 2040);
+          return {
+            triggered: yr >= targetYr && yr <= 2040,
+            year: yr,
+            targetBreakYear: targetYr,
+          };
+        },
+        onCycleStart(game, ctx = {}) {
+          let working = applyDemocratsBreakFriction(game, ctx);
+          const res = this.checkTrigger(working, ctx.systemState || {}, ctx);
+          if (res.triggered) {
+            working = applyDemocratsBreakSpawn(working, ctx);
+          }
+          return working;
+        },
+        onCampaignMonth(game, ctx = {}) {
+          return applyDemocratsBreakFriction(game, ctx);
+        },
+        onTrigger(game, ctx = {}) {
+          return applyDemocratsBreakSpawn(game, ctx);
+        },
+      },
+      {
+        id: 'dem_blue_dogs_riot',
+        name: 'The Blue Dogs Riot',
+        party: 'people',
+        partyKey: 'people',
+        weight: 25,
+        category: 'splinter',
+        engineControlled: true,
+        dormantUntilTriggered: true,
+        ideologySumThreshold: 6,
+        description: 'Dormant unless Democrats elect a president whose faction ideology sums to <= 6; on the next election, forms the Centrist Party, shifts Girlypops/YIMBYs to Democrats, turns Podcast Bros into 5M+ GOP Roganites, and activates Joe Rogan at 90 fame / 30% GOP primary start.',
+        checkTrigger(game, sysState = {}, ctx = {}) {
+          const spl = ensureSeventhSplinterState(game);
+          if (spl.blueDogsRiot.executed || sysState.flags?.blueDogsRiotFired) return { triggered: false, alreadyFired: true };
+          const outcome = ctx.outcome || ctx.electionOutcome || game?.lastElection || null;
+          if (!outcome) return { triggered: false, reason: 'no_election_outcome' };
+          const evalRes = computeDemocraticPresidentIdeology(game, outcome);
+          return {
+            triggered: Boolean(ctx.force) || (evalRes.isDemocraticPresident && evalRes.meetsThreshold),
+            ...evalRes,
+          };
+        },
+        triggerCheck(game, sysState = {}, ctx = {}) {
+          return this.checkTrigger(game, sysState, ctx).triggered;
+        },
+        onElectionResolve(game, ctx = {}) {
+          const working = ctx.inPlace ? game : JSON.parse(JSON.stringify(game));
+          const spl = ensureSeventhSplinterState(working);
+          const yr = Number(ctx.year ?? working.year ?? 2028);
+
+          if (spl.blueDogsRiot.pendingExecution && !spl.blueDogsRiot.executed && (yr > Number(spl.blueDogsRiot.triggeredYear || 0) || ctx.forceExecute)) {
+            return executeBlueDogsRiotRealignment(working, { ...ctx, year: yr, inPlace: true });
+          }
+
+          if (!spl.blueDogsRiot.triggered && !spl.blueDogsRiot.executed) {
+            const evalRes = this.checkTrigger(working, ctx.systemState || {}, ctx);
+            if (evalRes.triggered) {
+              spl.blueDogsRiot.triggered = true;
+              spl.blueDogsRiot.triggeredYear = yr;
+              spl.blueDogsRiot.pendingExecution = true;
+              spl.blueDogsRiot.triggerPresident = {
+                name: evalRes.nomineeName || 'Democratic Nominee',
+                factionId: evalRes.factionId || null,
+                economic: evalRes.economic,
+                social: evalRes.social,
+                ideologySum: evalRes.ideologySum,
+              };
+              appendSeventhSystemLog(
+                working,
+                `BLUE DOGS RIOT TRIGGERED (${yr}): Democratic President's faction ideology (${evalRes.economic} + ${evalRes.social} = ${evalRes.ideologySum} <= 6) ignites coalition revolt ahead of next election!`
+              );
+            }
+          }
+          return working;
+        },
+        onPrimaryResolve(game, ctx = {}) {
+          return recordSeventhSystemPrimaryOutcome(game, ctx.partyId || 'heritage', ctx.primaryResult || ctx);
+        },
+        onTrigger(game, ctx = {}) {
+          return executeBlueDogsRiotRealignment(game, { ...ctx, force: true });
+        },
+      },
+    ],
+  };
+
+  function getSeventhSystemSplinterRegistry(partyKey = null) {
+    if (partyKey === 'heritage' || partyKey === 'people') {
+      return SEVENTH_SYSTEM_SPLINTER_FUTURES[partyKey].map((f) => ({ ...f }));
+    }
+    return {
+      heritage: SEVENTH_SYSTEM_SPLINTER_FUTURES.heritage.map((f) => ({ ...f })),
+      people: SEVENTH_SYSTEM_SPLINTER_FUTURES.people.map((f) => ({ ...f })),
+    };
+  }
+
+  function registerSeventhSystemSplintersWithEngine(targetRegisterFn = null) {
+    const fn = targetRegisterFn
+      || (typeof register7thSystemFuture === 'function' ? register7thSystemFuture : null);
+    if (typeof fn !== 'function') return false;
+    SEVENTH_SYSTEM_SPLINTER_FUTURES.heritage.forEach((entry) => fn('heritage', entry));
+    SEVENTH_SYSTEM_SPLINTER_FUTURES.people.forEach((entry) => fn('people', entry));
+    return true;
+  }
+
+  // Auto-attach to EE-1A core registry if present in this build
+  registerSeventhSystemSplintersWithEngine();
+  // === END EVOLUTION ENGINE — 7TH PARTY SYSTEM SPLINTERS & REALIGNMENT ([EE-1C]) ===
+
   const api = {
     createInitialPartySystemsState,
     normalizePartySystemsState,
@@ -3742,6 +4944,20 @@
     resolveCoalitionFractureCrisis,
     stabilizeCoalitionSummit,
     evaluateCoalitionStabilityImpact,
+    // Evolution Engine — 7th Party System Splinters & Realignment ([EE-1C])
+    SEVENTH_SYSTEM_SPLINTER_FUTURES,
+    SEVENTH_SYSTEM_SPLINTER_PARTY_DEFS,
+    getSeventhSystemSplinterRegistry,
+    registerSeventhSystemSplintersWithEngine,
+    ensureSeventhSplinterState,
+    applyRepublicansFracture,
+    applyRepublicansShatter,
+    applyDemocratsBreakFriction,
+    applyDemocratsBreakSpawn,
+    computeDemocraticPresidentIdeology,
+    executeBlueDogsRiotRealignment,
+    applySeventhSystemPrimaryOverrides,
+    recordSeventhSystemPrimaryOutcome,
   };
 
   if (typeof window !== 'undefined') {
