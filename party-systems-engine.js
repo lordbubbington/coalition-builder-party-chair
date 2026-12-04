@@ -832,6 +832,1091 @@
   }
 
   // ============================================================================
+  // 1C. [EE-1B-TRAJECTORIES] EVOLUTION ENGINE — 7TH PARTY SYSTEM TRAJECTORIES
+  // ============================================================================
+  // Modular registry definitions & handlers for the Joint Future (Incumbency Hurts)
+  // and all non-splinter 7th Party System Republican & Democratic trajectories.
+  // Ready for Wave 2 registry/game-hook wiring; future entries can be added simply
+  // by calling register7thSystemFuture('heritage' | 'people', definition).
+
+  const DOMINATE_COALITION_FACTION_IDS = [
+    'swg_hard_hats',
+    'swg_grillers',
+    'swg_working_class_latinos',
+    'swg_girlypops',
+  ];
+
+  const HIGH_LATINO_SWING_STATES = new Set(['TX', 'FL', 'AZ', 'NV', 'CA', 'NM', 'NJ', 'CO', 'IL', 'NY']);
+
+  function resolvePartyKeyForTrajectory(game, partyId = 'player') {
+    if (!partyId || partyId === 'player') {
+      return game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
+    }
+    return partyId;
+  }
+
+  function trajectoryUnitHash(text) {
+    let h = 2166136261;
+    const s = String(text || '');
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+
+  function getTrajectoryStateRef(game) {
+    const ee = game?.partySystems?.evolutionEngine;
+    return ee?.systems?.[7] || null;
+  }
+
+  function ensureTrajectoryFlags(sysState) {
+    if (!sysState) return {};
+    if (!sysState.flags || typeof sysState.flags !== 'object') sysState.flags = {};
+    return sysState.flags;
+  }
+
+  function appendTrajectoryNote(game, year, message) {
+    if (!game || !message) return;
+    game.yearLog = Array.isArray(game.yearLog)
+      ? [...game.yearLog, { year: Number(year || game.year || 2028), turn: Number(game.turn || 1), action: message }].slice(-80)
+      : [{ year: Number(year || game.year || 2028), turn: Number(game.turn || 1), action: message }];
+  }
+
+  function adjustPartyTrustTrajectory(game, targetPartyId, delta) {
+    if (!game || !delta) return;
+    const playerKey = resolvePartyKeyForTrajectory(game, 'player');
+    if (playerKey === targetPartyId && Number.isFinite(Number(game.trust))) {
+      game.trust = clamp(round(Number(game.trust) + delta, 1), 0, 100);
+    }
+    if (game.rivalTrust && typeof game.rivalTrust === 'object' && game.rivalTrust[targetPartyId] !== undefined) {
+      game.rivalTrust[targetPartyId] = clamp(round(Number(game.rivalTrust[targetPartyId]) + delta, 1), 0, 100);
+    }
+    if (game.partyApprovals && typeof game.partyApprovals === 'object') {
+      const rec = game.partyApprovals[targetPartyId];
+      if (rec && typeof rec === 'object') {
+        const curApp = Number(rec.approval ?? rec.leaderPopularity ?? 50);
+        const curPop = Number(rec.leaderPopularity ?? rec.approval ?? 50);
+        game.partyApprovals[targetPartyId] = {
+          ...rec,
+          approval: clamp(round(curApp + delta * 0.75, 1), 5, 95),
+          leaderPopularity: clamp(round(curPop + delta * 0.65, 1), 5, 95),
+        };
+      }
+    }
+  }
+
+  function getVmScaleDivisorTrajectory(vm) {
+    return (vm?.voterScale === '1:1' || Number(vm?.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
+  }
+
+  function transferFactionsAffiliationConserved(game, factionIds, targetPartyId, options = {}) {
+    if (!game || !Array.isArray(factionIds) || !factionIds.length || !targetPartyId) return 0;
+    const idSet = new Set(factionIds);
+    const prevParties = { ...(options.previousParties || {}) };
+
+    if (!Array.isArray(game.factions)) game.factions = [];
+    game.factions = game.factions.map((fac) => {
+      if (!fac || !idSet.has(fac.id)) return fac;
+      if (!prevParties[fac.id]) prevParties[fac.id] = fac.partyId || 'independent';
+      const nextHappiness = options.happinessBoost !== undefined
+        ? clamp(Number(fac.startingHappiness ?? 55) + Number(options.happinessBoost || 0), 5, 99)
+        : fac.startingHappiness;
+      return {
+        ...fac,
+        partyId: targetPartyId,
+        ...(nextHappiness !== undefined ? { startingHappiness: nextHappiness } : {}),
+      };
+    });
+
+    if (options.happinessValue !== undefined && game.factionHappiness) {
+      factionIds.forEach((fid) => {
+        game.factionHappiness[fid] = clamp(Number(options.happinessValue), 10, 99);
+        if (game.factionStandings) game.factionStandings[fid] = clamp(Number(options.happinessValue), 10, 99);
+      });
+    }
+
+    const vm = game.voterModel;
+    if (!vm || !Array.isArray(vm.states) || !vm.states.length) return 0;
+    const div = getVmScaleDivisorTrajectory(vm);
+    let movedRepresentedTotal = 0;
+
+    vm.states.forEach((st) => {
+      if (!st || !st.factions || !st.affiliations) return;
+      let stRepMoved = 0;
+      factionIds.forEach((fid) => {
+        const rep = Math.max(0, Number(st.factions[fid] || 0));
+        if (rep <= 0) return;
+        const fromParty = prevParties[fid] || 'independent';
+        if (fromParty === targetPartyId) return;
+        const sampleAmt = div === 1 ? rep : Math.round(rep / div);
+        const available = Math.max(0, Number(st.affiliations[fromParty] ?? st.affiliations.independent ?? 0));
+        const actualSample = Math.min(available, sampleAmt);
+        if (actualSample > 0) {
+          const deductKey = st.affiliations[fromParty] !== undefined ? fromParty : 'independent';
+          st.affiliations[deductKey] = Math.max(0, Number(st.affiliations[deductKey] || 0) - actualSample);
+          st.affiliations[targetPartyId] = Math.max(0, Number(st.affiliations[targetPartyId] || 0) + actualSample);
+          stRepMoved += actualSample * div;
+        }
+      });
+      movedRepresentedTotal += stRepMoved;
+    });
+
+    reconcileVoterModelTotals(vm);
+    return movedRepresentedTotal;
+  }
+
+  function shiftStateFactionShareConserved(game, sourceFactionIds, targetFactionIds, fractionByStateFn, targetPartyMap = {}) {
+    const vm = game?.voterModel;
+    if (!vm || !Array.isArray(vm.states) || !Array.isArray(sourceFactionIds) || !Array.isArray(targetFactionIds) || !targetFactionIds.length) {
+      return 0;
+    }
+    const div = getVmScaleDivisorTrajectory(vm);
+    const catalog = Array.isArray(game.factions) ? game.factions : [];
+    const partyByFac = {};
+    catalog.forEach((f) => { if (f?.id) partyByFac[f.id] = f.partyId || 'independent'; });
+
+    let movedTotal = 0;
+    vm.states.forEach((st) => {
+      if (!st || !st.factions) return;
+      const frac = clamp(Number(typeof fractionByStateFn === 'function' ? fractionByStateFn(st) : fractionByStateFn) || 0, 0, 0.85);
+      if (frac <= 0) return;
+      let movedInState = 0;
+      sourceFactionIds.forEach((srcId) => {
+        const cur = Math.max(0, Number(st.factions[srcId] || 0));
+        const delta = Math.round(cur * frac);
+        if (delta <= 0) return;
+        st.factions[srcId] = cur - delta;
+        movedInState += delta;
+        if (st.affiliations) {
+          const fromKey = targetPartyMap[srcId] || partyByFac[srcId] || 'independent';
+          const dstId = targetFactionIds[0];
+          const toKey = targetPartyMap[dstId] || partyByFac[dstId] || 'heritage';
+          if (fromKey !== toKey) {
+            const sampleDelta = Math.min(Math.max(0, Number(st.affiliations[fromKey] || 0)), div === 1 ? delta : Math.round(delta / div));
+            if (sampleDelta > 0) {
+              st.affiliations[fromKey] = Math.max(0, Number(st.affiliations[fromKey] || 0) - sampleDelta);
+              st.affiliations[toKey] = Math.max(0, Number(st.affiliations[toKey] || 0) + sampleDelta);
+            }
+          }
+        }
+      });
+      if (movedInState > 0) {
+        let left = movedInState;
+        targetFactionIds.forEach((dstId, idx) => {
+          const slice = idx === targetFactionIds.length - 1 ? left : Math.round(movedInState / targetFactionIds.length);
+          st.factions[dstId] = (Number(st.factions[dstId]) || 0) + slice;
+          left -= slice;
+        });
+        movedTotal += movedInState;
+      }
+    });
+
+    if (movedTotal > 0) reconcileVoterModelTotals(vm);
+    return movedTotal;
+  }
+
+  function isModerateCandidateForTrajectory(candidate, game = null) {
+    if (!candidate) return false;
+    const facId = String(candidate.factionId || candidate.faction || '');
+    const moderateIds = new Set([
+      'gop_suburban_moderates',
+      'gop_market_country_club',
+      'gop_western_mavericks',
+      'dem_blue_dog',
+      'dem_neo_liberals',
+      'swg_true_centrists',
+      'swg_country_club_centrists',
+      'swg_technocrats',
+    ]);
+    if (moderateIds.has(facId)) return true;
+    const stances = candidate.stances || {};
+    const vals = Object.values(stances).map(Number).filter(Number.isFinite);
+    if (vals.length) {
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      if (avg >= 4.2 && avg <= 6.2) return true;
+    }
+    const wing = String(candidate.wing || candidate.title || '').toLowerCase();
+    if (wing.includes('moderate') || wing.includes('centrist') || wing.includes('pragmatist')) return true;
+    return isModerateSittingOfficial(candidate, game?.factions || []);
+  }
+
+  function evaluateIncumbencyHurtsCandidateModifier(game, candidate, stateId = null, ctx = {}) {
+    const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.35);
+    const raceKind = String(ctx.raceKind || candidate?.office || '').toLowerCase();
+    const isPres = raceKind === 'president' || raceKind === 'presidential' || candidate?.office === 'president';
+    const isIncumbent = Boolean(
+      ctx.isIncumbent
+      || candidate?.isIncumbent
+      || candidate?.incumbent
+      || (isPres && candidate?.party && candidate.party === (game?.governingParty || game?.lastElection?.presidentialWinner))
+    );
+    let mod = 0;
+    if (isIncumbent) {
+      // Massive penalties for incumbents in all races, especially the presidency
+      mod -= isPres ? round(7.5 + 6.5 * intensity, 2) : round(4.0 + 4.0 * intensity, 2);
+    } else if (ctx.challenger || ctx.againstIncumbent) {
+      mod += isPres ? round(3.0 + 3.0 * intensity, 2) : round(1.5 + 1.5 * intensity, 2);
+    }
+    // Populism becomes the driving factor
+    const traits = Array.isArray(candidate?.traits) ? candidate.traits.map((t) => String(t).toLowerCase()) : [];
+    const govAxis = Number(candidate?.governance ?? candidate?.stances?.governance ?? 5);
+    const isPopulist = govAxis >= 6.5 || traits.some((t) => t.includes('populist') || t.includes('outsider') || t.includes('maverick'));
+    if (isPopulist) mod += round(1.8 + 1.5 * intensity, 2);
+    return round(mod, 2);
+  }
+
+  function syncTrajectorySnapshotToEraState(game, snapshot) {
+    if (!game) return;
+    game.partySystems = game.partySystems || {};
+    game.partySystems.eraState = {
+      ...(game.partySystems.eraState || {}),
+      seventhSystemTrajectory: {
+        ...(game.partySystems.eraState?.seventhSystemTrajectory || {}),
+        ...snapshot,
+      },
+    };
+  }
+
+  function ensure2028PrimaryContenderForNewDemMajority(game, sysState, primaryContainer = null) {
+    if (!game || !sysState) return game;
+    const year = Number(game.year || 2028);
+    if (year !== 2028) return game;
+    const flags = ensureTrajectoryFlags(sysState);
+    if (!flags.newDemPrimaryContender) {
+      const pickRoll = trajectoryUnitHash(`ee-ps7:new-dem-maj-cand:${game.seed || 2028}`);
+      flags.newDemPrimaryContender = pickRoll < 0.5 ? 'Jon Ossoff' : 'James Talarico';
+    }
+    const chosenName = flags.newDemPrimaryContender;
+    const isOssoff = chosenName === 'Jon Ossoff';
+    const contenderTemplate = isOssoff
+      ? {
+          id: 'ee_new_dem_ossoff_2028',
+          name: 'Jon Ossoff',
+          office: 'senate',
+          stateId: 'GA',
+          party: 'people',
+          partyId: 'people',
+          factionId: 'dem_liberal_establishment',
+          fame: 88,
+          approval: 68,
+          traits: ['Polished', 'Disciplined'],
+          startingVoteShare: 35,
+          evolutionEngineAnchorShare: 35,
+          supportPct: 35,
+          voteShare: 35,
+          momentum: 6.5,
+          status: 'active',
+        }
+      : {
+          id: 'ee_new_dem_talarico_2028',
+          name: 'James Talarico',
+          office: 'senate',
+          stateId: 'TX',
+          party: 'people',
+          partyId: 'people',
+          factionId: 'dem_faith_based_liberals',
+          fame: 82,
+          approval: 66,
+          traits: ['Charismatic', 'Squeaky Clean'],
+          startingVoteShare: 35,
+          evolutionEngineAnchorShare: 35,
+          supportPct: 35,
+          voteShare: 35,
+          momentum: 6.0,
+          status: 'active',
+        };
+
+    const injectIntoList = (list) => {
+      if (!Array.isArray(list)) return [contenderTemplate];
+      const existingIdx = list.findIndex((c) => c && (String(c.name || '').toLowerCase() === chosenName.toLowerCase() || c.id === contenderTemplate.id));
+      if (existingIdx >= 0) {
+        const nextList = list.map((c, idx) => (idx === existingIdx
+          ? {
+              ...c,
+              status: c.status === 'withdrawn' ? 'active' : (c.status || 'active'),
+              startingVoteShare: 35,
+              evolutionEngineAnchorShare: 35,
+              supportPct: Math.max(35, Number(c.supportPct ?? c.voteShare ?? 0)),
+              voteShare: Math.max(35, Number(c.voteShare ?? c.supportPct ?? 0)),
+            }
+          : c));
+        return nextList;
+      }
+      return [{ ...contenderTemplate }, ...list];
+    };
+
+    if (primaryContainer && Array.isArray(primaryContainer.candidates)) {
+      primaryContainer.candidates = injectIntoList(primaryContainer.candidates);
+    }
+    const app = game.activePresidentialPrimary;
+    if (app && (!app.partyId || app.partyId === 'people' || (!game.player?.custom && game.player?.baseTemplateId === 'people'))) {
+      app.candidates = injectIntoList(app.candidates);
+      if (app.stateResults && typeof app.stateResults === 'object') {
+        app.evolutionStartingShareOverrides = {
+          ...(app.evolutionStartingShareOverrides || {}),
+          [chosenName]: 35,
+        };
+      }
+    }
+    if (game.presidentialPrimaries?.primaryFieldByParty?.people) {
+      game.presidentialPrimaries.primaryFieldByParty.people = injectIntoList(game.presidentialPrimaries.primaryFieldByParty.people);
+    }
+    if (game.simulatedPrimaries?.[2028]?.people && Array.isArray(game.simulatedPrimaries[2028].people.candidates)) {
+      game.simulatedPrimaries[2028].people.candidates = injectIntoList(game.simulatedPrimaries[2028].people.candidates);
+    }
+
+    flags.newDem2028ContenderInjected = true;
+    flags.newDem2028StartingVoteShare = 35;
+    syncTrajectorySnapshotToEraState(game, {
+      newDemMajorContender2028: chosenName,
+      newDemMajorStartingVoteShare: 35,
+    });
+    return game;
+  }
+
+  function buildGopRisingStar2032(game, sysState) {
+    const seed = game?.seed || 2028;
+    const pool = [
+      { name: 'Gov. Wes Harrington', stateId: 'NH', office: 'governor', region: 'Northeast', factionId: 'gop_suburban_moderates', fame: 74, skill: 8 },
+      { name: 'Sen. Clara Mendoza', stateId: 'NV', office: 'senate', region: 'West', factionId: 'gop_western_mavericks', fame: 76, skill: 8 },
+      { name: 'Gov. Eli Brooks', stateId: 'VA', office: 'governor', region: 'South', factionId: 'gop_market_country_club', fame: 75, skill: 7 },
+      { name: 'Sen. Jordan Kellar', stateId: 'OH', office: 'senate', region: 'Midwest', factionId: 'gop_suburban_moderates', fame: 73, skill: 8 },
+    ];
+    const idx = Math.floor(trajectoryUnitHash(`ee-ps7:gop-rising-star:${seed}`) * pool.length) % pool.length;
+    const picked = pool[idx];
+    const starObj = {
+      id: `ee-gop-rising-star-2032-${idx}`,
+      name: picked.name,
+      party: 'heritage',
+      partyId: 'heritage',
+      office: picked.office,
+      stateId: picked.stateId,
+      region: picked.region,
+      factionId: picked.factionId,
+      faction: picked.factionId,
+      fame: picked.fame,
+      approval: 64,
+      skill: picked.skill,
+      quality: picked.skill * 2,
+      traits: ['Polished', 'Charismatic'],
+      age: 41,
+      electedYear: 2032,
+      isRisingStar: true,
+      evolutionTrajectory: 'gop_rehabilitate_image',
+    };
+    if (Array.isArray(game.politicians) && !game.politicians.some((p) => p && (p.id === starObj.id || p.name === starObj.name))) {
+      game.politicians = [...game.politicians, { ...starObj }];
+    }
+    const flags = ensureTrajectoryFlags(sysState);
+    flags.gopRisingStar = starObj;
+    flags.gopRisingStarSpawned = true;
+    return starObj;
+  }
+
+  // Modular handler definitions keyed cleanly by trajectory ID
+  const SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS = {
+    // ------------------------------------------------------------------------
+    // JOINT FUTURE: INCUMBENCY HURTS (GOP 10% -> Forces Dem 100% / 0% standalone)
+    // ------------------------------------------------------------------------
+    gop_incumbency_hurts: {
+      id: 'gop_incumbency_hurts',
+      name: 'Incumbency Hurts',
+      party: 'heritage',
+      weight: 10,
+      category: 'joint',
+      isJointFuture: true,
+      engineControlled: true,
+      crossPartyEffects: [
+        {
+          targetParty: 'people',
+          type: 'force_future',
+          targetFutureId: 'dem_incumbency_hurts',
+          probability: 1.0,
+          reason: 'incumbency_hurts_joint',
+        },
+      ],
+      description: 'Joint future (100% link with Democrats): incumbents take massive penalties across all races, especially the presidency, driving populism.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.incumbencyHurtsActive = true;
+        flags.populismDrivingFactor = true;
+      },
+      onCampaignStart(game, ctx) {
+        const intensity = Number(ctx?.intensity ?? 0.25);
+        const flags = ensureTrajectoryFlags(ctx?.systemState);
+        flags.incumbencyHurtsActive = true;
+        flags.populismDrivingFactor = true;
+        syncTrajectorySnapshotToEraState(game, {
+          incumbencyHurtsActive: true,
+          incumbentPresPenalty: round(-(7.5 + 6.5 * intensity), 2),
+          incumbentDownballotPenalty: round(-(4.0 + 4.0 * intensity), 2),
+          populistBonus: round(1.8 + 1.5 * intensity, 2),
+        });
+        return game;
+      },
+      onCampaignMonth(game, ctx) {
+        const intensity = Number(ctx?.intensity ?? 0.35);
+        if (ctx?.systemState && game?.presidentialApproval !== undefined && (ctx.week === 1 || ctx.isStart)) {
+          game.presidentialApproval = clamp(round(Number(game.presidentialApproval) - (2.5 + 2.5 * intensity), 1), 15, 85);
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          incumbencyHurtsActive: true,
+          incumbentPresPenalty: round(-(7.5 + 6.5 * intensity), 2),
+          incumbentDownballotPenalty: round(-(4.0 + 4.0 * intensity), 2),
+          populistBonus: round(1.8 + 1.5 * intensity, 2),
+        });
+        return game;
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const govParty = game?.governingParty || game?.lastElection?.presidentialWinner || 'heritage';
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== govParty) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.35);
+        const isPres = String(ctx.raceKind || '').toLowerCase().includes('pres');
+        return isPres ? round(-(7.5 + 6.5 * intensity), 2) : round(-(2.5 + 2.5 * intensity), 2);
+      },
+      getCandidateMarginModifier(game, candidate, stateId, ctx = {}) {
+        return evaluateIncumbencyHurtsCandidateModifier(game, candidate, stateId, ctx);
+      },
+    },
+
+    dem_incumbency_hurts: {
+      id: 'dem_incumbency_hurts',
+      name: 'Incumbency Hurts',
+      party: 'people',
+      weight: 0,
+      standaloneAllowed: false,
+      isJointFuture: true,
+      category: 'joint',
+      engineControlled: true,
+      description: 'Joint future forced 100% when Republicans roll Incumbency Hurts; cannot roll independently.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.incumbencyHurtsActive = true;
+        flags.populismDrivingFactor = true;
+      },
+      // Avoid double-mutating global state when GOP side already ticked the same phase
+      onCampaignStart(game, ctx) {
+        if (ctx?.systemState?.gopFutureId === 'gop_incumbency_hurts') return game;
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_incumbency_hurts.onCampaignStart(game, ctx);
+      },
+      onCampaignMonth(game, ctx) {
+        if (ctx?.systemState?.gopFutureId === 'gop_incumbency_hurts') return game;
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_incumbency_hurts.onCampaignMonth(game, ctx);
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        if (getTrajectoryStateRef(game)?.gopFutureId === 'gop_incumbency_hurts') return 0;
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_incumbency_hurts.getSupportModifier(game, partyId, stateId, ctx);
+      },
+      getCandidateMarginModifier(game, candidate, stateId, ctx = {}) {
+        if (getTrajectoryStateRef(game)?.gopFutureId === 'gop_incumbency_hurts') return 0;
+        return evaluateIncumbencyHurtsCandidateModifier(game, candidate, stateId, ctx);
+      },
+    },
+
+    // ------------------------------------------------------------------------
+    // REPUBLICAN TRAJECTORIES (non-splinter)
+    // ------------------------------------------------------------------------
+    gop_refuse_to_change: {
+      id: 'gop_refuse_to_change',
+      name: 'Republicans Refuse to Change',
+      party: 'heritage',
+      weight: 25,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'Republican vote share in 2028 and into the second half of the 7th Party System sits in the low 40s or high 30s.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.gopTargetVoteBand = { min: 38, max: 43 };
+      },
+      onCycleStart(game, ctx) {
+        const flags = ensureTrajectoryFlags(ctx?.systemState);
+        flags.gopTargetVoteBand = { min: 38, max: 43 };
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const intensity = Number(ctx?.intensity ?? 0.25);
+        const targetCeil = year >= 2032 ? round(42.0 - 2.8 * intensity, 1) : round(43.2 - 1.5 * intensity, 1);
+        syncTrajectorySnapshotToEraState(game, {
+          gopRefuseToChangeActive: true,
+          gopTargetVoteCeiling: clamp(targetCeil, 38.0, 43.5),
+          gopTargetVoteBand: { min: 38, max: 43 },
+        });
+        if (ctx?.week <= 1) adjustPartyTrustTrajectory(game, 'heritage', -(2.0 + 3.0 * intensity));
+        return game;
+      },
+      onCampaignMonth(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const intensity = Number(ctx?.intensity ?? 0.25);
+        const targetCeil = year >= 2032 ? round(41.5 - 2.8 * intensity, 1) : round(43.0 - 1.5 * intensity, 1);
+        syncTrajectorySnapshotToEraState(game, {
+          gopRefuseToChangeActive: true,
+          gopTargetVoteCeiling: clamp(targetCeil, 38.0, 43.5),
+          gopTargetVoteBand: { min: 38, max: 43 },
+        });
+        return game;
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'heritage') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2028) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.35);
+        const isSecondHalf = year >= 2032;
+        const basePenalty = isSecondHalf ? -(6.2 + 3.8 * intensity) : -(4.2 + 2.3 * intensity);
+        if (Number.isFinite(Number(ctx.currentProjectedShare))) {
+          const targetCeil = isSecondHalf ? clamp(41.5 - 2.5 * intensity, 38.0, 42.5) : 43.0;
+          const overshoot = Number(ctx.currentProjectedShare) - targetCeil;
+          if (overshoot > 0) return round(Math.min(basePenalty, -overshoot), 2);
+        }
+        return round(basePenalty, 2);
+      },
+    },
+
+    gop_rehabilitate_image: {
+      id: 'gop_rehabilitate_image',
+      name: 'Republicans Rehabilitate Their Post-Trump Image',
+      party: 'heritage',
+      weight: 20,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'Rebound in 2032 with an emerging rising star; stays competitive and permanently wins over groups like Podcast Bros.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.gopRehabYear = 2032;
+        flags.gopRisingStarSpawned = false;
+        flags.podcastBrosWonOver = false;
+      },
+      onCycleStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        if (year < 2032) return game;
+
+        if (!flags.gopRisingStarSpawned) {
+          const star = buildGopRisingStar2032(game, sysState);
+          appendTrajectoryNote(game, year, `EVOLUTION (7th PS): Republicans nominate/elevate Post-Trump rising star ${star.name} (${star.stateId}).`);
+        }
+        if (!flags.podcastBrosWonOver) {
+          transferFactionsAffiliationConserved(game, ['swg_podcast_bros'], 'heritage', { happinessValue: 78 });
+          flags.podcastBrosWonOver = true;
+          appendTrajectoryNote(game, year, 'EVOLUTION (7th PS): Podcast Bros permanently align with the rehabilitated Republican coalition.');
+        }
+        if (flags.gopRisingStar && (year % 4 === 0) && game.simulatedPrimaries?.[year]?.heritage?.candidates) {
+          const hCands = game.simulatedPrimaries[year].heritage.candidates;
+          if (!hCands.some((c) => c && c.id === flags.gopRisingStar.id)) {
+            game.simulatedPrimaries[year].heritage.candidates = [{ ...flags.gopRisingStar, startingVoteShare: 28, momentum: 5.5, status: 'active' }, ...hCands];
+          }
+        }
+        if (Number(ctx?.week || 0) <= 1 && !flags[`rehabTrustBoost_${year}`]) {
+          adjustPartyTrustTrajectory(game, 'heritage', 8.0);
+          flags[`rehabTrustBoost_${year}`] = true;
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          gopRehabilitateActive: true,
+          gopRisingStar: flags.gopRisingStar || null,
+          podcastBrosWonOver: Boolean(flags.podcastBrosWonOver),
+        });
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rehabilitate_image.onCycleStart(game, ctx);
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rehabilitate_image.onCycleStart(game, ctx);
+      },
+      onPrimaryResolve(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rehabilitate_image.onCycleStart(game, ctx);
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'heritage') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2032) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.4);
+        // Competitive stabilization without guaranteeing sweeps
+        return round(2.2 + 1.8 * intensity, 2);
+      },
+      getCandidateMarginModifier(game, candidate, stateId, ctx = {}) {
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        if (!flags.gopRisingStar || !candidate) return 0;
+        if (candidate.id === flags.gopRisingStar.id || candidate.name === flags.gopRisingStar.name) {
+          return 3.5;
+        }
+        return 0;
+      },
+    },
+
+    gop_rebound: {
+      id: 'gop_rebound',
+      name: 'Republicans Rebound',
+      party: 'heritage',
+      weight: 20,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'Massive gains with centrists—especially Latino voters—rolling 30% chance for 2032 or 70% chance for 2036.',
+      onRoll(game, sysState) {
+        const seed = game?.seed || 2028;
+        const flags = ensureTrajectoryFlags(sysState);
+        const timingRoll = trajectoryUnitHash(`ee-ps7:gop-rebound-year:${seed}`);
+        flags.reboundYear = timingRoll < 0.30 ? 2032 : 2036;
+        flags.reboundTimingRoll = round(timingRoll, 4);
+        flags.gopReboundExecuted = false;
+      },
+      onCycleStart(game, ctx) {
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        if (!flags.reboundYear) {
+          SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rebound.onRoll(game, sysState);
+        }
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const reboundYear = Number(flags.reboundYear || 2036);
+        if (year < reboundYear) return game;
+
+        if (!flags.gopReboundExecuted) {
+          // Massive conserved shift from centrists and especially Latino voters toward GOP
+          shiftStateFactionShareConserved(
+            game,
+            ['dem_traditional_latin', 'swg_working_class_latinos'],
+            ['gop_cubans'],
+            (st) => (HIGH_LATINO_SWING_STATES.has(st.stateId || st.id) ? 0.36 : 0.24),
+            { dem_traditional_latin: 'people', swg_working_class_latinos: 'independent', gop_cubans: 'heritage' }
+          );
+          shiftStateFactionShareConserved(
+            game,
+            ['swg_true_centrists', 'swg_country_club_centrists', 'swg_religious_moderates'],
+            ['gop_suburban_moderates', 'gop_market_country_club'],
+            0.22,
+            {
+              swg_true_centrists: 'independent',
+              swg_country_club_centrists: 'independent',
+              swg_religious_moderates: 'independent',
+              gop_suburban_moderates: 'heritage',
+              gop_market_country_club: 'heritage',
+            }
+          );
+          adjustPartyTrustTrajectory(game, 'heritage', 15);
+          flags.gopReboundExecuted = true;
+          appendTrajectoryNote(game, year, `EVOLUTION (7th PS): Republicans Rebound in ${year} with sweeping gains among Latino and centrist voters.`);
+        }
+
+        syncTrajectorySnapshotToEraState(game, {
+          gopReboundActive: true,
+          gopReboundYear: reboundYear,
+          gopReboundExecuted: Boolean(flags.gopReboundExecuted),
+        });
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rebound.onCycleStart(game, ctx);
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.gop_rebound.onCycleStart(game, ctx);
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'heritage') return 0;
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        const reboundYear = Number(flags.reboundYear || 2036);
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < reboundYear) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.5);
+        const latinoMult = HIGH_LATINO_SWING_STATES.has(stateId) ? 1.35 : 1.0;
+        return round((4.0 + 3.5 * intensity) * latinoMult, 2);
+      },
+    },
+
+    // ------------------------------------------------------------------------
+    // DEMOCRATIC TRAJECTORIES (non-splinter)
+    // ------------------------------------------------------------------------
+    dem_mess_it_up: {
+      id: 'dem_mess_it_up',
+      name: 'Democrats Mess It Up',
+      party: 'people',
+      weight: 20,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'Favorables with independents plummet in 2030, and every Democratic presidential midterm in the 7th Party System suffers severe backlash.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.indepPlummet2030Fired = false;
+      },
+      onCycleStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const flags = ensureTrajectoryFlags(ctx?.systemState);
+        if (year >= 2030 && !flags.indepPlummet2030Fired) {
+          adjustPartyTrustTrajectory(game, 'people', -25);
+          flags.indepPlummet2030Fired = true;
+          appendTrajectoryNote(game, year, 'EVOLUTION (7th PS): Democrats Mess It Up — independent favorability plummets entering the 2030s.');
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          demMessItUpActive: true,
+          indepPlummet2030Fired: Boolean(flags.indepPlummet2030Fired),
+        });
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_mess_it_up.onCycleStart(game, ctx);
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_mess_it_up.onCycleStart(game, ctx);
+      },
+      getIndependentFavorabilityModifier(game, partyId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'people') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2030) return 0;
+        return -22;
+      },
+      getMidtermPenaltyModifier(game, partyId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'people') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        const govParty = game?.governingParty || game?.lastElection?.presidentialWinner || 'people';
+        if ((year % 4) !== 2 || govParty !== 'people') return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.5);
+        return round(-(8.5 + 3.5 * intensity), 2);
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'people') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2030) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.45);
+        let mod = -(3.0 + 2.0 * intensity);
+        const govParty = game?.governingParty || game?.lastElection?.presidentialWinner || 'people';
+        if ((year % 4) === 2 && govParty === 'people') {
+          mod += -(7.0 + 3.0 * intensity);
+        }
+        return round(mod, 2);
+      },
+    },
+
+    dem_new_majority: {
+      id: 'dem_new_majority',
+      name: 'New Democratic Majority',
+      party: 'people',
+      weight: 20,
+      category: 'trajectory',
+      engineControlled: true,
+      description: '2026 coalition manifests in 2028+: Democrats favored all era; GOP wins only after 12–16+ years of Dem rule with moderates; guarantees Ossoff or Talarico enters 2028 primary at 35% share.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        const seed = game?.seed || 2028;
+        const roll = trajectoryUnitHash(`ee-ps7:new-dem-maj-cand:${seed}`);
+        flags.newDemPrimaryContender = roll < 0.5 ? 'Jon Ossoff' : 'James Talarico';
+        flags.newDem2028StartingVoteShare = 35;
+        flags.consecutiveDemWhiteHouseYears = game?.governingParty === 'people' ? 4 : 0;
+      },
+      onCycleStart(game, ctx) {
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const govParty = game?.governingParty || game?.lastElection?.presidentialWinner || 'heritage';
+        if (govParty === 'people' && flags.lastCountedRuleYear !== year) {
+          flags.consecutiveDemWhiteHouseYears = Number(flags.consecutiveDemWhiteHouseYears || 0) + 2;
+          flags.lastCountedRuleYear = year;
+        } else if (govParty !== 'people' && year > 2028) {
+          flags.consecutiveDemWhiteHouseYears = 0;
+          flags.lastCountedRuleYear = year;
+        }
+        if (year === 2028) {
+          ensure2028PrimaryContenderForNewDemMajority(game, sysState);
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          newDemMajorityActive: true,
+          consecutiveDemWhiteHouseYears: Number(flags.consecutiveDemWhiteHouseYears || 0),
+          newDemMajorContender2028: flags.newDemPrimaryContender || 'Jon Ossoff',
+          newDemMajorStartingVoteShare: 35,
+        });
+        return game;
+      },
+      onPrimaryResolve(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        if (year === 2028 && ctx?.systemState) {
+          ensure2028PrimaryContenderForNewDemMajority(game, ctx.systemState, ctx.primary);
+        }
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        if (year === 2028 && ctx?.systemState) {
+          ensure2028PrimaryContenderForNewDemMajority(game, ctx.systemState);
+        }
+        return game;
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_new_majority.onCampaignStart(game, ctx);
+      },
+      onElectionResolve(game, ctx) {
+        const winner = ctx?.outcome?.presidentialWinner || game?.lastElection?.presidentialWinner || game?.governingParty;
+        const flags = ensureTrajectoryFlags(ctx?.systemState);
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        if (year % 4 === 0) {
+          if (winner === 'people') {
+            flags.consecutiveDemWhiteHouseYears = Math.max(4, Number(flags.consecutiveDemWhiteHouseYears || 0) + (flags.lastCountedRuleYear === year ? 2 : 4));
+          } else {
+            flags.consecutiveDemWhiteHouseYears = 0;
+          }
+          flags.lastCountedRuleYear = year;
+        }
+        return game;
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2028) return 0;
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        const demYears = Number(flags.consecutiveDemWhiteHouseYears || 0);
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.45);
+        const fatigueUnlocked = demYears >= 12;
+        if (resolved === 'people') {
+          const baseFavored = 4.0 + 2.5 * intensity;
+          const fatigueDrag = fatigueUnlocked ? clamp((demYears - 10) * 0.65, 0, 5.5) : 0;
+          return round(baseFavored - fatigueDrag, 2);
+        }
+        if (resolved === 'heritage') {
+          if (!fatigueUnlocked) {
+            return round(-(4.2 + 2.0 * intensity), 2);
+          }
+          const hasModerateNominee = isModerateCandidateForTrajectory(ctx.candidate, game);
+          return hasModerateNominee ? round(4.5 + clamp((demYears - 12) * 0.8, 0, 4.0), 2) : -3.5;
+        }
+        return 0;
+      },
+      getCandidateMarginModifier(game, candidate, stateId, ctx = {}) {
+        if (!candidate) return 0;
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        const demYears = Number(flags.consecutiveDemWhiteHouseYears || 0);
+        const party = candidate.party || candidate.partyId;
+        if (party !== 'heritage') return 0;
+        const isMod = isModerateCandidateForTrajectory(candidate, game);
+        if (demYears < 12) {
+          return isMod ? -3.0 : -7.5;
+        }
+        return isMod ? round(6.0 + clamp((demYears - 12) * 0.75, 0, 4.5), 2) : -3.0;
+      },
+    },
+
+    dem_falter_2030s: {
+      id: 'dem_falter_2030s',
+      name: 'Democrats Falter in the 2030s',
+      party: 'people',
+      weight: 20,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'Awful Democratic performances in 2034 and 2036 (only winning if GOP is terrible and Dems get lucky); struggle until the 2040s.',
+      onCycleStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        if (year === 2034 || year === 2036) {
+          const gopFuture = sysState?.gopFutureId;
+          const gopApproval = Number(game?.partyApprovals?.heritage?.approval ?? (game?.player?.baseTemplateId === 'heritage' ? game?.trust : game?.rivalTrust?.heritage) ?? 50);
+          const gopIsTerrible = gopApproval <= 34 || ['gop_shatter', 'gop_fracture'].includes(gopFuture);
+          const luckyBreak = trajectoryUnitHash(`ee-ps7:falter-lucky:${game?.seed || 2028}:${year}`) < 0.25;
+          flags[`falterLuckyRescue_${year}`] = Boolean(gopIsTerrible && luckyBreak);
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          demFalter2030sActive: year >= 2034 && year < 2040,
+          demFalterYear: year,
+        });
+        return game;
+      },
+      onCampaignStart(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_falter_2030s.onCycleStart(game, ctx);
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_falter_2030s.onCycleStart(game, ctx);
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'people') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2034 || year >= 2040) return 0;
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.6);
+        if (year === 2034 || year === 2036) {
+          if (flags[`falterLuckyRescue_${year}`]) return -1.5;
+          return round(-(7.5 + 3.5 * intensity), 2);
+        }
+        return round(-(3.5 + 1.5 * intensity), 2);
+      },
+    },
+
+    dem_dominate: {
+      id: 'dem_dominate',
+      name: 'Democrats Dominate',
+      party: 'people',
+      weight: 5,
+      category: 'trajectory',
+      engineControlled: true,
+      description: 'In 2028, add Hard Hats, Grillers, Working Class Latinos, and Girlypops to the Democratic coalition and hold until at least 2036, after which they begin to leave.',
+      onRoll(game, sysState) {
+        const flags = ensureTrajectoryFlags(sysState);
+        flags.demDominateCoalitionIds = [...DOMINATE_COALITION_FACTION_IDS];
+        flags.demDominateCoalitionAdded = false;
+        flags.demDominateHoldUntilYear = 2036;
+        flags.demDominateErosionStarted = false;
+      },
+      onCampaignStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        if (year >= 2028 && year <= 2036 && !flags.demDominateCoalitionAdded) {
+          transferFactionsAffiliationConserved(game, DOMINATE_COALITION_FACTION_IDS, 'people', { happinessValue: 82 });
+          flags.demDominateCoalitionAdded = true;
+          flags.demDominateCoalitionActive = true;
+          appendTrajectoryNote(game, year, 'EVOLUTION (7th PS): Democrats Dominate — Hard Hats, Grillers, Working Class Latinos, and Girlypops enter the Democratic coalition.');
+        } else if (year >= 2028 && year <= 2036 && flags.demDominateCoalitionAdded) {
+          // Maintain coalition through 2036
+          transferFactionsAffiliationConserved(game, DOMINATE_COALITION_FACTION_IDS, 'people', { happinessValue: 80 });
+          flags.demDominateCoalitionActive = true;
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          demDominateActive: Boolean(flags.demDominateCoalitionActive),
+          demDominateHoldUntilYear: 2036,
+          demDominateErosionStarted: Boolean(flags.demDominateErosionStarted),
+        });
+        return game;
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_dominate.onCampaignStart(game, ctx);
+      },
+      onCycleStart(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        const sysState = ctx?.systemState;
+        const flags = ensureTrajectoryFlags(sysState);
+        if (year > 2036 && flags.demDominateCoalitionAdded) {
+          flags.demDominateErosionStarted = true;
+          const erosionCycleKey = `demDominateEroded_${year}`;
+          if (!flags[erosionCycleKey]) {
+            flags[erosionCycleKey] = true;
+            // After 2036, coalition blocs begin drifting back toward Independent
+            const targetFallbackId = (game.factions || []).some((f) => f && f.id === 'swg_true_centrists')
+              ? 'swg_true_centrists'
+              : 'swg_grillers';
+            if (year >= 2040) {
+              transferFactionsAffiliationConserved(game, DOMINATE_COALITION_FACTION_IDS, 'independent', { happinessValue: 48 });
+              flags.demDominateCoalitionActive = false;
+            } else {
+              shiftStateFactionShareConserved(
+                game,
+                DOMINATE_COALITION_FACTION_IDS,
+                [targetFallbackId],
+                0.25,
+                {
+                  swg_hard_hats: 'people',
+                  swg_grillers: 'people',
+                  swg_working_class_latinos: 'people',
+                  swg_girlypops: 'people',
+                  [targetFallbackId]: 'independent',
+                }
+              );
+            }
+            appendTrajectoryNote(game, year, `EVOLUTION (7th PS): Post-2036 realignment — Hard Hats, Grillers, Working Class Latinos, and Girlypops begin leaving the Democratic coalition.`);
+          }
+        } else if (year >= 2028 && year <= 2036 && flags.demDominateCoalitionAdded) {
+          transferFactionsAffiliationConserved(game, DOMINATE_COALITION_FACTION_IDS, 'people', { happinessValue: 80 });
+        }
+        syncTrajectorySnapshotToEraState(game, {
+          demDominateActive: Boolean(flags.demDominateCoalitionActive),
+          demDominateHoldUntilYear: 2036,
+          demDominateErosionStarted: Boolean(flags.demDominateErosionStarted),
+        });
+        return game;
+      },
+      onPrimaryResolve(game, ctx) {
+        const year = Number(ctx?.year ?? game?.year ?? 2028);
+        if (year >= 2028 && year <= 2036 && ctx?.divergenceActive && !ctx?.systemState?.flags?.demDominateCoalitionAdded) {
+          return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_dominate.onCampaignStart(game, ctx);
+        }
+        return game;
+      },
+      getSupportModifier(game, partyId, stateId, ctx = {}) {
+        const resolved = resolvePartyKeyForTrajectory(game, partyId);
+        if (resolved !== 'people') return 0;
+        const year = Number(ctx.year ?? game?.year ?? 2028);
+        if (year < 2028) return 0;
+        const flags = getTrajectoryStateRef(game)?.flags || {};
+        if (!flags.demDominateCoalitionAdded) return 0;
+        const intensity = Number(ctx.intensity ?? getEvolutionIntensity(game, ctx)?.intensity ?? 0.45);
+        if (year <= 2036) return round(3.8 + 2.4 * intensity, 2);
+        const post2036Cycles = Math.max(1, Math.floor((year - 2036) / 2));
+        return round(-Math.min(4.5, post2036Cycles * 1.2), 2);
+      },
+    },
+  };
+
+  function attachSeventhSystemTrajectoryHandlers() {
+    Object.values(SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS).forEach((entry) => {
+      const partyKey = entry.party === 'people' ? 'people' : 'heritage';
+      register7thSystemFuture(partyKey, entry);
+    });
+  }
+
+  attachSeventhSystemTrajectoryHandlers();
+
+  function evaluateSeventhSystemTrajectories(game, context = {}) {
+    const sysState = getTrajectoryStateRef(game);
+    const engineDef = getPartySystemEngine(7);
+    if (!sysState || !engineDef) {
+      return {
+        supportDelta: 0,
+        candidateMarginDelta: 0,
+        midtermPenaltyDelta: 0,
+        independentFavorabilityDelta: 0,
+        gopFutureId: null,
+        demFutureId: null,
+      };
+    }
+    const partyId = context.partyId || resolvePartyKeyForTrajectory(game, 'player');
+    const stateId = context.stateId || null;
+    const curveSnap = engineDef.computeIntensity(game, context);
+    const evalCtx = { ...context, intensity: curveSnap.intensity, progress: curveSnap.progress, systemState: sysState };
+    const gopEntry = engineDef.getFutureEntry('heritage', sysState.gopFutureId);
+    const demEntry = engineDef.getFutureEntry('people', sysState.demFutureId);
+
+    const invokeVal = (entry, method, ...args) => (
+      entry && entry.engineControlled !== false && typeof entry[method] === 'function'
+        ? Number(entry[method](game, ...args) || 0)
+        : 0
+    );
+
+    return {
+      divergenceActive: curveSnap.divergenceActive,
+      intensity: curveSnap.intensity,
+      gopFutureId: sysState.gopFutureId,
+      demFutureId: sysState.demFutureId,
+      supportDelta: curveSnap.divergenceActive
+        ? round(invokeVal(gopEntry, 'getSupportModifier', partyId, stateId, evalCtx) + invokeVal(demEntry, 'getSupportModifier', partyId, stateId, evalCtx), 2)
+        : 0,
+      candidateMarginDelta: curveSnap.divergenceActive
+        ? round(invokeVal(gopEntry, 'getCandidateMarginModifier', context.candidate, stateId, evalCtx) + invokeVal(demEntry, 'getCandidateMarginModifier', context.candidate, stateId, evalCtx), 2)
+        : 0,
+      midtermPenaltyDelta: curveSnap.divergenceActive
+        ? round(invokeVal(gopEntry, 'getMidtermPenaltyModifier', partyId, evalCtx) + invokeVal(demEntry, 'getMidtermPenaltyModifier', partyId, evalCtx), 2)
+        : 0,
+      independentFavorabilityDelta: curveSnap.divergenceActive
+        ? round(invokeVal(gopEntry, 'getIndependentFavorabilityModifier', partyId, evalCtx) + invokeVal(demEntry, 'getIndependentFavorabilityModifier', partyId, evalCtx), 2)
+        : 0,
+    };
+  }
+
+  function applyNewDemMajorityPrimaryHook(game, primaryState = null) {
+    const sysState = getTrajectoryStateRef(game);
+    if (!sysState || sysState.demFutureId !== 'dem_new_majority') return game;
+    return ensure2028PrimaryContenderForNewDemMajority(game, sysState, primaryState);
+  }
+
+  // ============================================================================
   // 2. GLOBAL STATE INITIALIZATION & SAVE MIGRATION (Section 1.2)
   // ============================================================================
 
@@ -4419,6 +5504,13 @@
     getEvolutionEngineState,
     getEvolutionIntensity,
     isGopEvolutionControlled,
+    // Evolution Engine — 7th Party System Trajectories & Joint Future ([EE-1B-TRAJECTORIES])
+    SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS,
+    DOMINATE_COALITION_FACTION_IDS,
+    attachSeventhSystemTrajectoryHandlers,
+    evaluateSeventhSystemTrajectories,
+    applyNewDemMajorityPrimaryHook,
+    isModerateCandidateForTrajectory,
   };
 
   if (typeof window !== 'undefined') {
