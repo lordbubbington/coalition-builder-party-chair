@@ -90,17 +90,17 @@ function createHarness() {
 }
 
 (async () => {
-  console.log('=== POLITICAL POWER CORE (v1.0.3) UNIT TEST SUITE ===');
+  console.log('=== POLITICAL POWER CORE (v1.1.0) UNIT TEST SUITE ===');
   const { Engine, PC, lsMap } = createHarness();
 
-  // 1. Version 1.0.3 checks
+  // 1. Version 1.1.0 checks
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.strictEqual(pkg.version, '1.0.3', 'package.json version must be 1.0.3');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.0.3', 'Engine SAVE_KEY must be v1.0.3');
-  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.0.3', 'PersistenceCore SAVE_KEY must match v1.0.3');
+  assert.strictEqual(pkg.version, '1.1.0', 'package.json version must be 1.1.0');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.1.0', 'Engine SAVE_KEY must be v1.1.0');
+  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.1.0', 'PersistenceCore SAVE_KEY must match v1.1.0');
   assert.ok(!html.includes('0.19.6.4'), 'index.html must not contain stale 0.19.6.4 cache tags');
-  console.log('  PASS: Version 1.0.3 & SAVE_KEY synced across package.json, index.html, engine.js, persistence-core.js');
+  console.log('  PASS: Version 1.1.0 & SAVE_KEY synced across package.json, index.html, engine.js, persistence-core.js');
 
   // 2. Starting PP by tier
   assert.strictEqual(Engine.MAX_POLITICAL_POWER, 9999);
@@ -109,7 +109,7 @@ function createHarness() {
   assert.strictEqual(Engine.getStartingPoliticalPowerForTier(0), 5);
 
   const gDem = Engine.createGame('people', { seed: 101 });
-  assert.strictEqual(gDem.version, '1.0.3');
+  assert.strictEqual(gDem.version, '1.1.0');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'player'), 500, 'Tier 5 people starts at 500 PP');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'heritage'), 500, 'Tier 5 heritage starts at 500 PP');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'liberty'), 50, 'Tier 1 liberty starts at 50 PP');
@@ -148,7 +148,7 @@ function createHarness() {
   // 4. Save / Load & older-save migration defaults
   Engine.saveGame(Engine.setPoliticalPower(gLib, 245, 'player'));
   const reloaded = Engine.loadGame();
-  assert.ok(reloaded, 'Saved v1.0.3 game loads cleanly');
+  assert.ok(reloaded, 'Saved v1.1.0 game loads cleanly');
   assert.strictEqual(Engine.getPoliticalPower(reloaded, 'player'), 245, 'PP persists through save/load');
 
   // Simulate older v19.3 save lacking politicalPower completely
@@ -160,7 +160,7 @@ function createHarness() {
   lsMap.set('partyChairGame.save.v19.3', JSON.stringify(legacySave));
   const migrated = Engine.loadGame();
   assert.ok(migrated, 'Legacy v19.3 save without politicalPower loads cleanly');
-  assert.strictEqual(migrated.version, '1.0.3');
+  assert.strictEqual(migrated.version, '1.1.0');
   assert.strictEqual(Engine.getPoliticalPower(migrated, 'player'), 500, 'Migrated Tier 5 save defaults safely to 500 PP');
   console.log('  PASS: Save/load persistence and older save migration defaults verified');
 
