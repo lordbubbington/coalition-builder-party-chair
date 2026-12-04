@@ -1733,6 +1733,9 @@
       onCampaignStart(game, ctx) {
         return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_falter_2030s.onCycleStart(game, ctx);
       },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_falter_2030s.onCycleStart(game, ctx);
+      },
       getSupportModifier(game, partyId, stateId, ctx = {}) {
         const resolved = resolvePartyKeyForTrajectory(game, partyId);
         if (resolved !== 'people') return 0;
@@ -1783,6 +1786,9 @@
           demDominateErosionStarted: Boolean(flags.demDominateErosionStarted),
         });
         return game;
+      },
+      onCampaignMonth(game, ctx) {
+        return SEVENTH_SYSTEM_TRAJECTORY_DEFINITIONS.dem_dominate.onCampaignStart(game, ctx);
       },
       onCycleStart(game, ctx) {
         const year = Number(ctx?.year ?? game?.year ?? 2028);
