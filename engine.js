@@ -9145,6 +9145,19 @@ function applyDuvergerDefectionToShares(game, rawShares, stateId, raceKind = 'pr
     const resolved = (!partyKey || partyKey === 'player')
       ? (game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people'))
       : partyKey;
+    if (Array.isArray(options?.exemptParties) && (options.exemptParties.includes(partyKey) || options.exemptParties.includes(resolved))) {
+      defections[partyKey] = {
+        defectionRate: 0,
+        defectedShare: 0,
+        retainedShare: round(share, 2),
+        recipientPartyId: null,
+        threshold: 0,
+        regionalRelief: false,
+        bypassed: true,
+        reason: 'incumbent-seat-immunity',
+      };
+      return;
+    }
     const nearestMajorId = getNearestMajorParty(game, resolved);
     const majorKey = findMajorKey(nearestMajorId);
     const demKey = findMajorKey('people');
@@ -9232,7 +9245,7 @@ function applyDuvergerDefectionToShares(game, rawShares, stateId, raceKind = 'pr
       || game?._electionCloseRaceMarks?.[effectiveRaceKey]
       || isDynamicCloseRace
     );
-    if (isCloseRaceMarked && currentShare > 0) {
+    if (isCloseRaceMarked && !mainRes.bypassed && currentShare > 0) {
       const split = getSpoilerSplitForParty(game, resolved);
       const toDem = round(currentShare * split.demRatio, 2);
       const toRep = round(currentShare * split.repRatio, 2);
@@ -16142,7 +16155,111 @@ function rateMarginForInside(margin, nationalLean = 0, varianceOffset = 0) {
 const rateMarginForCook = rateMarginForCooked;
 const rateMarginForOutlet = rateMarginForSallow;
 
-// REQ-173: Multi-Party Race Rating Evaluation Engine
+// REQ-173 & v1.1.1 [minor-1a]: Multi-Party Race Rating Evaluation Engine (Tier 3/4 + Incumbent Calibrated)
+function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace = {}) {
+  if (!game) return null;
+  const playerBase = game.player?.baseTemplateId || game.player?.id || 'people';
+  const isCustom = Boolean(game.player?.custom);
+  const canon = (rawPid, isIndFlag = false) => {
+    if (isIndFlag || rawPid === 'independent') return 'independent';
+    if (!rawPid) return null;
+    if (rawPid === 'player') {
+      if (isCustom) return 'player';
+      return ['people', 'heritage'].includes(playerBase) ? null : playerBase;
+    }
+    if (isCustom && (rawPid === playerBase || rawPid === game.player?.id)) return 'player';
+    if (['people', 'heritage'].includes(rawPid)) return null;
+    return rawPid;
+  };
+
+  let hit = null;
+  if (kind === 'senate') {
+    const activeClass = Number(game.activeSenateClass || (typeof getSenateClassForYear === 'function' ? getSenateClassForYear(game.year || 2028) : 0) || 0);
+    const senateRaces = game.activeSenateRaces || window.PartyChairData?.VERSION_01_SENATE_RACES || [];
+    const raceObj = senateRaces.find((r) => (r.state || r.stateId) === stateId);
+    const raceClass = Number(raceObj?.senateClass || raceObj?.class || activeClass || 0);
+    const raceParty = canon(raceObj?.party || raceObj?.incumbentParty || raceObj?.caucus, Boolean(raceObj?.isIndependent));
+    if (raceParty) {
+      hit = { partyId: raceParty, name: raceObj?.incumbent || '', isIndependent: raceParty === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+    }
+    if (!hit && Array.isArray(game.sittingMembers)) {
+      const senMembers = game.sittingMembers.filter((m) => m && !m.vacant && m.office === 'senate' && (m.stateId || m.state) === stateId);
+      const exactClass = raceClass ? senMembers.find((m) => Number(m.senateClass || m.class) === raceClass) : null;
+      const candList = exactClass ? [exactClass] : (raceObj ? [] : senMembers);
+      for (const m of candList) {
+        const pid = canon(m.party || m.partyId || m.caucus, Boolean(m.isIndependent || ['Bernie Sanders', 'Angus King'].includes(m.name)));
+        if (pid) {
+          hit = { partyId: pid, name: m.name || '', isIndependent: pid === 'independent' || Boolean(m.isIndependent), isIncumbentSeat: true, seatShareRatio: 1 };
+          break;
+        }
+      }
+    }
+  } else if (kind === 'governor') {
+    const govPid = canon(game.governorships?.[stateId]);
+    if (govPid) {
+      hit = { partyId: govPid, name: '', isIndependent: govPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+    }
+    if (Array.isArray(game.sittingMembers)) {
+      const gm = game.sittingMembers.find((m) => m && !m.vacant && m.office === 'governor' && (m.stateId || m.state) === stateId);
+      const gmPid = gm ? canon(gm.party || gm.partyId || gm.caucus, Boolean(gm.isIndependent)) : null;
+      if (gmPid) {
+        hit = { partyId: gmPid, name: gm.name || '', isIndependent: gmPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+      }
+    }
+  } else if (kind === 'house') {
+    const distId = String(raceKey).split(':')[1] || '';
+    const rep = (game.representatives || []).find((r) => r && (r.districtId === distId || r.district === distId));
+    const repPid = rep ? canon(rep.partyId || rep.party || rep.caucus, Boolean(rep.isIndependent)) : null;
+    if (repPid) {
+      hit = { partyId: repPid, name: rep.name || '', isIndependent: repPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+    } else if (Array.isArray(game.sittingMembers)) {
+      const hm = game.sittingMembers.find((m) => m && !m.vacant && m.office === 'house' && (m.districtId || m.district || m.seat) === distId);
+      const hmPid = hm ? canon(hm.partyId || hm.party || hm.caucus, Boolean(hm.isIndependent)) : null;
+      if (hmPid) {
+        hit = { partyId: hmPid, name: hm.name || '', isIndependent: hmPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+      }
+    }
+  } else if (kind === 'stateLeg' || kind === 'state-leg') {
+    const hRow = game.stateHouseSeatCounts?.[stateId];
+    if (hRow && typeof hRow === 'object') {
+      const entries = Object.entries(hRow).filter(([k, v]) => !['total', 'chamber', 'electoralSystem', 'seatsByParty', 'stvClusters', 'localSeatsByParty', 'listSeatsByParty', 'slateShares'].includes(k) && Number(v || 0) > 0);
+      const tot = Number(hRow.total) || entries.reduce((s, [, v]) => s + Number(v || 0), 0) || 1;
+      let bestPid = null;
+      let bestRatio = 0;
+      entries.forEach(([k, v]) => {
+        const pid = canon(k);
+        if (!pid) return;
+        const ratio = Number(v || 0) / tot;
+        if (ratio > bestRatio) { bestRatio = ratio; bestPid = pid; }
+      });
+      if (bestPid && bestRatio >= 0.15) {
+        hit = { partyId: bestPid, name: '', isIndependent: bestPid === 'independent', isIncumbentSeat: bestRatio >= 0.35, seatShareRatio: bestRatio };
+      }
+    }
+  } else if (kind === 'presidential') {
+    const presPid = canon(game.presidency?.partyId || game.governingParty);
+    if (presPid) {
+      hit = { partyId: presPid, name: game.presidency?.president || '', isIndependent: presPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+    }
+  }
+
+  // Fallback check on primaryResults candidate flags (e.g., if a 3rd-party nominee explicitly carries isIncumbent)
+  const candIncParties = new Set();
+  Object.entries(resultsByRace || {}).forEach(([k, c]) => {
+    if (!c || !k.startsWith(`${raceKey}:`)) return;
+    if (c.isIncumbent || c.incumbent) {
+      const pRaw = k.slice(raceKey.length + 1);
+      const cp = canon(pRaw);
+      if (cp) candIncParties.add(cp);
+    }
+  });
+  if (!hit && candIncParties.size > 0) {
+    const firstPid = Array.from(candIncParties)[0];
+    hit = { partyId: firstPid, name: '', isIndependent: firstPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
+  }
+  return { primary: hit, candidateIncumbents: candIncParties };
+}
+
 function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
   const parts = raceKey.split(':');
   const kind = parts[0];
@@ -16159,6 +16276,9 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
   const sittingInd = (game?.sittingMembers || []).find((m) => (m.office === kind && (m.state === stateId || m.seat === stateId) && (m.party === 'independent' || m.isIndependent || ['Bernie Sanders', 'Angus King'].includes(m.name))));
 
   const resultsByRace = Object.fromEntries((game?.primaryResults || []).map((result) => [`${result.raceId}:${result.partyId}`, result]));
+  const incDetect = detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace);
+  const incPrimary = incDetect?.primary || null;
+  const incCandSet = incDetect?.candidateIncumbents || new Set();
 
   const candidateParties = [
     { id: 'liberty', code: 'LIB', align: -1 },
@@ -16172,22 +16292,120 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
     candidateParties.push({ id: 'player', code: customCode, align: (game.player.baseTemplateId === 'heritage' ? -1 : 1) });
   }
 
+  // Compute live pre-defection and post-defection state support first so baseShare calibration respects Tier 3/4 and incumbency.
+  // Before primaries resolve (or for parties with ballot access / incumbent seat / Tier 3+), project contenders without a 90% pre-primary no-nominee slash.
+  const stFullObj = STATES.find((s) => s.id === stateId);
+  const liveMap = {};
+  let livePost = {};
+  if (stFullObj && stateId !== 'DC' && typeof supportByState === 'function') {
+    const rawLivePenalized = supportByState(game, stFullObj, { raceId: raceKey });
+    const rawLiveUnpenalized = supportByState(game, stFullObj, { raceId: raceKey, skipNoCandidatePenalty: true });
+    const mapSupportScores = (rawObj) => {
+      const out = {};
+      Object.entries(rawObj || {}).forEach(([k, v]) => {
+        const ck = (k === 'player' && !game?.player?.custom) ? (game?.player?.baseTemplateId || 'people') : k;
+        out[ck] = Number(v || 0);
+      });
+      return out;
+    };
+    const penMap = mapSupportScores(rawLivePenalized);
+    const unpenMap = mapSupportScores(rawLiveUnpenalized);
+    Object.keys(unpenMap).forEach((ck) => {
+      if (['people', 'heritage', 'independent'].includes(ck)) {
+        liveMap[ck] = unpenMap[ck];
+        return;
+      }
+      const pTier = getPartyInstitutionalTier(game, ck);
+      const isIncCand = Boolean((incPrimary?.partyId === ck && incPrimary?.isIncumbentSeat) || incCandSet.has(ck));
+      const hasAccess = hasBallotAccess(game, ck, raceKey) || (ck === playerPartyId && hasBallotAccess(game, 'player', raceKey));
+      const useUnpenalized = isIncCand || (!game?.primariesResolved && (hasAccess || pTier >= 3)) || Boolean(penMap[ck] && unpenMap[ck] && penMap[ck] >= unpenMap[ck] * 0.5);
+      liveMap[ck] = useUnpenalized ? unpenMap[ck] : (unpenMap[ck] * 0.10);
+    });
+    // Renormalize liveMap shares to 100% if any non-major party was un-penalized for forecasting
+    const liveSum = Object.values(liveMap).reduce((s, v) => s + Math.max(0, Number(v || 0)), 0);
+    if (liveSum > 0 && Math.abs(liveSum - 100) > 0.5) {
+      Object.keys(liveMap).forEach((k) => { liveMap[k] = round((Math.max(0, liveMap[k]) / liveSum) * 100, 2); });
+    }
+    if (!['people', 'heritage'].includes(playerPartyId)) {
+      const liveFund = game?.candidateFunding?.[raceKey];
+      if (liveFund?.allocated) {
+        const liveLift = computeFundingPollingLift(liveFund.allocated, getRaceVoterCount(game, raceKey));
+        liveMap[playerPartyId] = clamp(Number(liveMap[playerPartyId] || 0) + liveLift, 0, 95);
+      }
+    }
+    const exemptIncParties = [
+      ...(incPrimary?.isIncumbentSeat && incPrimary?.partyId ? [incPrimary.partyId] : []),
+      ...Array.from(incCandSet || []),
+    ];
+    const stSysEval = getStateElectoralSystem(game, stateId, kind);
+    livePost = (stSysEval.effectiveSystem === 'plurality' && typeof applyDuvergerDefectionToShares === 'function')
+      ? { ...(applyDuvergerDefectionToShares(game, liveMap, stateId, kind, { raceKey, exemptParties: exemptIncParties })?.shares || liveMap) }
+      : { ...liveMap };
+  }
+
+  const indPctTotal = totalPartisans > 0 ? ((stAff.independent || 0) / totalPartisans) * 100 : 0;
+  const thirdPartyMeta = {};
   const shares = {};
   let thirdPartyTotal = 0;
 
-  candidateParties.forEach(({ id, code }) => {
-    let baseShare = totalPartisans > 0 ? ((stAff[id] || 0) / totalPartisans) * 100 : 0;
+  candidateParties.forEach(({ id }) => {
+    const regPct = totalPartisans > 0 ? ((stAff[id] || 0) / totalPartisans) * 100 : 0;
+    const partyTier = id === 'independent' ? 3 : getPartyInstitutionalTier(game, id);
+    const isIncSeat = Boolean((incPrimary?.partyId === id && incPrimary?.isIncumbentSeat) || incCandSet.has(id));
+    const stateLegSeatShare = (kind === 'stateLeg' || kind === 'state-leg') && incPrimary?.partyId === id
+      ? Number(incPrimary.seatShareRatio || 0)
+      : 0;
+    thirdPartyMeta[id] = { partyTier, isIncSeat, stateLegSeatShare };
+
+    let baseShare = regPct;
+    const livePreVal = Number(liveMap[id] || 0);
+
     if (id === 'independent') {
       if (sittingInd) {
         baseShare = sittingInd.name === 'Bernie Sanders' ? 62.0 : sittingInd.name === 'Angus King' ? 54.0 : 48.0;
+      } else if (isIncSeat) {
+        baseShare = 48.0;
       } else {
-        baseShare = Math.min(3.5, baseShare * 0.12);
+        baseShare = Math.min(3.5, regPct * 0.12);
+      }
+    } else {
+      // Calibrate Tier 3, Tier 4, and 3rd-party incumbent seat baselines so forecasters match genuine competitiveness
+      const tierIndFactor = partyTier >= 4
+        ? clamp(0.18 + (regPct / 120), 0.18, 0.42)
+        : partyTier === 3
+          ? clamp(0.10 + (regPct / 140), 0.10, 0.30)
+          : clamp(regPct / 180, 0.02, 0.12);
+      const tierRegWithInd = regPct + (indPctTotal * tierIndFactor);
+      if (partyTier >= 4) {
+        const tierLift = (livePreVal >= 8 || regPct >= 6 || isIncSeat) ? 3.5 : 0;
+        baseShare = Math.max(tierRegWithInd, livePreVal * 0.95) + tierLift;
+      } else if (partyTier === 3) {
+        const tierLift = (livePreVal >= 8 || regPct >= 6 || isIncSeat) ? 2.0 : 0;
+        baseShare = Math.max(tierRegWithInd, livePreVal * 0.85) + tierLift;
+      } else {
+        baseShare = Math.max(regPct, (tierRegWithInd * 0.65) + (regPct * 0.35));
+      }
+
+      if (stateLegSeatShare > 0) {
+        baseShare += Math.min(14.0, stateLegSeatShare * 18.0);
+      }
+
+      if (isIncSeat) {
+        const incBoost = (kind === 'house' ? 11.5 : 9.5) + (partyTier >= 3 ? 2.0 : 0);
+        const incFloor = 28.0 + (partyTier >= 3 ? 4.0 : 0);
+        baseShare = Math.max(baseShare + incBoost, livePreVal + incBoost, incFloor);
+        baseShare = Math.min(baseShare, 72.0);
+        // Incumbent 3rd-party seat holders do not suffer strategic spoiler abandonment in their own defended seat
+        livePost[id] = Math.max(Number(livePost[id] || 0), Math.min(72.0, Math.max(livePreVal + incBoost, incFloor)));
       }
     }
 
-    const cand = resultsByRace[`${raceKey}:${id}`] || (id === 'player' && resultsByRace[`${raceKey}:${game.player?.id}`]);
+    const cand = resultsByRace[`${raceKey}:${id}`] || (id === playerPartyId && resultsByRace[`${raceKey}:player`]) || (id === 'player' && resultsByRace[`${raceKey}:${game.player?.id}`]);
     if (cand) {
       baseShare += ((cand.quality || 5.5) - 5.5) * 1.5;
+      if (typeof computeCandidatePopularityPersuasion === 'function') {
+        baseShare += computeCandidatePopularityPersuasion(cand) * 0.8;
+      }
     }
 
     if (id === playerPartyId || (id === 'player' && game?.player?.custom)) {
@@ -16231,33 +16449,35 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
     }
   }
 
-  // Blend ~50% live polling (including 3rd parties and Duverger/Reverse-Duverger) into forecaster shares
-  const stFullObj = STATES.find((s) => s.id === stateId);
+  // Blend live polling into forecaster shares (weighted higher for Tier 3, Tier 4, and 3rd-party incumbents)
   if (stFullObj && stateId !== 'DC' && typeof supportByState === 'function') {
-    const rawLive = supportByState(game, stFullObj, { raceId: raceKey });
-    const liveMap = {};
-    Object.entries(rawLive || {}).forEach(([k, v]) => {
-      const ck = (k === 'player' && !game?.player?.custom) ? (game?.player?.baseTemplateId || 'people') : k;
-      liveMap[ck] = Number(v || 0);
-    });
-    if (!['people', 'heritage'].includes(playerPartyId)) {
-      const liveFund = game?.candidateFunding?.[raceKey];
-      if (liveFund?.allocated) {
-        const liveLift = computeFundingPollingLift(liveFund.allocated, getRaceVoterCount(game, raceKey));
-        liveMap[playerPartyId] = clamp(Number(liveMap[playerPartyId] || 0) + liveLift, 0, 95);
+    candidateParties.forEach(({ id }) => {
+      if (id === 'independent' && (sittingInd || thirdPartyMeta[id]?.isIncSeat)) return;
+      const liveVal = livePost[id];
+      if (!Number.isFinite(Number(liveVal))) return;
+      const meta = thirdPartyMeta[id] || { partyTier: 1, isIncSeat: false };
+      const livePreValForFloor = Number(liveMap[id] || 0);
+      let effectiveLiveVal = Number(liveVal);
+      if (!meta.isIncSeat && livePreValForFloor >= 12.0) {
+        if (meta.partyTier >= 4) effectiveLiveVal = Math.max(effectiveLiveVal, livePreValForFloor * 0.78);
+        else if (meta.partyTier === 3) effectiveLiveVal = Math.max(effectiveLiveVal, livePreValForFloor * 0.62);
       }
-    }
-    const stSysEval = getStateElectoralSystem(game, stateId, kind);
-    const livePost = (stSysEval.effectiveSystem === 'plurality' && typeof applyDuvergerDefectionToShares === 'function')
-      ? (applyDuvergerDefectionToShares(game, liveMap, stateId, kind, { raceKey })?.shares || liveMap)
-      : liveMap;
-    ['people', 'heritage', ...candidateParties.map((p) => p.id)].forEach((pid) => {
-      if (pid === 'independent' && sittingInd) return;
-      const liveVal = livePost[pid];
-      if (Number.isFinite(Number(liveVal))) {
-        shares[pid] = round((Number(shares[pid] || 0) * 0.50) + (Number(liveVal) * 0.50), 1);
-      }
+      let liveWeight = 0.50;
+      if (meta.isIncSeat || meta.partyTier >= 4) liveWeight = 0.80;
+      else if (meta.partyTier === 3) liveWeight = 0.70;
+      const blended = (Number(shares[id] || 0) * (1 - liveWeight)) + (effectiveLiveVal * liveWeight);
+      shares[id] = round(meta.isIncSeat ? Math.max(blended, Number(shares[id] || 0) * 0.90) : blended, 1);
     });
+
+    const postThirdTotal = clamp(candidateParties.reduce((s, p) => s + Math.max(0, Number(shares[p.id] || 0)), 0), 0, 88);
+    const livePeople = Number.isFinite(Number(livePost.people)) ? Number(livePost.people) : shares.people;
+    const liveHeritage = Number.isFinite(Number(livePost.heritage)) ? Number(livePost.heritage) : shares.heritage;
+    const rawMajP = (Number(shares.people || 0) * 0.50) + (livePeople * 0.50);
+    const rawMajH = (Number(shares.heritage || 0) * 0.50) + (liveHeritage * 0.50);
+    const rawMajSum = Math.max(1, rawMajP + rawMajH);
+    const remMajPool = Math.max(12, 100 - postThirdTotal);
+    shares.people = clamp(round((rawMajP / rawMajSum) * remMajPool, 1), 0.5, 99.5);
+    shares.heritage = clamp(round((rawMajH / rawMajSum) * remMajPool, 1), 0.5, 99.5);
   }
 
   const contenders = [
@@ -16280,47 +16500,54 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
 
   let sal, ck, ins;
   if (!leader.isThird) {
-    // When a 3rd party exceeds 10% in the race, rate using true multi-party signed leadMargin instead of raw 2-party netMargin
+    // When a 3rd party exceeds 10% in the race, rate using true multi-party signed leadMargin instead of raw 2-party netMargin.
+    // Avoid applying 2-party Dem-vs-GOP natLean wind against a 3rd-party runner-up.
     const signedMultiMargin = leader.party === 'people' ? leadMargin : -leadMargin;
     const effectiveMargin = isMultiPartyRace ? signedMultiMargin : netMargin;
+    const effectiveNatLean = runnerUp.isThird ? 0 : natLean;
     sal = rateMarginForSallow(effectiveMargin, v1);
-    ck = rateMarginForCooked(effectiveMargin, natLean, v2);
-    ins = rateMarginForInside(effectiveMargin, natLean, v3);
+    ck = rateMarginForCooked(effectiveMargin, effectiveNatLean, v2);
+    ins = rateMarginForInside(effectiveMargin, effectiveNatLean, v3);
   } else {
     const code = leader.code;
     const alignSign = leader.align;
+    const multiContenderCount = contenders.filter((c) => c.share >= 8.0).length;
+    const multiScale = multiContenderCount >= 3 ? 1.25 : 1.0;
+    const scaledLead = leadMargin * multiScale;
+    const boundedNatNudge = clamp(natLean * 0.08 * alignSign, -1.5, 1.5);
 
-    const m1 = leadMargin + v1;
+    const m1 = scaledLead + v1;
     if (m1 < 1.0) sal = 'Toss-Up';
     else if (m1 < 2.5) sal = `Tilt ${code}`;
-    else if (m1 < 6.0) sal = `Lean ${code}`;
-    else if (m1 < 16.0) sal = `Likely ${code}`;
+    else if (m1 < 5.5) sal = `Lean ${code}`;
+    else if (m1 < 12.5) sal = `Likely ${code}`;
     else sal = `Solid ${code}`;
 
-    const m2 = leadMargin * 0.70 + (natLean * 0.30 * alignSign) + v2;
+    const m2 = scaledLead * 0.85 + boundedNatNudge + v2;
     if (m2 < 1.2) ck = 'Toss-Up';
     else if (m2 < 2.8) ck = `Tilt ${code}`;
-    else if (m2 < 6.5) ck = `Lean ${code}`;
-    else if (m2 < 13.0) ck = `Likely ${code}`;
+    else if (m2 < 6.0) ck = `Lean ${code}`;
+    else if (m2 < 12.0) ck = `Likely ${code}`;
     else ck = `Solid ${code}`;
 
-    const m3 = leadMargin * 0.85 + (natLean * 0.15 * alignSign) + v3;
+    const m3 = scaledLead * 0.92 + (boundedNatNudge * 0.7) + v3;
     if (m3 < 1.5) ins = 'Toss-Up';
     else if (m3 < 3.0) ins = `Tilt ${code}`;
-    else if (m3 < 7.0) ins = `Lean ${code}`;
-    else if (m3 < 14.0) ins = `Likely ${code}`;
+    else if (m3 < 6.5) ins = `Lean ${code}`;
+    else if (m3 < 12.5) ins = `Likely ${code}`;
     else ins = `Solid ${code}`;
 
-    // Forecaster caution for lower-tier parties: Tier 0-1 refuse Likely/Safe (cap at Lean); Tier 2 refuse Safe (cap at Likely)
+    // Forecaster caution only for lower-tier non-incumbents: Tier 0-1 cap at Lean (unless holding incumbent seat -> Likely); Tier 2 cap at Likely; Tier 3 & Tier 4 uncapped!
     if (leader.party !== 'independent') {
       const leaderTier = getPartyInstitutionalTier(game, leader.party);
+      const leaderIsIncumbent = Boolean(thirdPartyMeta[leader.party]?.isIncSeat);
       const capForTier = (rating) => {
         if (!rating || rating === 'Toss-Up') return rating;
-        if (leaderTier <= 1) {
+        if (leaderTier <= 1 && !leaderIsIncumbent) {
           if (rating.startsWith('Solid ') || rating.startsWith('Safe ') || rating.startsWith('Very Likely ') || rating.startsWith('Likely ') || rating.startsWith('Favored ')) {
             return `Lean ${code}`;
           }
-        } else if (leaderTier === 2) {
+        } else if (leaderTier === 2 || (leaderTier <= 1 && leaderIsIncumbent)) {
           if (rating.startsWith('Solid ') || rating.startsWith('Safe ')) {
             return `Likely ${code}`;
           }
@@ -16336,10 +16563,11 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
   let con = consensusRating(sal, ck, ins);
   if (leader.isThird && leader.party !== 'independent') {
     const leaderTier = getPartyInstitutionalTier(game, leader.party);
+    const leaderIsIncumbent = Boolean(thirdPartyMeta[leader.party]?.isIncSeat);
     const code = leader.code;
-    if (leaderTier <= 1 && (con.startsWith('Solid ') || con.startsWith('Safe ') || con.startsWith('Very Likely ') || con.startsWith('Likely ') || con.startsWith('Favored '))) {
+    if (leaderTier <= 1 && !leaderIsIncumbent && (con.startsWith('Solid ') || con.startsWith('Safe ') || con.startsWith('Very Likely ') || con.startsWith('Likely ') || con.startsWith('Favored '))) {
       con = `Lean ${code}`;
-    } else if (leaderTier === 2 && (con.startsWith('Solid ') || con.startsWith('Safe '))) {
+    } else if ((leaderTier === 2 || (leaderTier <= 1 && leaderIsIncumbent)) && (con.startsWith('Solid ') || con.startsWith('Safe '))) {
       con = `Likely ${code}`;
     }
   }
@@ -16386,7 +16614,10 @@ function buildForecasters(game, options = {}) {
       + ':' + (game?.candidateFunding?.[`presidential:${stId}`]?.allocated || 0)
     );
     const adSig = raceKey ? (camp.raceAdModifiers?.[raceKey] || 0) : 0;
-    return `${stId}:${camp.airwavesSpendByState?.[stId] || 0}:${camp.fieldOfficesByState?.[stId] || 0}:${camp.deploymentBoosts?.[stId] || 0}:${camp.generalPersuasionStateBoosts?.[stId] || 0}:${camp.actionStateEffects?.[stId] || 0}:${game?.stateRegistrationBoosts?.[stId] || 0}:${natLean}:${camp.month || camp.week || 0}:${camp.waveMomentum || 0}:${cfSig}:${adSig}`;
+    const tierSig = game?.partyTiers ? `${game.partyTiers.liberty ?? ''}:${game.partyTiers.green ?? ''}:${game.partyTiers.constitution ?? ''}:${game.partyTiers.socialist ?? ''}:${game.partyTiers.player ?? ''}` : '';
+    const pollSig = raceKey && game?.commissionedPolls?.[raceKey] ? String(game.commissionedPolls[raceKey].sampledMargin ?? game.commissionedPolls[raceKey].margin ?? '') : '';
+    const incSig = `${game?.governorships?.[stId] || ''}:${(game?.sittingMembers || []).length}:${(game?.representatives || []).length}:${(game?.partySwitchLog || []).length}`;
+    return `${stId}:${camp.airwavesSpendByState?.[stId] || 0}:${camp.fieldOfficesByState?.[stId] || 0}:${camp.deploymentBoosts?.[stId] || 0}:${camp.generalPersuasionStateBoosts?.[stId] || 0}:${camp.actionStateEffects?.[stId] || 0}:${game?.stateRegistrationBoosts?.[stId] || 0}:${natLean}:${camp.month || camp.week || 0}:${camp.waveMomentum || 0}:${cfSig}:${adSig}:${tierSig}:${pollSig}:${incSig}`;
   };
 
   if (!game._forecastCache) game._forecastCache = {};
@@ -16409,7 +16640,7 @@ function buildForecasters(game, options = {}) {
     }
     allStates.forEach((st) => {
       const key = `presidential:${st.id}`;
-      const cacheKey = getStKey(st.id);
+      const cacheKey = getStKey(st.id, key);
       const cached = game._forecastCache[key];
       let margin, evalResult;
       if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -16432,7 +16663,7 @@ function buildForecasters(game, options = {}) {
   const senateRaces = game?.activeSenateRaces || window.PartyChairData.VERSION_01_SENATE_RACES || [];
   senateRaces.forEach((race) => {
     const key = `senate:${race.state}`;
-    const cacheKey = getStKey(race.state);
+    const cacheKey = getStKey(race.state, key);
     const cached = game._forecastCache[key];
     let margin, evalResult;
     if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -16453,7 +16684,7 @@ function buildForecasters(game, options = {}) {
   STATES.forEach((st) => {
     const key = `senate:${st.id}`;
     if (!sallow[key]) {
-      const cacheKey = getStKey(st.id);
+      const cacheKey = getStKey(st.id, key);
       const cached = game._forecastCache[key];
       let margin, evalResult;
       if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -16476,7 +16707,7 @@ function buildForecasters(game, options = {}) {
   const govStates = game?.activeGubernatorialStates || window.PartyChairData.VERSION_01_GUBERNATORIAL_ELECTIONS || [];
   govStates.forEach((stateId) => {
     const key = `governor:${stateId}`;
-    const cacheKey = getStKey(stateId);
+    const cacheKey = getStKey(stateId, key);
     const cached = game._forecastCache[key];
     let margin, evalResult;
     if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -16513,7 +16744,7 @@ function buildForecasters(game, options = {}) {
     legislativeDistricts(game).forEach((district) => {
       const key = `house:${district.id}`;
       const stId = district.id.split('-')[0];
-      const cacheKey = getStKey(stId);
+      const cacheKey = getStKey(stId, key);
       const cached = game._forecastCache[key];
       let margin, evalResult;
       if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -16553,7 +16784,7 @@ function buildForecasters(game, options = {}) {
   // 5. REQ-182: State Legislature Control Projections (all 50 states) across all 5 models
   STATES.forEach((st) => {
     const key = `stateLeg:${st.id}`;
-    const cacheKey = getStKey(st.id);
+    const cacheKey = getStKey(st.id, key);
     const cached = game._forecastCache[key];
     let margin, evalResult;
     if (!options.forceAll && cached && cached.cacheKey === cacheKey) {
@@ -25467,6 +25698,9 @@ function takeActionInternal(game, actionId, payload = {}) {
     const nextTier = clamp(prevTier + delta, bonusFloor, 5);
 
     if (isMajor) {
+      if (delta <= 0) {
+        return { ...game, lastNote: 'Major parties automatically field full 5/5 slates across all on-cycle chambers.' };
+      }
       // Major parties automatically hold Tier 5 at $0 cost; coattail surge available without organizing action pool gating
       const surgeKey = `${stateId}:${isHouse ? 'house' : (stateId === 'NE' ? 'unicameral' : 'senate')}`;
       if (game.majorSlateSurges?.[surgeKey]) {
@@ -30082,6 +30316,7 @@ window.PartyChairEngine = {
   applyCampaignEventChoice,
   assembleNationalHouseMap,
   buildForecasters,
+  detectRaceThirdPartyIncumbent,
   calculateAccurateRaceSnapshot,
   getIncumbentForClaimedSeat,
   enrichCandidateForV07,

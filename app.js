@@ -361,6 +361,134 @@ const ACTION_STATE_SELECT_IDS = new Set([
   'bill-endorser', 'bill-choice', 'step4-recruit-race', 'commission-race-select',
 ]);
 let bicameralChamberFilter = 'all';
+let selectedSlateMapState = 'PA';
+
+// v1.1.1 / [minor-1a]: 6 distinct sequential color gradients for State Legislature Slates interactive map
+const STATE_SLATE_GRADIENTS = [
+  { tier: 0, id: 'slate-grad-0', label: 'Uncontested (0)', rangeLabel: '0 slates', startColor: '#1e293b', endColor: '#0f172a', swatch: '#1e293b' },
+  { tier: 1, id: 'slate-grad-1', label: 'Level 1 · Token Foothold', rangeLabel: '1 (1–2 All)', startColor: '#2563eb', endColor: '#1e3a8a', swatch: '#1d4ed8' },
+  { tier: 2, id: 'slate-grad-2', label: 'Level 2 · Targeted', rangeLabel: '2 (3–4 All)', startColor: '#14b8a6', endColor: '#0f766e', swatch: '#0d9488' },
+  { tier: 3, id: 'slate-grad-3', label: 'Level 3 · Competitive', rangeLabel: '3 (5–6 All)', startColor: '#22c55e', endColor: '#15803d', swatch: '#16a34a' },
+  { tier: 4, id: 'slate-grad-4', label: 'Level 4 · Broad Slate', rangeLabel: '4 (7–8 All)', startColor: '#f59e0b', endColor: '#b45309', swatch: '#d97706' },
+  { tier: 5, id: 'slate-grad-5', label: 'Level 5 · Full Slate', rangeLabel: '5 (9–10 All)', startColor: '#fde047', endColor: '#ca8a04', swatch: '#eab308' },
+];
+
+function computeSlateMapStateInfo(g, stateObj, filterMode = 'all', chambersByKey = null, isMajorFlag = false, yearOverride = null) {
+  const sid = typeof stateObj === 'string' ? stateObj : (stateObj?.id || 'PA');
+  const yr = Number(yearOverride || g?.year || 2028);
+  let chMap = chambersByKey;
+  if (!chMap) {
+    const list = window.PartyChairData?.getBicameralChambersForYear ? window.PartyChairData.getBicameralChambersForYear(yr) : [];
+    chMap = new Map(list.map((c) => [`${c.stateId}:${c.chamber}`, c]));
+  }
+  const houseCh = chMap.get(`${sid}:house`) || null;
+  const senateCh = chMap.get(`${sid}:senate`) || chMap.get(`${sid}:unicameral`) || null;
+  const hTier = isMajorFlag ? 5 : Math.max(0, Math.min(5, Number(g?.contestedStateHouseSlates?.[sid] || 0)));
+  const sTier = isMajorFlag ? 5 : Math.max(0, Math.min(5, Number(g?.contestedStateSenateSlates?.[sid] || 0)));
+  const bonusH = isMajorFlag ? 0 : Math.max(0, Math.min(5, Number(g?.bonusStateHouseSlates?.[sid] || 0)));
+  const bonusS = isMajorFlag ? 0 : Math.max(0, Math.min(5, Number(g?.bonusStateSenateSlates?.[sid] || 0)));
+
+  let isOffCycle = false;
+  let level = 0;
+  let displayVal = 0;
+  let maxVal = 5;
+
+  if (filterMode === 'house') {
+    isOffCycle = !houseCh || !houseCh.isOnCycle;
+    level = isOffCycle ? 0 : hTier;
+    displayVal = isOffCycle ? 0 : hTier;
+    maxVal = 5;
+  } else if (filterMode === 'senate') {
+    isOffCycle = !senateCh || !senateCh.isOnCycle;
+    level = isOffCycle ? 0 : sTier;
+    displayVal = isOffCycle ? 0 : sTier;
+    maxVal = 5;
+  } else {
+    const hOn = Boolean(houseCh?.isOnCycle);
+    const sOn = Boolean(senateCh?.isOnCycle);
+    const activeCount = (hOn ? 1 : 0) + (sOn ? 1 : 0);
+    if (activeCount === 0) {
+      isOffCycle = true;
+      level = 0;
+      displayVal = 0;
+      maxVal = 0;
+    } else if (activeCount === 1) {
+      const onlyTier = sOn && !hOn ? sTier : hTier;
+      level = onlyTier;
+      displayVal = onlyTier;
+      maxVal = 5;
+    } else {
+      const totalSum = hTier + sTier;
+      displayVal = totalSum;
+      maxVal = 10;
+      level = totalSum <= 0 ? 0 : totalSum <= 2 ? 1 : totalSum <= 4 ? 2 : totalSum <= 6 ? 3 : totalSum <= 8 ? 4 : 5;
+    }
+  }
+
+  const grad = STATE_SLATE_GRADIENTS[Math.max(0, Math.min(5, level))] || STATE_SLATE_GRADIENTS[0];
+  return {
+    stateId: sid,
+    name: stateObj?.name || STATES.find((s) => s.id === sid)?.name || sid,
+    isOffCycle,
+    level,
+    displayVal,
+    maxVal,
+    hTier,
+    sTier,
+    bonusH,
+    bonusS,
+    houseCh,
+    senateCh,
+    gradient: grad,
+  };
+}
+
+function resolveStateSlateClickTarget(g, stateId, filterMode = 'all', delta = 1) {
+  const sid = String(stateId || '').toUpperCase();
+  const yr = Number(g?.year || 2028);
+  const allChambers = window.PartyChairData?.getBicameralChambersForYear ? window.PartyChairData.getBicameralChambersForYear(yr) : [];
+  const houseCh = allChambers.find((c) => c.stateId === sid && c.chamber === 'house') || null;
+  const senateCh = allChambers.find((c) => c.stateId === sid && (c.chamber === 'senate' || c.chamber === 'unicameral')) || null;
+
+  if (filterMode === 'house') {
+    return { chamber: 'house', delta };
+  }
+  if (filterMode === 'senate') {
+    return { chamber: sid === 'NE' ? 'unicameral' : 'senate', delta };
+  }
+
+  const onCycle = [houseCh, senateCh].filter((c) => c && c.isOnCycle);
+  if (onCycle.length === 0) {
+    return { chamber: houseCh ? 'house' : (sid === 'NE' ? 'unicameral' : 'senate'), delta };
+  }
+  if (onCycle.length === 1) {
+    return { chamber: onCycle[0].chamber, delta };
+  }
+
+  const isMajorFlag = V07 ? V07.isMajorParty(g, 'player') : ['people', 'heritage'].includes(g?.player?.baseTemplateId);
+  if (isMajorFlag) {
+    return { chamber: 'house', delta };
+  }
+
+  const hTier = Math.max(0, Math.min(5, Number(g?.contestedStateHouseSlates?.[sid] || 0)));
+  const sTier = Math.max(0, Math.min(5, Number(g?.contestedStateSenateSlates?.[sid] || 0)));
+  const hBonus = Math.max(0, Math.min(5, Number(g?.bonusStateHouseSlates?.[sid] || 0)));
+  const sBonus = Math.max(0, Math.min(5, Number(g?.bonusStateSenateSlates?.[sid] || 0)));
+
+  if (delta > 0) {
+    if (hTier < 5 && (hTier <= sTier || sTier >= 5)) return { chamber: 'house', delta };
+    if (sTier < 5) return { chamber: senateCh.chamber, delta };
+    return { chamber: 'house', delta };
+  }
+
+  if (sTier > sBonus && (sTier >= hTier || hTier <= hBonus)) {
+    return { chamber: senateCh.chamber, delta };
+  }
+  if (hTier > hBonus) {
+    return { chamber: 'house', delta };
+  }
+  return { chamber: 'house', delta };
+}
 const actionStateSelections = {};
 function isPersistedActionSelect(selectId) {
   if (!selectId) return false;
@@ -2704,84 +2832,140 @@ function step2PrioritiesMarkup() {
 function step4StateLegMarkup() {
   const identity = playerIdentity();
   const isMajor = (V07 ? V07.isMajorParty(game, 'player') : ['people', 'heritage'].includes(identity));
-  const contestedStates = game.contestedStateSlates || game.stateLegislativeSlates || [];
-  const stateSeatTotal = window.PartyChairData.VERSION_05_STATE_HOUSE_SEATS?.totalSeats || 7386;
   const currentPp = window.PartyChairEngine?.getPoliticalPower
     ? window.PartyChairEngine.getPoliticalPower(game)
     : Number(game.politicalPower ?? 50);
   const contestSlatesPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.contestSlates ?? 10;
 
-  if (isMajor) {
-    return `
-      <section class="panel section-panel">
-        <div class="section-heading">
-          <div>
-            <div class="eyebrow">Step 4 of 5 · The Recruitment Phase</div>
-            <h2>State Legislative Slate Contestation</h2>
-          </div>
-          <span class="v14-slate-status v14-slate-contested">Automatic Major Party Slates (98/98 Chambers)</span>
-        </div>
-        <p class="map-summary" style="margin-bottom:16px">
-          As a major national party (<b>${safe(game.player?.name)}</b>), your state party committees and county apparatus automatically field full candidate slates across all 98 state legislative chambers nationwide without requiring committee treasury expenditures or direct leadership action.
-        </p>
-        <div class="v14-slate-card">
-          <h3 style="color:var(--gold);margin:0 0 8px 0;font-size:18px">Nationwide Chamber Presence: 100% Contested</h3>
-          <p style="margin:0 0 12px 0;font-size:13.5px;color:var(--text-muted)">
-            All 50 states are actively contested on Election Night. Statewide legislative seats and chamber control will resolve organically via district partisan lean, candidate recruitment quality, and the piecewise bell-curve seat engine.
-          </p>
-          <div style="display:flex;gap:16px;flex-wrap:wrap">
-            <div><small style="color:var(--muted)">Contested Chambers</small><b style="display:block;font-size:18px;color:#84db9f">98 / 98</b></div>
-            <div><small style="color:var(--muted)">Contested States</small><b style="display:block;font-size:18px;color:#84db9f">50 / 50</b></div>
-            <div><small style="color:var(--muted)">Legislative Ratio</small><b style="display:block;font-size:18px;color:var(--gold)">Universal Allocation</b></div>
-          </div>
-        </div>
-      </section>
-    `;
-  }
-
-  // Bicameral 99-Chamber State Legislative Contestation UI (v0.16.9)
+  // Interactive US Map UI for State Legislative Slate Contestation (6 color gradients, left-click add / right-click remove)
   const year = game.year || 2028;
   const allChambers = window.PartyChairData?.getBicameralChambersForYear
     ? window.PartyChairData.getBicameralChambersForYear(year)
     : [];
   const houseChambers = allChambers.filter((c) => c.chamber === 'house');
   const senateChambers = allChambers.filter((c) => c.chamber === 'senate' || c.chamber === 'unicameral');
-  const visibleChambers = bicameralChamberFilter === 'house'
-    ? houseChambers
-    : bicameralChamberFilter === 'senate'
-      ? senateChambers
-      : allChambers;
+  const chambersByKey = new Map(allChambers.map((c) => [`${c.stateId}:${c.chamber}`, c]));
 
   const partyTier = getPlayerTierInfo(game).tier;
+  const isTier5 = isMajor || partyTier >= 5 || (window.PartyChairEngine?.isMajorParty ? window.PartyChairEngine.isMajorParty(game, 'player') : false);
   const coattailMap = window.PartyChairData?.SLATE_COATTAIL_BY_PARTY_TIER || { 0: 0.25, 1: 0.50, 2: 1.00, 3: 1.50, 4: 2.50, 5: 2.50 };
   const coattailPerChamber = coattailMap[partyTier] ?? 0.25;
   const tierMatrix = window.PartyChairData?.SLATE_TIER_MATRIX || {};
   const tierForChamber = (ch) => {
+    if (isTier5) return 5;
     const map = ch.chamber === 'house' ? (game.contestedStateHouseSlates || {}) : (game.contestedStateSenateSlates || {});
     return Number(map[ch.stateId] || 0);
   };
   const contestedChambersCount = allChambers.filter((ch) => ch.isOnCycle && tierForChamber(ch) > 0).length;
+  const slatePool = Number(game.stateLegSlatePool ?? 0);
+  const slatesPerAct = window.PartyChairEngine?.getSlatesAddedPerAction
+    ? window.PartyChairEngine.getSlatesAddedPerAction(partyTier)
+    : ({ 0: 1, 1: 2, 2: 3, 3: 5, 4: 10, 5: 0 }[partyTier] ?? 1);
+
+  const mapStates = MAPS.states.filter((s) => s.id !== 'DC');
+  if (!mapStates.some((s) => s.id === selectedSlateMapState)) {
+    selectedSlateMapState = 'PA';
+  }
+  const stateInfos = mapStates.map((st) => computeSlateMapStateInfo(game, st, bicameralChamberFilter, chambersByKey, isTier5, year));
+  const infoByState = new Map(stateInfos.map((info) => [info.stateId, info]));
+  const selectedInfo = infoByState.get(selectedSlateMapState) || stateInfos[0];
+
+  const gradDefs = `
+    <defs>
+      ${STATE_SLATE_GRADIENTS.map((g) => `
+        <linearGradient id="${g.id}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${g.startColor}" />
+          <stop offset="100%" stop-color="${g.endColor}" />
+        </linearGradient>
+      `).join('')}
+      <linearGradient id="slate-grad-offcycle" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#111827" />
+        <stop offset="100%" stop-color="#090d16" />
+      </linearGradient>
+    </defs>
+  `;
+
+  const statePaths = mapStates.map((st) => {
+    const info = infoByState.get(st.id);
+    const fill = info.isOffCycle ? 'url(#slate-grad-offcycle)' : info.gradient.fill;
+    const isSel = selectedInfo?.stateId === st.id;
+    const statusText = info.isOffCycle
+      ? `Off-Cycle in ${year}`
+      : bicameralChamberFilter === 'house'
+        ? `State House: Tier ${info.hTier}/5${info.bonusH ? ` (Bonus ${info.bonusH})` : ''}`
+        : bicameralChamberFilter === 'senate'
+          ? `${info.senateCh?.chamber === 'unicameral' ? 'Unicameral' : 'State Senate'}: Tier ${info.sTier}/5${info.bonusS ? ` (Bonus ${info.bonusS})` : ''}`
+          : `${info.houseCh?.isOnCycle ? `House ${info.hTier}/5` : 'House Off-Cycle'} · ${info.senateCh?.isOnCycle ? `${info.senateCh.chamber === 'unicameral' ? 'Unicameral' : 'Senate'} ${info.sTier}/5` : 'Senate Off-Cycle'}`;
+    const actionHint = isTier5
+      ? 'Automatic Tier 5 Full Slate'
+      : info.isOffCycle
+        ? 'Off-cycle this election'
+        : 'Left-click: +1 Slate · Right-click: −1 Slate';
+    const title = `${info.name} (${st.id}) · ${statusText} · ${actionHint}`;
+    const cls = `map-state-shape v111-slate-state${info.isOffCycle ? ' is-offcycle' : ''}${isSel ? ' is-selected' : ''}`;
+    return `<path style="fill:${fill}" class="${cls}" d="${st.q.split('!').map(decodePath).join('')}" data-slate-map-state="${st.id}" data-slate-level="${info.level}" data-slate-total="${info.displayVal}" data-slate-house="${info.hTier}" data-slate-senate="${info.sTier}" tabindex="0"><title>${safe(title)}</title></path>`;
+  }).join('');
+
+  const stateLabels = mapStates.map((st) => {
+    const info = infoByState.get(st.id);
+    const badge = info.isOffCycle
+      ? 'Off'
+      : (info.displayVal > 0 ? `${info.displayVal}/${info.maxVal}` : '');
+    const smallStates = new Set(['RI', 'DE', 'CT', 'NJ', 'MA', 'NH', 'VT', 'MD', 'HI']);
+    const yOffset = smallStates.has(st.id) ? 0 : -2.5;
+    return `
+      <text x="${st.cx}" y="${st.cy + yOffset}" class="map-label" pointer-events="none">${st.id}</text>
+      ${badge && !smallStates.has(st.id) ? `<text x="${st.cx}" y="${st.cy + 6.5}" class="v111-slate-count-badge" pointer-events="none">${badge}</text>` : ''}
+    `;
+  }).join('');
+
+  const renderInspectorChamberCard = (ch) => {
+    if (!ch) return '';
+    const curTier = tierForChamber(ch);
+    const spec = tierMatrix[curTier] || { label: 'Uncontested' };
+    const nextCycleLabel = ch.nextElectionYear % 4 === 0 ? 'Presidential' : 'Midterms';
+    const voterShiftPct = (curTier * 0.1).toFixed(1);
+    const bonusFloor = isTier5 ? 0 : Math.min(5, Math.max(0, Number((ch.chamber === 'house' ? game.bonusStateHouseSlates?.[ch.stateId] : game.bonusStateSenateSlates?.[ch.stateId]) || 0)));
+    return `
+      <div class="v165-chamber-card ${ch.isOnCycle ? '' : 'v165-chamber-offcycle'} ${curTier > 0 ? 'is-active' : ''}">
+        <div class="v165-chamber-head">
+          <div>
+            <b>${safe(ch.label)}</b>
+            <small>${ch.isOnCycle ? `${ch.seatsUp} of ${ch.totalSeats} seats up in ${year}` : `Off-cycle · ${ch.totalSeats} seats (Next: ${ch.nextElectionYear} ${nextCycleLabel})`}</small>
+          </div>
+          <span class="v14-slate-status ${!ch.isOnCycle ? 'v14-slate-uncontested' : curTier > 0 ? 'v14-slate-contested' : 'v14-slate-uncontested'}">
+            ${!ch.isOnCycle ? 'Off-Cycle' : curTier > 0 ? `Tier ${curTier} / 5` : 'Uncontested'}
+          </span>
+        </div>
+        ${!ch.isOnCycle ? `
+          <div class="v165-offcycle-badge">🔒 Off-Cycle in ${year} (${ch.nextElectionYear} ${nextCycleLabel})</div>
+        ` : `
+          <div class="v165-yield-row">
+            <small>${safe(spec.label)}${curTier > 0 ? ` · +${voterShiftPct}% state voters (coattail +${coattailPerChamber.toFixed(2)})` : ''}</small>
+          </div>
+          <div class="v165-stepper">
+            <button type="button" class="button button-small" data-slate-step="-1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${isTier5 || curTier <= bonusFloor ? 'disabled' : ''}>−</button>
+            <span class="v165-stepper-val">Tier ${curTier} / 5${bonusFloor > 0 ? ` <small style="color:var(--gold)">(Bonus: ${bonusFloor})</small>` : ''}</span>
+            <button type="button" class="button button-small button-gold" data-slate-step="1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${isTier5 || curTier >= 5 || slatePool < 1 ? 'disabled' : ''}>+</button>
+          </div>
+        `}
+      </div>
+    `;
+  };
 
   return `
     <section class="panel section-panel">
       <div class="section-heading">
         <div>
-          <div class="eyebrow">Step 4 of 5 · Bicameral Grassroots Haven (${year})</div>
+          <div class="eyebrow">Step 4 of 5 · Bicameral Interactive Slates Map (${year})</div>
           <h2>State Legislative Slate Contestation</h2>
         </div>
-        <span class="turnout-chip ${contestedChambersCount > 0 ? '' : 'warning'}">${contestedChambersCount} of ${allChambers.length} Chambers Active</span>
+        <span class="turnout-chip ${contestedChambersCount > 0 ? '' : 'warning'}">${isTier5 ? 'Automatic Major Party Slates (All Chambers)' : `${contestedChambersCount} of ${allChambers.length} Chambers Active`}</span>
       </div>
       <p class="map-summary" style="margin-bottom:12px">
         Here, you can contest the state legislative races. Major parties automatically contest every race, while smaller parties need to get candidates to sign up in bunches. Winning seats gives you a better starting point in future years, regardless of party tier
       </p>
 
-      ${(() => {
-        const slatePool = Number(game.stateLegSlatePool ?? 0);
-        const isTier5 = partyTier >= 5 || (window.PartyChairEngine?.isMajorParty ? window.PartyChairEngine.isMajorParty(game, 'player') : false);
-        const slatesPerAct = window.PartyChairEngine?.getSlatesAddedPerAction
-          ? window.PartyChairEngine.getSlatesAddedPerAction(partyTier)
-          : ({ 0: 1, 1: 2, 2: 3, 3: 5, 4: 10, 5: 0 }[partyTier] ?? 1);
-        return `
       <div class="v14-slate-card" style="margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div class="v07-filter-tabs">
@@ -2799,46 +2983,51 @@ function step4StateLegMarkup() {
             <button type="button" class="button button-small button-gold" id="btn-convert-action-to-slates" ${isTier5 || currentPp < contestSlatesPpCost ? 'disabled' : ''}>${isTier5 ? 'All Slates Unlocked (Tier 5)' : `Contest Slates (${contestSlatesPpCost} PP → +${slatesPerAct} Slates)`}</button>
           </div>
         </div>
-      </div>`;
-      })()}
+      </div>
 
-      <div class="v165-chamber-grid">
-        ${visibleChambers.map((ch) => {
-          const curTier = tierForChamber(ch);
-          const spec = tierMatrix[curTier] || { label: 'Uncontested', voteCap: 0, turnoutPenalty: 1 };
-          const nextCycleLabel = ch.nextElectionYear % 4 === 0 ? 'Presidential' : 'Midterms';
-          const voterShiftPct = (curTier * 0.1).toFixed(1);
-          const activeCoattail = curTier > 0 ? coattailPerChamber : 0;
-          return `
-            <div class="v165-chamber-card ${ch.isOnCycle ? '' : 'v165-chamber-offcycle'} ${curTier > 0 ? 'is-active' : ''}">
-              <div class="v165-chamber-head">
-                <div>
-                  <b>${safe(ch.label)}</b>
-                  <small>${ch.isOnCycle ? `${ch.seatsUp} of ${ch.totalSeats} seats up in ${year}` : `Off-cycle · ${ch.totalSeats} seats`}</small>
-                </div>
-                <span class="v14-slate-status ${!ch.isOnCycle ? 'v14-slate-uncontested' : curTier > 0 ? 'v14-slate-contested' : 'v14-slate-uncontested'}">
-                  ${!ch.isOnCycle ? 'Off-Cycle' : curTier > 0 ? `Tier ${curTier} / 5` : 'Uncontested'}
-                </span>
+      <div class="v111-slates-map-wrap" id="state-leg-slates-map-wrap">
+        <div class="v111-slates-map-hint">
+          <span>${isTier5 ? 'Tier 5 major parties automatically field full 5/5 candidate slates across all 50 states.' : '<b>Controls:</b> Left-click a state to add <b>+1 slate</b> · Right-click a state to remove <b>−1 slate</b>'}</span>
+          <span>Filter Mode: <b style="color:var(--gold)">${bicameralChamberFilter === 'house' ? 'State House (0–5)' : bicameralChamberFilter === 'senate' ? 'State Senate (0–5)' : 'Combined House + Senate (0–10)'}</b></span>
+        </div>
+
+        <svg class="us-map-svg v111-slates-map-svg" viewBox="${MAPS.viewBox}" role="img" aria-label="Interactive State Legislative Slates Map">
+          ${gradDefs}
+          ${statePaths}
+          ${stateLabels}
+        </svg>
+
+        <div class="v111-slates-legend" role="list" aria-label="Slate Depth Gradient Legend">
+          ${STATE_SLATE_GRADIENTS.map((g) => `
+            <span class="v111-slates-legend-item" role="listitem">
+              <i class="v111-slates-swatch" style="background:linear-gradient(135deg, ${g.startColor}, ${g.endColor})"></i>
+              <b>${safe(g.label)}</b>
+              <span>(${bicameralChamberFilter === 'all' ? g.rangeLabel.replace(/^\d+ \(|\)$/g, '') : `Tier ${g.tier}`})</span>
+            </span>
+          `).join('')}
+          <span class="v111-slates-legend-item" role="listitem">
+            <i class="v111-slates-swatch" style="background:#0f172a;opacity:0.6"></i>
+            <span>Off-Cycle</span>
+          </span>
+        </div>
+
+        ${selectedInfo ? `
+          <div class="v111-slates-inspector">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <div>
+                <small style="color:var(--gold);text-transform:uppercase;letter-spacing:0.04em;font-weight:700">Selected State</small>
+                <h3 style="margin:2px 0 0 0;font-size:17px">${safe(selectedInfo.name)} (${selectedInfo.stateId})</h3>
               </div>
-              ${!ch.isOnCycle ? `
-                <div class="v165-offcycle-badge">🔒 Off-Cycle in ${year} (Next Election: ${ch.nextElectionYear} ${nextCycleLabel})</div>
-              ` : `
-                <div class="v165-yield-row">
-                  <small>${safe(spec.label)}${curTier > 0 ? ` · +${voterShiftPct}% state voters (locks after recruitment)` : ''}</small>
-                </div>
-                ${(() => {
-                  const bonusFloor = partyTier >= 5 ? 0 : Math.min(5, Math.max(0, Number((ch.chamber === 'house' ? game.bonusStateHouseSlates?.[ch.stateId] : game.bonusStateSenateSlates?.[ch.stateId]) || 0)));
-                  return `
-                <div class="v165-stepper">
-                  <button type="button" class="button button-small" data-slate-step="-1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier <= bonusFloor ? 'disabled' : ''}>−</button>
-                  <span class="v165-stepper-val">Tier ${curTier} / 5${bonusFloor > 0 ? ` <small style="color:var(--gold)">(Bonus: ${bonusFloor})</small>` : ''}</span>
-                  <button type="button" class="button button-small button-gold" data-slate-step="1" data-state="${ch.stateId}" data-chamber="${ch.chamber}" ${curTier >= 5 || (partyTier < 5 && Number(game.stateLegSlatePool ?? 0) < 1) ? 'disabled' : ''}>+</button>
-                </div>`;
-                })()}
-              `}
+              <span class="v14-slate-status ${selectedInfo.displayVal > 0 ? 'v14-slate-contested' : 'v14-slate-uncontested'}">
+                ${bicameralChamberFilter === 'house' ? `House ${selectedInfo.hTier}/5` : bicameralChamberFilter === 'senate' ? `Senate ${selectedInfo.sTier}/5` : `Total ${selectedInfo.displayVal}/${selectedInfo.maxVal}`}
+              </span>
             </div>
-          `;
-        }).join('')}
+            <div class="v111-slates-inspector-chambers">
+              ${selectedInfo.houseCh ? renderInspectorChamberCard(selectedInfo.houseCh) : ''}
+              ${selectedInfo.senateCh ? renderInspectorChamberCard(selectedInfo.senateCh) : ''}
+            </div>
+          </div>
+        ` : ''}
       </div>
     </section>
   `;
@@ -4029,10 +4218,10 @@ function forecastersMarkup() {
         const r = outletMap[`presidential:${s.id}`] || 'Toss-Up';
         counts[r] = (counts[r] || 0) + 1;
         const ev = s.ev || 3;
-        if (r.endsWith('Dem') || r.endsWith('D')) demEv += ev;
-        else if (r.endsWith('GOP') || r.endsWith('R')) repEv += ev;
-        else if (r.includes('LIB') || r.includes('GRN') || r.includes('CON') || (r.includes('SOC') || r.includes('PFP')) || r.includes('IND')) thirdEv += ev;
-        else tossEv += ev;
+        if (r.endsWith('Dem') || r.endsWith(' D')) demEv += ev;
+        else if (r.endsWith('GOP') || r.endsWith(' R')) repEv += ev;
+        else if (r === 'Toss-Up' || r === 'Toss-up' || r === 'Tossup') tossEv += ev;
+        else thirdEv += ev;
       });
     }
     return { counts, demEv, repEv, tossEv, thirdEv };
@@ -4048,11 +4237,13 @@ function forecastersMarkup() {
         const r = consensus[k] || consensusRating(sallow[k], cooked[k], inside[k]) || 'Toss-Up';
         counts[r] = (counts[r] || 0) + 1;
         const ev = s.ev || 3;
-        const val = TIER_13_VALUES[r] || 0;
-        if (val > 0 && !r.includes('LIB') && !r.includes('GRN') && !r.includes('CON') && !(r.includes('SOC') || r.includes('PFP')) && !r.includes('IND')) demEv += ev;
-        else if (val < 0) repEv += ev;
-        else if (r.includes('LIB') || r.includes('GRN') || r.includes('CON') || (r.includes('SOC') || r.includes('PFP')) || r.includes('IND')) thirdEv += ev;
-        else tossEv += ev;
+        const isMajorDem = r.endsWith('Dem') || r.endsWith(' D');
+        const isMajorRep = r.endsWith('GOP') || r.endsWith(' R');
+        const isToss = r === 'Toss-Up' || r === 'Toss-up' || r === 'Tossup';
+        if (isMajorDem) demEv += ev;
+        else if (isMajorRep) repEv += ev;
+        else if (isToss) tossEv += ev;
+        else thirdEv += ev;
       });
     }
     return { counts, demEv, repEv, tossEv, thirdEv };
@@ -12630,7 +12821,35 @@ function bind() {
     dispatchAction('contest-statewide-slate', { stateId: button.dataset.contestSeoSlate });
     render();
   }));
-  // Step 4: Bicameral State Legislative Slate Filter & +/- Tier Stepper Controls (v0.16.9.1 fix)
+  // Step 4: Bicameral State Legislative Slates Interactive Map, Filter & Quick Stepper Controls
+  document.querySelector('#state-leg-slates-map-wrap')?.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
+  document.querySelectorAll('[data-slate-map-state]').forEach((el) => {
+    el.addEventListener('click', (event) => {
+      event.preventDefault();
+      const stateId = el.dataset.slateMapState;
+      if (!stateId) return;
+      selectedSlateMapState = stateId;
+      const target = resolveStateSlateClickTarget(game, stateId, bicameralChamberFilter, 1);
+      if (target?.chamber) {
+        dispatchAction('set-state-legislative-slate-tier', { stateId, chamber: target.chamber, delta: 1 });
+      }
+      render();
+    });
+    el.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const stateId = el.dataset.slateMapState;
+      if (!stateId) return;
+      selectedSlateMapState = stateId;
+      const target = resolveStateSlateClickTarget(game, stateId, bicameralChamberFilter, -1);
+      if (target?.chamber) {
+        dispatchAction('set-state-legislative-slate-tier', { stateId, chamber: target.chamber, delta: -1 });
+      }
+      render();
+    });
+  });
   document.querySelectorAll('[data-slate-filter]').forEach((button) => button.addEventListener('click', () => {
     bicameralChamberFilter = button.dataset.slateFilter || 'all';
     render();
@@ -14012,6 +14231,9 @@ window.PartyChairApp = {
   step4WorkMarkup,
   step5StatesMarkup: step4WorkMarkup,
   step4StateLegMarkup,
+  STATE_SLATE_GRADIENTS,
+  computeSlateMapStateInfo,
+  resolveStateSlateClickTarget,
   majorPrioritiesConfirmModalMarkup,
   platformMarkup,
   unifiedPartyApprovalEntries,
