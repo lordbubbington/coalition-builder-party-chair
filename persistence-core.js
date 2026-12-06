@@ -254,15 +254,21 @@
       ].filter(Boolean));
       const filtered = copy.politicians.filter((p) => {
         if (!p || sitIds.has(p.id)) return false;
-        if (activeIds.has(p.id) || p.isFormerPresident) return true;
-        if (p.retired || p.isRetired || p.defeated || Number(p.age || 50) >= 82) return false;
+        if (activeIds.has(p.id) || p.isFormerPresident || p.alwaysRunPrimary) return true;
+        // [MINOR-1C] Keep defeated & benched politicians until 5-cycle primary OR 10-cycle election drought
+        if (Number(p.cyclesSincePrimaryWin || 0) >= 5 || Number(p.cyclesSinceElectionWin || 0) >= 10) return false;
+        if (p.isBenched || p.isBenchedPolitician || p.status === 'benched' || p.lostReelectionYear) return true;
+        if (p.retired || p.isRetired) return false;
         return true;
       });
-      const maxNonSitting = ultra ? 80 : 160;
+      const maxNonSitting = ultra ? 220 : 450;
       copy.politicians = filtered.length > maxNonSitting
         ? filtered.slice().sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0)).slice(0, maxNonSitting)
         : filtered;
       copy._politiciansCompacted = true;
+    }
+    if (copy.statePartyBench && typeof copy.statePartyBench === 'object') {
+      copy.statePartyBench = { ...copy.statePartyBench };
     }
     // [PERF-STRESS-FIX] PERF-01: prune heavy lifecycle digest snapshots from saves
     if (copy.lastLifecycleDigest && typeof copy.lastLifecycleDigest === 'object') {

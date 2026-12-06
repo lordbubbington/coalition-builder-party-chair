@@ -62,6 +62,40 @@
     const stateName = stateObj?.name || stateId;
     const year = Number(game.year || 2028);
     const seed = Number(game.seed || 2028);
+    // [MINOR-1C] Senate nominee pipeline tuning: ~70% existing politicians (bench + sitting non-governors; governors rare < 4%)
+    if (officeKind === 'senate') {
+      const benchPool = Array.isArray(game.statePartyBench?.[partyId]?.[stateId])
+        ? game.statePartyBench[partyId][stateId]
+        : (Array.isArray(game.politicians) ? game.politicians.filter((p) => p && !p.retired && (p.partyId === partyId || p.party === partyId) && (p.stateId || p.state) === stateId && (!p.office || p.office === 'none')) : []);
+      const allowGovRoll = detHash(`sen-auto-gov:${seed}:${year}:${partyId}:${stateId}`) < 0.04;
+      const sitPool = (game.sittingMembers || []).filter((m) => (
+        m && !m.retired
+        && (m.partyId === partyId || m.party === partyId)
+        && (m.stateId || m.state) === stateId
+        && m.office !== 'senate'
+        && (m.office !== 'governor' || allowGovRoll)
+      ));
+      const existingCandidates = [...benchPool, ...sitPool].filter((c) => c && c.name && !c.retired);
+      const useExisting = existingCandidates.length > 0 && detHash(`sen-auto-exist:${seed}:${year}:${partyId}:${stateId}`) < 0.70;
+      if (useExisting) {
+        const picked = existingCandidates.slice().sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0))[0];
+        return {
+          ...picked,
+          id: picked.id || `auto-existing:${year}:${partyId}:${raceId}`,
+          sittingMemberId: picked.office ? picked.id : (picked.sittingMemberId || null),
+          party: partyId,
+          partyId,
+          stateId,
+          raceId,
+          office: 'senate',
+          formerOffice: picked.formerOffice || picked.office || null,
+          isExistingPolitician: true,
+          autoCandidate: false,
+          recruit: false,
+          poll: Math.max(20, Math.min(48, Number(picked.poll || Math.round(22 + (Number(picked.fame || 40) / 100) * 18)))),
+        };
+      }
+    }
     if (typeof data.VERSION_01_STATE_RECRUIT === 'function') {
       const base = data.VERSION_01_STATE_RECRUIT(raceId, stateName, partyId, seed + year + idx * 17, idx);
       return {
