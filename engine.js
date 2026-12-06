@@ -7476,6 +7476,7 @@ function createGame(options = {}) {
   const _initPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
   game.startingNationalVoteShare = Number(game.player?.lastPresidentialShare ?? game.player?.baseShare ?? 1.0);
   game.startingPartyApproval = Number(game.partyApprovals?.[_initPid]?.approval ?? game.partyApprovals?.player?.approval ?? 40);
+  game = syncStatePartyBench(game, { year: game.year || 2028, skipPrune: true });
   const _v185Init = getV0185Fixes();
   if (_v185Init?.generateCycleAutoCandidates) {
     game = _v185Init.generateCycleAutoCandidates(game, getPartyInstitutionalTier);
@@ -7507,6 +7508,7 @@ function createGame(options = {}) {
     game.lastNote = game._customAnchorFallbackNote;
     delete game._customAnchorFallbackNote;
   }
+  game = syncStatePartyBench(game, { year: game.year || 2028, skipPrune: true });
 
   return backfillAllPoliticianFactions(game);
 }
@@ -14117,6 +14119,9 @@ function version01CandidateField(game, raceId, partyId) {
     }
   });
 
+  // [MINOR-1C] Inject fame-scaled bench comeback candidates & tune Senate pipeline (~70% existing politicians, rare sitting Governors)
+  field = applyBenchComebackAndSenatePipeline(game, raceId, partyId, stateId, raceKind, field);
+
   const enriched = enrichPrimaryFieldWithEndorsements(game, raceId, partyId, field);
   // REQ-259 Part 3: 2028 starting baseline candidate polling ceiling (<= 3.0%) for non-major candidates
   if (game?.year === 2028 && (!game.chairTurn || game.chairTurn === 0) && !['people', 'heritage'].includes(partyId)) {
@@ -14497,9 +14502,31 @@ function encourageStateRecruit(game, payload) {
   const standoutIdx = standouts.findIndex((s) => (s.state || s.stateId) === stateId);
   const hasStandout = standoutIdx >= 0;
   const standout = hasStandout ? standouts[standoutIdx] : null;
+  const benchPool = [
+    ...getStatePartyBench(game, targetParty, stateId),
+    ...(pid !== targetParty ? getStatePartyBench(game, pid, stateId) : []),
+  ];
+  const requestedBenchCand = payload?.candidateId
+    ? benchPool.find((b) => b && b.id === payload.candidateId)
+    : null;
+  if (requestedBenchCand) {
+    recruit.id = requestedBenchCand.id;
+    recruit.name = requestedBenchCand.name;
+    recruit.fame = Number(requestedBenchCand.fame ?? recruit.fame ?? 30);
+    recruit.quality = Number(requestedBenchCand.quality ?? recruit.quality ?? 6);
+    recruit.ratings = { ...(recruit.ratings || {}), ...(requestedBenchCand.ratings || {}) };
+    recruit.factionId = requestedBenchCand.factionId || recruit.factionId;
+    recruit.faction = requestedBenchCand.faction || recruit.faction;
+    recruit.isBenched = true;
+    recruit.isBenchedPolitician = true;
+    recruit.status = 'benched';
+    recruit.formerOffice = requestedBenchCand.formerOffice || requestedBenchCand.office || null;
+    if (requestedBenchCand.termsServed) recruit.termsServed = { ...requestedBenchCand.termsServed };
+    if (Array.isArray(requestedBenchCand.careerMilestones)) recruit.careerMilestones = [...requestedBenchCand.careerMilestones];
+  }
   const recruitPpCost = getCandidateRecruitmentPpCost(game, raceId, {
     ...(payload || {}),
-    candidate: payload?.candidate || standout || recruit,
+    candidate: payload?.candidate || requestedBenchCand || standout || recruit,
   });
   const ppSpend = spendRecruitmentPoliticalPower(game, recruitPpCost, `Candidate Recruitment (${raceId})`);
   if (!ppSpend.ok) {
@@ -15048,6 +15075,23 @@ function resolveVersion01Primaries(game) {
   });
 
   let synced = synchronizePoliticianPartyWithFaction(switchedState);
+  // [MINOR-1C] Reset cyclesSincePrimaryWin = 0 for all primary winners cleanly across politicians & statePartyBench
+  if (Array.isArray(results) && results.length > 0 && Array.isArray(synced.politicians)) {
+    const winIds = new Set(results.map((r) => r && r.winnerId).filter(Boolean));
+    const winNames = new Set(results.map((r) => r && r.winnerName && String(r.winnerName).trim().toLowerCase()).filter(Boolean));
+    synced = {
+      ...synced,
+      politicians: synced.politicians.map((p) => {
+        if (!p) return p;
+        const pNameLow = String(p.name || '').trim().toLowerCase();
+        if (winIds.has(p.id) || (pNameLow && winNames.has(pNameLow))) {
+          return { ...p, lastPrimaryWinYear: currentCycleYear, cyclesSincePrimaryWin: 0 };
+        }
+        return p;
+      }),
+    };
+    synced = syncStatePartyBench(synced, { year: currentCycleYear, skipPrune: true });
+  }
   const psePrim = getPartySystemsEngine();
   if (psePrim) {
     if (typeof psePrim.advanceEvolutionEngine === 'function') {
@@ -17596,9 +17640,446 @@ function computeDeterministicStartAge(entity, refYear = 2028) {
   return 36 + Math.round((h / 100) * 30);
 }
 
+// ============================================================================
+// [MINOR-1C] STATE-BY-STATE POLITICIAN BENCH, COMEBACKS & SENATE PIPELINE TUNING
+// ============================================================================
+const BENCH_PRIMARY_DROUGHT_LIMIT = 5;
+const BENCH_ELECTION_DROUGHT_LIMIT = 10;
+const SENATE_EXISTING_POLITICIAN_TARGET = 0.70;
+const GOVERNOR_FOR_SENATE_RARE_RATE = 0.04;
+
+function isRetiredOrDefeatedBenchEligible(pol) {
+  return Boolean(pol && typeof pol === 'object' && pol.id && pol.name);
+}
+
+function selectComebackTargetOffice(politician, seed = 2028, year = 2030) {
+  if (!politician || typeof politician !== 'object') return 'house';
+  const fame = Number(politician.fame ?? 30);
+  const former = String(politician.formerOffice || politician.lostOffice || '').toLowerCase();
+  const h = Math.abs(version01Hash(`comeback:${seed}:${year}:${politician.id || politician.name}`)) % 100;
+
+  if (fame >= 70) {
+    if (former === 'governor') return h < 75 ? 'governor' : 'senate';
+    if (former === 'senate') return h < 75 ? 'senate' : 'governor';
+    return h < 55 ? 'senate' : 'governor';
+  }
+  if (fame >= 45) {
+    if (former === 'senate') return h < 50 ? 'senate' : 'house';
+    if (former === 'governor') return h < 60 ? 'governor' : 'house';
+    return h < 50 ? 'house' : (h < 80 ? 'senate' : 'governor');
+  }
+  if (fame >= 20) {
+    return h < 65 ? 'house' : 'statewide';
+  }
+  return h < 55 ? 'statewide' : 'state-leg';
+}
+
+function normalizeBenchRecord(p, year = 2028, isSitting = false) {
+  if (!p || typeof p !== 'object') return p;
+  const curYear = Number(year || 2028);
+  const priDrought = Number.isFinite(Number(p.cyclesSincePrimaryWin))
+    ? Math.max(0, Math.round(Number(p.cyclesSincePrimaryWin)))
+    : 0;
+  const elecDrought = Number.isFinite(Number(p.cyclesSinceElectionWin))
+    ? Math.max(0, Math.round(Number(p.cyclesSinceElectionWin)))
+    : 0;
+  const resolvedState = p.stateId || p.state || 'US';
+  const resolvedParty = p.partyId || p.party || 'independent';
+  const norm = {
+    ...p,
+    stateId: resolvedState,
+    state: resolvedState,
+    party: resolvedParty,
+    partyId: resolvedParty,
+    lastPrimaryWinYear: p.lastPrimaryWinYear ?? (isSitting ? curYear : null),
+    lastElectionWinYear: p.lastElectionWinYear ?? (isSitting ? curYear : null),
+    cyclesSincePrimaryWin: isSitting ? 0 : priDrought,
+    cyclesSinceElectionWin: isSitting ? 0 : elecDrought,
+    isBenched: !isSitting,
+    isBenchedPolitician: !isSitting,
+    status: isSitting ? 'sitting' : 'benched',
+  };
+  if (!isSitting && !norm.comebackTargetOffice) {
+    norm.comebackTargetOffice = selectComebackTargetOffice(norm, curYear, curYear);
+  }
+  return norm;
+}
+
+function shouldPruneBenchedPolitician(p) {
+  if (!p || typeof p !== 'object') return true;
+  if (p.office && p.office !== 'none') return false;
+  if (p.isFormerPresident || p.isScoutedPrimaryRecruit || p.alwaysRunPrimary) return false;
+  const priDrought = Number(p.cyclesSincePrimaryWin || 0);
+  const elecDrought = Number(p.cyclesSinceElectionWin || 0);
+  return priDrought >= BENCH_PRIMARY_DROUGHT_LIMIT || elecDrought >= BENCH_ELECTION_DROUGHT_LIMIT;
+}
+
+function flattenStatePartyBench(benchObj) {
+  const list = [];
+  if (!benchObj || typeof benchObj !== 'object') return list;
+  Object.values(benchObj).forEach((byState) => {
+    if (!byState || typeof byState !== 'object') return;
+    Object.values(byState).forEach((arr) => {
+      if (Array.isArray(arr)) {
+        arr.forEach((entry) => {
+          if (entry && typeof entry === 'object') list.push(entry);
+        });
+      }
+    });
+  });
+  return list;
+}
+
+function syncStatePartyBench(game, options = {}) {
+  if (!game || typeof game !== 'object') return game;
+  const year = Number(options.year ?? game.year ?? 2028);
+  const sitList = Array.isArray(game.sittingMembers) ? game.sittingMembers : [];
+  const sitIds = new Set(sitList.map((m) => m && m.id).filter(Boolean));
+  const sitNames = new Set(sitList.map((m) => m && String(m.name || '').trim().toLowerCase()).filter(Boolean));
+
+  const benchFlat = options.mergeExistingBench === false ? [] : flattenStatePartyBench(game.statePartyBench);
+  const combinedPols = [
+    ...(Array.isArray(game.politicians) ? game.politicians : []),
+    ...benchFlat,
+  ];
+  const byKey = new Map();
+  combinedPols.forEach((raw) => {
+    if (!isRetiredOrDefeatedBenchEligible(raw)) return;
+    const isSit = sitIds.has(raw.id) || Boolean(raw.office && raw.office !== 'none' && !raw.lostReelectionYear && !raw.isBenched);
+    const key = raw.id || `name:${String(raw.name || '').trim().toLowerCase()}`;
+    const norm = normalizeBenchRecord(raw, year, sitIds.has(raw.id));
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, norm);
+    } else {
+      const pickSit = sitIds.has(norm.id) || (isSit && !sitIds.has(prev.id));
+      byKey.set(key, {
+        ...norm,
+        ...prev,
+        fame: Math.max(Number(prev.fame || 0), Number(norm.fame || 0)),
+        cyclesSincePrimaryWin: Number.isFinite(Number(prev.cyclesSincePrimaryWin)) ? Number(prev.cyclesSincePrimaryWin) : Number(norm.cyclesSincePrimaryWin || 0),
+        cyclesSinceElectionWin: Number.isFinite(Number(prev.cyclesSinceElectionWin)) ? Number(prev.cyclesSinceElectionWin) : Number(norm.cyclesSinceElectionWin || 0),
+        status: pickSit ? 'sitting' : 'benched',
+        isBenched: !pickSit,
+        isBenchedPolitician: !pickSit,
+      });
+    }
+  });
+
+  // Ensure every sitting member exists cleanly in master ledger
+  sitList.forEach((m) => {
+    if (!m || !m.id) return;
+    if (!byKey.has(m.id)) {
+      byKey.set(m.id, normalizeBenchRecord(m, year, true));
+    }
+  });
+
+  const nextPols = [];
+  const nextBench = {};
+  byKey.forEach((p) => {
+    const isSit = sitIds.has(p.id) || sitNames.has(String(p.name || '').trim().toLowerCase());
+    if (isSit) {
+      nextPols.push({ ...p, isBenched: false, isBenchedPolitician: false, status: 'sitting' });
+      return;
+    }
+    const benchRec = normalizeBenchRecord({ ...p, office: null, currentOffice: null, isIncumbent: false, incumbent: false }, year, false);
+    if (!options.skipPrune && shouldPruneBenchedPolitician(benchRec)) {
+      return;
+    }
+    nextPols.push(benchRec);
+    const pid = benchRec.partyId || benchRec.party || 'independent';
+    const sid = benchRec.stateId || benchRec.state || 'US';
+    nextBench[pid] = nextBench[pid] || {};
+    nextBench[pid][sid] = nextBench[pid][sid] || [];
+    nextBench[pid][sid].push(benchRec);
+  });
+
+  Object.keys(nextBench).forEach((pid) => {
+    Object.keys(nextBench[pid]).forEach((sid) => {
+      nextBench[pid][sid].sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0) || String(a.name || '').localeCompare(String(b.name || '')));
+    });
+  });
+
+  return {
+    ...game,
+    politicians: nextPols,
+    statePartyBench: nextBench,
+  };
+}
+
+function getStatePartyBench(game, partyId = null, stateId = null) {
+  const synced = game?.statePartyBench ? game : syncStatePartyBench(game);
+  const bench = synced?.statePartyBench || {};
+  if (partyId && stateId) {
+    return Array.isArray(bench[partyId]?.[stateId]) ? bench[partyId][stateId] : [];
+  }
+  if (partyId) {
+    return Object.values(bench[partyId] || {}).flat();
+  }
+  return flattenStatePartyBench(bench);
+}
+
+function archiveLeavingPoliticiansToBench(game, outgoingList = [], newWinners = [], year = 2028, options = {}) {
+  if (!game || typeof game !== 'object') return game;
+  const curYear = Number(year ?? game.year ?? 2028);
+  const seed = Number(game.seed || 2028);
+  const prevSitSet = new Set((game.sittingMembers || []).map((m) => m && m.id).filter(Boolean));
+  const polMap = new Map();
+  (Array.isArray(game.politicians) ? game.politicians : []).forEach((p) => {
+    if (p && p.id) polMap.set(p.id, { ...p });
+  });
+
+  const wonPrimarySet = new Set(
+    (game.primaryResults || []).map((r) => r && r.winnerId).filter(Boolean)
+  );
+  const wonPrimaryNameSet = new Set(
+    (game.primaryResults || []).map((r) => r && r.winnerName && String(r.winnerName).trim().toLowerCase()).filter(Boolean)
+  );
+
+  (outgoingList || []).forEach((m) => {
+    if (!m || !m.id || !m.name) return;
+    const prevOff = m.office || m.formerOffice || m.lostOffice || 'house';
+    const partyId = m.partyId || m.party || 'independent';
+    const stateId = m.stateId || m.state || 'US';
+    const wonPri = wonPrimarySet.has(m.id) || wonPrimaryNameSet.has(String(m.name).trim().toLowerCase());
+    const prevMilestones = Array.isArray(m.careerMilestones) ? m.careerMilestones.slice() : [];
+    const noteDesc = options.defeated
+      ? `Lost ${curYear} ${prevOff} general election (${stateId})`
+      : `Left ${prevOff} office in ${curYear} (${stateId})`;
+    const benched = normalizeBenchRecord({
+      ...m,
+      office: null,
+      currentOffice: null,
+      formerOffice: prevOff,
+      lostOffice: prevOff,
+      lostReelectionYear: options.defeated ? curYear : (m.lostReelectionYear || null),
+      defeated: Boolean(options.defeated),
+      retired: false,
+      isRetired: false,
+      isIncumbent: false,
+      incumbent: false,
+      party: partyId,
+      partyId,
+      stateId,
+      state: stateId,
+      lastPrimaryWinYear: wonPri ? curYear : (m.lastPrimaryWinYear ?? curYear - 2),
+      cyclesSincePrimaryWin: wonPri ? 0 : Math.max(0, Number(m.cyclesSincePrimaryWin || 0)),
+      cyclesSinceElectionWin: Math.max(0, Number(m.cyclesSinceElectionWin || 0)),
+      isBenched: true,
+      isBenchedPolitician: true,
+      status: 'benched',
+      careerMilestones: [...prevMilestones, { year: curYear, office: prevOff, description: noteDesc }].slice(-12),
+    }, curYear, false);
+    benched.comebackTargetOffice = selectComebackTargetOffice(benched, seed, curYear + 2);
+    polMap.set(benched.id, benched);
+  });
+
+  (newWinners || []).forEach((w) => {
+    if (!w || !w.id) return;
+    if (!polMap.has(w.id) || prevSitSet.has(w.id)) {
+      polMap.set(w.id, {
+        ...w,
+        lastPrimaryWinYear: curYear,
+        lastElectionWinYear: curYear,
+        cyclesSincePrimaryWin: 0,
+        cyclesSinceElectionWin: 0,
+        isBenched: false,
+        isBenchedPolitician: false,
+        status: 'sitting',
+        lostReelectionYear: null,
+        defeated: false,
+      });
+    }
+  });
+
+  const nextSitting = (game.sittingMembers || []).map((m) => {
+    if (!m || !m.id) return m;
+    return {
+      ...m,
+      lastElectionWinYear: Number(m.electionYear || 0) === curYear ? curYear : (m.lastElectionWinYear ?? curYear),
+      cyclesSinceElectionWin: 0,
+      cyclesSincePrimaryWin: 0,
+      isBenched: false,
+      isBenchedPolitician: false,
+      status: 'sitting',
+    };
+  });
+
+  const updatedGame = {
+    ...game,
+    sittingMembers: nextSitting,
+    politicians: Array.from(polMap.values()),
+    statePartyBench: {},
+  };
+  return syncStatePartyBench(updatedGame, { year: curYear, skipPrune: true, mergeExistingBench: false });
+}
+
+function advanceBenchCycleCountersAndPrune(game, nextYear, options = {}) {
+  if (!game || typeof game !== 'object') return game;
+  const curNextYear = Number(nextYear ?? (Number(game.year || 2028) + 2));
+  const prevYear = Number(options.prevYear ?? game.year ?? (curNextYear - 2));
+  const seed = Number(game.seed || 2028);
+  const sitIds = new Set((game.sittingMembers || []).map((m) => m && m.id).filter(Boolean));
+
+  const hydrated = syncStatePartyBench(game, { year: prevYear, skipPrune: true });
+  const updatedPols = [];
+  for (const raw of (hydrated.politicians || [])) {
+    if (!raw) continue;
+    if (sitIds.has(raw.id)) {
+      updatedPols.push({
+        ...raw,
+        cyclesSincePrimaryWin: 0,
+        cyclesSinceElectionWin: 0,
+        isBenched: false,
+        isBenchedPolitician: false,
+        status: 'sitting',
+      });
+      continue;
+    }
+    const wonPriLastCycle = Number(raw.lastPrimaryWinYear || -1) >= prevYear;
+    const wonElecLastCycle = Number(raw.lastElectionWinYear || -1) >= prevYear;
+    const nextPriDrought = wonPriLastCycle ? 0 : (Number(raw.cyclesSincePrimaryWin || 0) + 1);
+    const nextElecDrought = wonElecLastCycle ? 0 : (Number(raw.cyclesSinceElectionWin || 0) + 1);
+
+    const aged = {
+      ...raw,
+      cyclesSincePrimaryWin: nextPriDrought,
+      cyclesSinceElectionWin: nextElecDrought,
+      isBenched: true,
+      isBenchedPolitician: true,
+      status: 'benched',
+      comebackTargetOffice: selectComebackTargetOffice(raw, seed, curNextYear),
+    };
+    if (shouldPruneBenchedPolitician(aged)) {
+      continue;
+    }
+    updatedPols.push(aged);
+  }
+
+  return syncStatePartyBench({ ...hydrated, politicians: updatedPols, statePartyBench: {} }, { year: curNextYear, mergeExistingBench: false });
+}
+
+function applyBenchComebackAndSenatePipeline(game, raceId, partyId, stateId, raceKind, rawField) {
+  let field = Array.isArray(rawField) ? rawField.map((c) => ({ ...c })) : [];
+  const seed = Number(game?.seed || 2028);
+  const year = Number(game?.year || 2028);
+  const bench = getStatePartyBench(game, partyId, stateId);
+  const sitting = Array.isArray(game?.sittingMembers) ? game.sittingMembers : [];
+  const alreadyIds = new Set(field.map((c) => c && (c.sittingMemberId || c.id)).filter(Boolean));
+  const alreadyNames = new Set(field.map((c) => c && String(c.name || '').trim().toLowerCase()).filter(Boolean));
+
+  const appendUniqueCandidate = (src, opts = {}) => {
+    if (!src || !src.name) return false;
+    const nLow = String(src.name).trim().toLowerCase();
+    if (alreadyIds.has(src.id) || alreadyNames.has(nLow)) return false;
+    alreadyIds.add(src.id);
+    alreadyNames.add(nLow);
+    field.push({
+      ...src,
+      id: opts.id || src.id || `cand:${raceId}:${src.name}`,
+      sittingMemberId: src.office ? src.id : (src.sittingMemberId || null),
+      party: partyId,
+      partyId,
+      stateId,
+      raceId,
+      office: raceKind,
+      formerOffice: src.formerOffice || src.office || null,
+      isIncumbent: Boolean(opts.isIncumbent),
+      incumbent: Boolean(opts.isIncumbent),
+      isExistingPolitician: true,
+      isComebackCandidate: Boolean(opts.isComebackCandidate),
+      poll: Number(opts.poll ?? src.poll ?? Math.round(24 + (Number(src.fame || 40) / 100) * 16)),
+      ratings: { ...(src.ratings || {}) },
+      traits: Array.isArray(src.traits) ? [...src.traits] : [],
+    });
+    return true;
+  };
+
+  // Inject fame-scaled comeback candidates from the state-by-state party bench into matching races
+  const comebackMatches = bench.filter((b) => {
+    if (!b || b.retired) return false;
+    const target = b.comebackTargetOffice || selectComebackTargetOffice(b, seed, year);
+    if (target === raceKind) return true;
+    if (raceKind === 'senate' && Number(b.fame || 0) >= 65 && (b.formerOffice === 'senate' || b.formerOffice === 'governor')) return true;
+    return false;
+  });
+  comebackMatches.slice(0, 2).forEach((b) => {
+    appendUniqueCandidate(b, {
+      isComebackCandidate: true,
+      poll: clamp(Math.round(20 + (Number(b.fame || 35) / 100) * 20), 14, 42),
+    });
+  });
+
+  if (raceKind !== 'senate') {
+    return field;
+  }
+
+  // Senate Nominee Pipeline Tuning:
+  // Target ~70% existing politicians (defending senators + sitting House/statewide/stateLeg + bench), rare sitting Governors (<4%)
+  const allowGovernorRoll = (Math.abs(version01Hash(`gov-senate:${seed}:${year}:${partyId}:${stateId}`)) % 100) < Math.round(GOVERNOR_FOR_SENATE_RARE_RATE * 100);
+  const isSameParty = (m) => m && (m.party === partyId || m.partyId === partyId);
+  const inSameState = (m) => m && (m.stateId === stateId || m.state === stateId);
+
+  const sittingHouse = sitting.filter((m) => isSameParty(m) && inSameState(m) && m.office === 'house' && Number(m.fame || 40) >= 20);
+  const sittingSeo = sitting.filter((m) => isSameParty(m) && inSameState(m) && ['statewide_executive', 'statewide', 'minor_statewide'].includes(m.office));
+  const standouts = [
+    ...((game?.stateLegStandouts?.[partyId] || []).filter((s) => inSameState(s))),
+    ...((Array.isArray(game?.stateLegRoster) ? game.stateLegRoster : []).filter((s) => isSameParty(s) && inSameState(s))),
+  ].slice(0, 2);
+  const rareGov = allowGovernorRoll
+    ? sitting.filter((m) => isSameParty(m) && inSameState(m) && m.office === 'governor')
+    : [];
+
+  const existingPool = [...bench, ...sittingHouse, ...sittingSeo, ...standouts, ...rareGov]
+    .sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0));
+
+  existingPool.slice(0, 4).forEach((pol) => {
+    appendUniqueCandidate(pol, {
+      id: pol.office === 'house' ? `ascended:${pol.id}` : pol.id,
+      poll: clamp(Math.round(24 + (Number(pol.fame || 40) / 100) * 16), 16, 44),
+    });
+  });
+
+  const hasDefendingSenator = field.some((c) => c && (c.isIncumbent || c.incumbent));
+  if (!hasDefendingSenator && field.length > 1) {
+    const existingInField = field.filter((c) => c && (c.isExistingPolitician || c.isBenched || c.isBenchedPolitician || c.isComebackCandidate || c.isAscendedFromHouse || c.isPartyProtege));
+    const newcomersInField = field.filter((c) => !existingInField.includes(c));
+    if (existingInField.length > 0 && newcomersInField.length > 0) {
+      const pipeRoll = (Math.abs(version01Hash(`sen-pipe70:${seed}:${year}:${partyId}:${stateId}`)) % 100) / 100;
+      const preferExisting = pipeRoll < SENATE_EXISTING_POLITICIAN_TARGET;
+      if (preferExisting) {
+        const topExisting = existingInField.slice().sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0))[0];
+        field = field.map((c) => {
+          if (c.id === topExisting.id) {
+            return { ...c, poll: Math.max(Number(c.poll || 30), 40) };
+          }
+          if (!existingInField.includes(c)) {
+            return { ...c, poll: Math.min(Number(c.poll || 20), 22) };
+          }
+          return c;
+        });
+      } else {
+        const topNewcomer = newcomersInField[0];
+        field = field.map((c) => {
+          if (c.id === topNewcomer.id) {
+            return { ...c, poll: Math.max(Number(c.poll || 34), 40) };
+          }
+          if (existingInField.includes(c)) {
+            return { ...c, poll: Math.min(Number(c.poll || 20), 24) };
+          }
+          return c;
+        });
+      }
+    }
+  }
+
+  return field;
+}
+
 function ensureAndAdvancePoliticianAges(game, deltaYears = 0, options = {}) {
   if (!game || typeof game !== 'object') return game;
   const year = Number(game.year || 2028);
+  const retiredFromSitting = [];
   const applyAge = (list, isSitting) => {
     if (!Array.isArray(list)) return list;
     const out = [];
@@ -17614,7 +18095,7 @@ function ensureAndAdvancePoliticianAges(game, deltaYears = 0, options = {}) {
       if (deltaYears > 0 && !retired) {
         if (nextAge >= 84) {
           retired = true;
-        } else if (nextAge >= 78) {
+        } else if (nextAge >= 78 && isSitting) {
           const roll = (Math.abs(version01Hash(`retire:${item.id || item.name}:${year}`)) % 100) / 100;
           // REQ-291: Longevity-adjusted retirement likelihood monotonicity within 78-83 band
           const longevityBoost = Math.min(0.35, Math.max(0, (nextLongevity - 10) * 0.015));
@@ -17622,15 +18103,6 @@ function ensureAndAdvancePoliticianAges(game, deltaYears = 0, options = {}) {
           if (roll < retireThreshold) retired = true;
         }
       }
-      if (isSitting && retired) {
-        continue;
-      }
-      const retiredYear = retired ? (item.retiredYear || year) : null;
-      // Prune long-retired politicians (>4 years) from non-sitting pool to prevent unbounded RAM/save growth
-      if (!isSitting && retired && (year - retiredYear) >= 4) {
-        continue;
-      }
-
       // REQ-291: Age-gated traits aging out
       let activeTraits = Array.isArray(item.traits) ? item.traits.slice() : [];
       activeTraits = activeTraits.map((tName) => {
@@ -17652,26 +18124,41 @@ function ensureAndAdvancePoliticianAges(game, deltaYears = 0, options = {}) {
         birthYear,
         careerLongevity: nextLongevity,
         traits: activeTraits,
-        retired,
+        retired: isSitting ? retired : false,
       };
-      if (retired) {
-        if (item.office || item.currentOffice) {
-          updatedItem.formerOffice = item.formerOffice || item.office || item.currentOffice;
-        }
-        updatedItem.office = null;
-        updatedItem.currentOffice = null;
-        updatedItem.isIncumbent = false;
-        updatedItem.incumbent = false;
-        updatedItem.retiredYear = retiredYear;
+      if (isSitting && retired) {
+        // [MINOR-1C] Do NOT delete politicians immediately on leaving office; archive cleanly onto the bench
+        retiredFromSitting.push({
+          ...updatedItem,
+          formerOffice: item.formerOffice || item.office || item.currentOffice || null,
+          office: null,
+          currentOffice: null,
+          isIncumbent: false,
+          incumbent: false,
+          retired: false,
+          leftOfficeYear: year,
+          isBenched: true,
+          isBenchedPolitician: true,
+          status: 'benched',
+        });
+        continue;
       }
+      // [MINOR-1C] Do NOT delete non-sitting benched politicians on simple age/retirement timers; pruning happens strictly via 5-primary / 10-election rules
       out.push(updatedItem);
     }
     return out;
   };
+  const nextSitting = options.skipSittingAging ? game.sittingMembers : applyAge(game.sittingMembers, true);
+  let nextPols = applyAge(game.politicians, false);
+  if (retiredFromSitting.length > 0 && Array.isArray(nextPols)) {
+    const polMap = new Map(nextPols.map((p) => [p.id, p]));
+    retiredFromSitting.forEach((b) => polMap.set(b.id, b));
+    nextPols = Array.from(polMap.values());
+  }
   return {
     ...game,
-    sittingMembers: options.skipSittingAging ? game.sittingMembers : applyAge(game.sittingMembers, true),
-    politicians: applyAge(game.politicians, false),
+    sittingMembers: nextSitting,
+    politicians: nextPols,
   };
 }
 
@@ -21906,20 +22393,7 @@ function startNextCycleInternal(game) {
     lastTierDropYear: { ...(tierEvalContext.lastTierDropYear || game.lastTierDropYear || {}) },
     organizations: rolledOrgs,
     sittingMembers: updatedSittingMembers,
-    politicians: (() => {
-      const _liveSitIds = new Set(updatedSittingMembers.map((m) => m && m.id).filter(Boolean));
-      const _prunedPols = (game.politicians || []).filter((p) => {
-        if (!p) return false;
-        if (_liveSitIds.has(p.id) || p.isFormerPresident || p.isScoutedPrimaryRecruit || p.switchedPartyYear) return true;
-        if ((p.retired || p.isRetired) && (nextYear - Number(p.retiredYear || nextYear)) >= 2) return false;
-        return true;
-      });
-      const _nonSitCap = _prunedPols.filter((p) => !_liveSitIds.has(p.id));
-      const _keepNonSitIds = new Set(
-        _nonSitCap.slice().sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0)).slice(0, 220).map((p) => p.id)
-      );
-      return _prunedPols.filter((p) => _liveSitIds.has(p.id) || p.isFormerPresident || p.isScoutedPrimaryRecruit || p.switchedPartyYear || _keepNonSitIds.has(p.id));
-    })(),
+    politicians: Array.isArray(game.politicians) ? game.politicians : [],
     councilOfElders,
     factionStandings: nextFactionStandings,
     factionConfidence: nextFactionConfidence,
@@ -21989,6 +22463,7 @@ function startNextCycleInternal(game) {
   };
 
   // REQ-192: Check Big-Tent Inflection Point trigger at cycle transition
+  refreshed = advanceBenchCycleCountersAndPrune(refreshed, nextYear, { prevYear: Number(game.year || (nextYear - 2)) });
   const crisisEval = checkIdentityCrisisTrigger(refreshed);
   if (refreshed.identityCrisis) {
     refreshed.identityCrisis = {
@@ -22655,6 +23130,8 @@ function resolveVersion01GeneralElection(game) {
   const repsByDistrict = new Map(
     (Array.isArray(result.representatives) ? result.representatives : []).map((r) => [r.districtId || r.id, r])
   );
+  const losingIncumbentsToBench = [];
+  const newElectionWinnersToBench = [];
   const nextSittingMembers = (game.sittingMembers || []).map((m) => {
     if (m.office === 'senate' && (Number(m.senateClass || m.class) === Number(activeSenateClass))) {
       const raceRes = senateResults.find((r) => r.stateId === m.stateId);
@@ -22662,7 +23139,8 @@ function resolveVersion01GeneralElection(game) {
         const winningParty = canonicalElectionParty(raceRes.winner);
         const lostOwnPrimaryAndSwitched = m.switchedPartyYear === game.year && raceRes.nominees?.[winningParty] && raceRes.nominees[winningParty] !== m.name;
         if (winningParty !== canonicalElectionParty(m.party || m.partyId) || lostOwnPrimaryAndSwitched) {
-          return generateFreshPoliticianForSeat({
+          losingIncumbentsToBench.push(m);
+          const freshWin = generateFreshPoliticianForSeat({
             office: 'senate',
             stateId: m.stateId,
             senateClass: Number(m.senateClass || m.class || activeSenateClass),
@@ -22672,6 +23150,8 @@ function resolveVersion01GeneralElection(game) {
             salt: `sen-flip-${m.stateId}-${game.year}`,
             isIncumbent: true,
           });
+          newElectionWinnersToBench.push(freshWin);
+          return freshWin;
         }
         return { ...m, party: winningParty, partyId: winningParty, caucus: winningParty, electionYear: game.year };
       }
@@ -22681,7 +23161,8 @@ function resolveVersion01GeneralElection(game) {
       if (govRes) {
         const winningParty = canonicalElectionParty(govRes.winner);
         if (winningParty !== canonicalElectionParty(m.party || m.partyId)) {
-          return generateFreshPoliticianForSeat({
+          losingIncumbentsToBench.push(m);
+          const freshWin = generateFreshPoliticianForSeat({
             office: 'governor',
             stateId: m.stateId,
             partyId: winningParty,
@@ -22690,6 +23171,8 @@ function resolveVersion01GeneralElection(game) {
             salt: `gov-flip-${m.stateId}-${game.year}`,
             isIncumbent: true,
           });
+          newElectionWinnersToBench.push(freshWin);
+          return freshWin;
         }
         return { ...m, party: winningParty, partyId: winningParty, caucus: winningParty, electionYear: game.year };
       }
@@ -22700,7 +23183,8 @@ function resolveVersion01GeneralElection(game) {
       if (repRes) {
         const winningParty = canonicalElectionParty(repRes.partyId || repRes.party);
         if (winningParty !== canonicalElectionParty(m.party || m.partyId)) {
-          return generateFreshPoliticianForSeat({
+          losingIncumbentsToBench.push(m);
+          const freshWin = generateFreshPoliticianForSeat({
             office: 'house',
             stateId: m.stateId || repRes.stateId,
             districtId: distKey,
@@ -22710,6 +23194,8 @@ function resolveVersion01GeneralElection(game) {
             salt: `house-flip-${distKey}-${game.year}`,
             isIncumbent: true,
           });
+          newElectionWinnersToBench.push(freshWin);
+          return freshWin;
         }
         return { ...m, party: winningParty, partyId: winningParty, caucus: winningParty, electionYear: game.year };
       }
@@ -22885,6 +23371,20 @@ function resolveVersion01GeneralElection(game) {
     });
   }
 
+  const _dedupedFinalSitting = deduplicateSittingMembers(finalSittingMembers);
+  const _benchSyncedElection = archiveLeavingPoliticiansToBench(
+    {
+      ...questRewardedResult,
+      sittingMembers: _dedupedFinalSitting,
+      politicians: questRewardedResult.politicians || game.politicians,
+      statePartyBench: questRewardedResult.statePartyBench || game.statePartyBench,
+    },
+    losingIncumbentsToBench,
+    newElectionWinnersToBench,
+    game.year || 2028,
+    { defeated: true }
+  );
+
   const resolved = {
     ...questRewardedResult,
     closeRaceSpoilerApplied: {},
@@ -22895,8 +23395,10 @@ function resolveVersion01GeneralElection(game) {
     generalElectionResolved: true,
     governingParty: nextGoverningParty,
     incumbentTermNumber: nextIncumbentTermNumber,
-    // [v0.18.7 QA-FIX] BUG-03: Deduplicate sittingMembers after general-election replacements
-    sittingMembers: deduplicateSittingMembers(finalSittingMembers),
+    // [v0.18.7 QA-FIX] BUG-03 + [MINOR-1C]: Retain defeated officials on state-by-state bench
+    sittingMembers: _benchSyncedElection.sittingMembers,
+    politicians: _benchSyncedElection.politicians,
+    statePartyBench: _benchSyncedElection.statePartyBench,
     generatedMembers: finalGeneratedMembers,
     generationCounter: genCounter,
     activeSenateClass,
@@ -29979,6 +30481,8 @@ function normalizeGame(parsed) {
   if (Array.isArray(ready.sittingMembers)) {
     ready.sittingMembers = ready.sittingMembers.map((m) => ensurePoliticianFactionAndTrait(m, ready));
   }
+  ready.statePartyBench = (parsed.statePartyBench && typeof parsed.statePartyBench === 'object') ? parsed.statePartyBench : (ready.statePartyBench || {});
+  ready = syncStatePartyBench(ready, { year: ready.year || 2028, skipPrune: true });
   if (ready.stateLegStandouts && typeof ready.stateLegStandouts === 'object') {
     Object.keys(ready.stateLegStandouts).forEach((pk) => {
       if (Array.isArray(ready.stateLegStandouts[pk])) {
@@ -31055,6 +31559,19 @@ window.PartyChairEngine = {
   snapshotCycleOpeningRatings,
   buildInitialPpMilestones,
   evaluateAndAwardPpMilestones,
+  // [MINOR-1C] State-by-State Politician Bench & Senate Nominee Pipeline Tuning
+  BENCH_PRIMARY_DROUGHT_LIMIT,
+  BENCH_ELECTION_DROUGHT_LIMIT,
+  SENATE_EXISTING_POLITICIAN_TARGET,
+  GOVERNOR_FOR_SENATE_RARE_RATE,
+  selectComebackTargetOffice,
+  normalizeBenchRecord,
+  shouldPruneBenchedPolitician,
+  syncStatePartyBench,
+  getStatePartyBench,
+  archiveLeavingPoliticiansToBench,
+  advanceBenchCycleCountersAndPrune,
+  applyBenchComebackAndSenatePipeline,
 };
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = window.PartyChairEngine;

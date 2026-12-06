@@ -418,6 +418,18 @@
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
       out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
     }
+    // [MINOR-1C] Preserve state-by-state party bench and bench drought counters across save migrations
+    out.statePartyBench = isPlainObject(out.statePartyBench) ? out.statePartyBench : {};
+    if (Array.isArray(out.politicians)) {
+      out.politicians = out.politicians.map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        return {
+          ...p,
+          cyclesSincePrimaryWin: Number.isFinite(Number(p.cyclesSincePrimaryWin)) ? Math.max(0, Math.round(Number(p.cyclesSincePrimaryWin))) : 0,
+          cyclesSinceElectionWin: Number.isFinite(Number(p.cyclesSinceElectionWin)) ? Math.max(0, Math.round(Number(p.cyclesSinceElectionWin))) : 0,
+        };
+      });
+    }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
   }
@@ -480,6 +492,18 @@
 
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
       out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
+    }
+    // [MINOR-1C] Preserve state-by-state party bench and bench drought counters across save migrations
+    out.statePartyBench = isPlainObject(out.statePartyBench) ? out.statePartyBench : {};
+    if (Array.isArray(out.politicians)) {
+      out.politicians = out.politicians.map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        return {
+          ...p,
+          cyclesSincePrimaryWin: Number.isFinite(Number(p.cyclesSincePrimaryWin)) ? Math.max(0, Math.round(Number(p.cyclesSincePrimaryWin))) : 0,
+          cyclesSinceElectionWin: Number.isFinite(Number(p.cyclesSinceElectionWin)) ? Math.max(0, Math.round(Number(p.cyclesSinceElectionWin))) : 0,
+        };
+      });
     }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
@@ -607,6 +631,18 @@
 
     if (Number.isFinite(Number(out.politicalPower ?? out.political_power))) {
       out.politicalPower = clamp(Math.round(Number(out.politicalPower ?? out.political_power)), 0, 9999);
+    }
+    // [MINOR-1C] Preserve state-by-state party bench and bench drought counters across save migrations
+    out.statePartyBench = isPlainObject(out.statePartyBench) ? out.statePartyBench : {};
+    if (Array.isArray(out.politicians)) {
+      out.politicians = out.politicians.map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        return {
+          ...p,
+          cyclesSincePrimaryWin: Number.isFinite(Number(p.cyclesSincePrimaryWin)) ? Math.max(0, Math.round(Number(p.cyclesSincePrimaryWin))) : 0,
+          cyclesSinceElectionWin: Number.isFinite(Number(p.cyclesSinceElectionWin)) ? Math.max(0, Math.round(Number(p.cyclesSinceElectionWin))) : 0,
+        };
+      });
     }
     out.schema = SAVE_SCHEMA_VERSION;
     return out;
