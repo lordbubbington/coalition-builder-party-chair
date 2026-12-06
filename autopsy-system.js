@@ -575,8 +575,44 @@
       let remainder = scaledDelta - perState * effectiveSids.length;
       let stateTotalMoved = 0;
 
+      const engAut = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof global !== 'undefined' && global.PartyChairEngine) || null;
+      const syncAutFactions = (stObj, pKey, repDelta) => {
+        if (!stObj || !pKey || !repDelta) return;
+        if (engAut?.distributePartyVoterDeltaToStateFactions) {
+          engAut.distributePartyVoterDeltaToStateFactions(vm, stObj, pKey, repDelta, { factions: game.factions });
+          return;
+        }
+        stObj.factions = stObj.factions || {};
+        vm.factions = vm.factions || {};
+        const liveFacs = Array.isArray(game.factions) ? game.factions : (window?.PartyChairData?.FACTIONS_CATALOG || []);
+        const pFacs = liveFacs.filter((f) => f && f.partyId === pKey);
+        if (!pFacs.length) return;
+        if (repDelta > 0) {
+          const baseAdd = Math.floor(repDelta / pFacs.length);
+          const rem = repDelta - baseAdd * pFacs.length;
+          pFacs.forEach((f, idx) => {
+            const d = baseAdd + (idx === 0 ? rem : 0);
+            stObj.factions[f.id] = Number(stObj.factions[f.id] || 0) + d;
+            vm.factions[f.id] = Number(vm.factions[f.id] || 0) + d;
+          });
+        } else {
+          const availTot = pFacs.reduce((s, f) => s + Math.max(0, Number(stObj.factions[f.id] || 0)), 0);
+          if (availTot <= 0) return;
+          let left = Math.min(Math.abs(repDelta), availTot);
+          pFacs.forEach((f, idx) => {
+            const cur = Math.max(0, Number(stObj.factions[f.id] || 0));
+            if (cur <= 0 || left <= 0) return;
+            const take = idx === pFacs.length - 1 ? Math.min(cur, left) : Math.min(cur, Math.round(Math.abs(repDelta) * (cur / availTot)));
+            left -= take;
+            stObj.factions[f.id] = cur - take;
+            vm.factions[f.id] = Math.max(0, Number(vm.factions[f.id] || 0) - take);
+          });
+        }
+      };
+
       for (const sid of effectiveSids) {
-        const stAff = stateMap[sid].affiliations;
+        const stObj = stateMap[sid];
+        const stAff = stObj.affiliations;
         const stepDelta = perState + (remainder !== 0 ? Math.sign(remainder) : 0);
         if (remainder !== 0) remainder -= Math.sign(remainder);
         if (!stepDelta) continue;
@@ -586,6 +622,7 @@
           const totalDonorPool = donorKeys.reduce((sum, k) => sum + Math.max(0, Number(stAff[k] || 0)), 0);
           const want = Math.min(stepDelta, totalDonorPool);
           if (want > 0 && totalDonorPool > 0) {
+            const takenByDonor = {};
             let movedHere = 0;
             donorKeys.forEach((k, idx) => {
               const avail = Math.max(0, Number(stAff[k] || 0));
@@ -595,6 +632,7 @@
               if (take < 0) take = 0;
               stAff[k] = Math.max(0, Math.round(avail - take));
               movedHere += take;
+              if (take > 0) takenByDonor[k] = (takenByDonor[k] || 0) + take;
             });
             if (movedHere < want) {
               for (const k of donorKeys) {
@@ -604,10 +642,15 @@
                 if (extra > 0) {
                   stAff[k] = Math.round(avail - extra);
                   movedHere += extra;
+                  takenByDonor[k] = (takenByDonor[k] || 0) + extra;
                 }
               }
             }
+            Object.entries(takenByDonor).forEach(([dk, tUnits]) => {
+              if (tUnits > 0) syncAutFactions(stObj, dk, -(tUnits * scaleFactor));
+            });
             stAff[pid] = Math.max(0, Math.round(Number(stAff[pid] || 0) + movedHere));
+            if (movedHere > 0) syncAutFactions(stObj, pid, movedHere * scaleFactor);
             stateTotalMoved += movedHere;
           }
         } else {
@@ -615,6 +658,10 @@
           const loss = Math.min(Math.abs(stepDelta), availParty);
           stAff[pid] = Math.max(0, Math.round(availParty - loss));
           stAff.independent = Math.max(0, Math.round(Number(stAff.independent || 0) + loss));
+          if (loss > 0) {
+            syncAutFactions(stObj, pid, -(loss * scaleFactor));
+            syncAutFactions(stObj, 'independent', loss * scaleFactor);
+          }
           stateTotalMoved -= loss;
         }
         syncThirdPartyTotal(stAff);

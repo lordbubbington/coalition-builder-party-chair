@@ -257,10 +257,18 @@
     const traits = cleanRoll < 0.28 ? ['Clean', 'Integrity'] : cleanRoll < 0.56 ? ['Pragmatist'] : ['Grassroots Organizer'];
     const rawParty = partyId === 'people' ? 'D' : partyId === 'heritage' ? 'R' : String(partyId || 'I').slice(0, 1).toUpperCase();
     const eng = getEngine();
-    const facList = (eng?.getFactionsCatalog ? eng.getFactionsCatalog() : (getData().FACTIONS_CATALOG || []))
-      .filter((f) => f && f.partyId === partyId);
+    const ocGame = options.game || null;
+    const resolveOcParty = (p) => (p === 'player' && ocGame?.player && !ocGame.player.custom ? (ocGame.player.baseTemplateId || 'people') : p);
+    const liveFacs = (Array.isArray(ocGame?.factions) && ocGame.factions.length)
+      ? ocGame.factions
+      : (eng?.getFactionsCatalog ? eng.getFactionsCatalog() : (getData().FACTIONS_CATALOG || []));
+    const effParty = resolveOcParty(partyId);
+    let facList = liveFacs.filter((f) => f && f.partyId === effParty);
+    if (!facList.length && eng?.factionsForParty) {
+      facList = eng.factionsForParty(effParty, ocGame) || [];
+    }
     const faction = facList.length ? facList[Math.floor(seededUnit(`${seedKey}:fac`) * facList.length)] : null;
-    return {
+    const rawCand = {
       id: options.id || `oc-cand-${partyId}-${stateId}-${Math.floor(seededUnit(seedKey) * 100000)}`,
       name: `${fn} ${ln}`,
       party: partyId,
@@ -273,22 +281,27 @@
       skill: Math.max(1, Math.min(5, Math.round(quality / 2))),
       fame,
       popularity: clamp(Math.round(42 + (fame - 35) * 0.4), 20, 85),
-      factionId: faction?.id || `${partyId}_main`,
-      faction: faction?.name || 'Mainstream Wing',
+      factionId: faction?.id || null,
+      faction: faction?.id || null,
+      factionLabel: faction?.name || 'Mainstream Wing',
       traits,
       age: 38 + Math.floor(seededUnit(`${seedKey}:age`) * 24),
     };
+    return eng?.ensurePoliticianFactionAssignment
+      ? eng.ensurePoliticianFactionAssignment(rawCand, ocGame, { partyId })
+      : { ...rawCand, factionId: rawCand.factionId || 'dem_liberal_establishment', faction: rawCand.faction || 'dem_liberal_establishment' };
   }
 
   function buildRaceCandidates(game, raceId, stateId, seedBase) {
     const playerPid = resolvePlayerPartyId(game);
     const candidates = {
-      people: generateDeterministicCandidate('people', stateId, `${seedBase}:people`, { id: `${raceId}:cand:people` }),
-      heritage: generateDeterministicCandidate('heritage', stateId, `${seedBase}:heritage`, { id: `${raceId}:cand:heritage` }),
+      people: generateDeterministicCandidate('people', stateId, `${seedBase}:people`, { id: `${raceId}:cand:people`, game }),
+      heritage: generateDeterministicCandidate('heritage', stateId, `${seedBase}:heritage`, { id: `${raceId}:cand:heritage`, game }),
     };
     if (!['people', 'heritage'].includes(playerPid)) {
       candidates[playerPid] = generateDeterministicCandidate(playerPid, stateId, `${seedBase}:${playerPid}`, {
         id: `${raceId}:cand:${playerPid}`,
+        game,
         minQuality: 5,
         maxQuality: 8,
         minFame: 24,
@@ -880,6 +893,7 @@
       const seedKey = `oc-scout:${working.seed || 2028}:${oc.oddYear}:${targetStateId}:${scoutIdx}`;
       const cand = generateDeterministicCandidate(playerPid, targetStateId, seedKey, {
         id: `scout-${playerPid}-${targetStateId}-${oc.oddYear}-${scoutIdx}`,
+        game: working,
         minQuality: 7,
         maxQuality: 9,
         minFame: 35,
@@ -1543,7 +1557,7 @@
       const res = race.result;
       if (!res) return;
       const winner = res.winner;
-      const winCand = race.candidates?.[winner] || generateDeterministicCandidate(winner, race.stateId, `${oddYear}:win:${race.id}`);
+      const winCand = race.candidates?.[winner] || generateDeterministicCandidate(winner, race.stateId, `${oddYear}:win:${race.id}`, { game });
 
       // Surrogate Fame rules (Section 3.3): Win grants +4 Fame; losing by >8% costs -2 Fame
       if (race.surrogateUsed && race.surrogateId) {
@@ -1575,7 +1589,8 @@
           office: 'governor',
           officeLabel: 'Governor',
           chamber: 'governor',
-          factionId: winCand.factionId || `${winner}_main`,
+          factionId: winCand.factionId || getEngine()?.ensurePoliticianFactionAssignment?.({ id: targetId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.factionId || `${winner}_main`,
+          faction: winCand.faction || getEngine()?.ensurePoliticianFactionAssignment?.({ id: targetId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.faction || null,
           quality: winCand.quality || 7,
           fame: winCand.fame || 50,
           traits: winCand.traits || ['Established politician'],
@@ -1620,7 +1635,8 @@
           office: 'house',
           officeLabel: 'House',
           chamber: 'house',
-          factionId: winCand.factionId || `${winner}_main`,
+          factionId: winCand.factionId || getEngine()?.ensurePoliticianFactionAssignment?.({ id: targetId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.factionId || `${winner}_main`,
+          faction: winCand.faction || getEngine()?.ensurePoliticianFactionAssignment?.({ id: targetId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.faction || null,
           quality: winCand.quality || 7,
           fame: winCand.fame || 42,
           traits: winCand.traits || ['Established politician'],
@@ -1632,15 +1648,16 @@
 
         if (nextReps.length) {
           let repFound = false;
+          const repFaction = winCand.factionId || getEngine()?.ensurePoliticianFactionAssignment?.({ id: targetId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.factionId || null;
           nextReps = nextReps.map((r) => {
             if (r && (r.districtId === race.districtId || r.id === targetId || r.id === race.districtId)) {
               repFound = true;
-              return { ...r, name: winCand.name, party: winner, partyId: winner };
+              return { ...r, name: winCand.name, party: winner, partyId: winner, ...(repFaction ? { factionId: repFaction, faction: repFaction } : {}) };
             }
             return r;
           });
           if (!repFound) {
-            nextReps.push({ id: targetId, districtId: race.districtId, stateId: race.stateId, name: winCand.name, party: winner, partyId: winner });
+            nextReps.push({ id: targetId, districtId: race.districtId, stateId: race.stateId, name: winCand.name, party: winner, partyId: winner, ...(repFaction ? { factionId: repFaction, faction: repFaction } : {}) });
           }
         }
       } else if (race.kind === 'senate_special') {
@@ -1670,7 +1687,8 @@
           chamber: 'senate',
           class: sClass,
           senateClass: sClass,
-          factionId: winCand.factionId || `${winner}_main`,
+          factionId: winCand.factionId || getEngine()?.ensurePoliticianFactionAssignment?.({ id: resolvedId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.factionId || `${winner}_main`,
+          faction: winCand.faction || getEngine()?.ensurePoliticianFactionAssignment?.({ id: resolvedId, name: winCand.name, party: winner, stateId: race.stateId }, game)?.faction || null,
           quality: winCand.quality || 7,
           fame: winCand.fame || 55,
           traits: winCand.traits || ['Established politician'],
@@ -1767,6 +1785,26 @@
             stRow.affiliations[pid] = Number(stRow.affiliations[pid] || 0) + sampleDelta;
             stRow.sampleVoters = Number(stRow.sampleVoters || 0) + sampleDelta;
             stRow.representedVoters = Number(stRow.representedVoters || 0) + votersGained;
+            const engOff = getEngine();
+            if (engOff?.distributePartyVoterDeltaToStateFactions) {
+              engOff.distributePartyVoterDeltaToStateFactions(nextVoterModel, stRow, pid, votersGained, { factions: game.factions });
+            } else {
+              stRow.factions = stRow.factions || {};
+              nextVoterModel.factions = nextVoterModel.factions || {};
+              const liveFacs = (Array.isArray(game.factions) && game.factions.length) ? game.factions : (getData().FACTIONS_CATALOG || []);
+              const pFacs = liveFacs.filter((f) => f && f.partyId === pid);
+              if (pFacs.length > 0) {
+                const weights = pFacs.map((f) => (f.status === 'fringe' ? 1 : f.status === 'minor' ? 5 : 20));
+                const wTot = weights.reduce((a, b) => a + b, 0) || 1;
+                let remGain = votersGained;
+                pFacs.forEach((f, idx) => {
+                  const share = idx === pFacs.length - 1 ? remGain : Math.round(votersGained * (weights[idx] / wTot));
+                  remGain -= share;
+                  stRow.factions[f.id] = Number(stRow.factions[f.id] || 0) + share;
+                  nextVoterModel.factions[f.id] = Number(nextVoterModel.factions[f.id] || 0) + share;
+                });
+              }
+            }
           }
           nextVoterModel.sampleVoters = Number(nextVoterModel.sampleVoters || 0) + sampleDelta;
           nextVoterModel.representedVoters = Number(nextVoterModel.representedVoters || 0) + votersGained;
