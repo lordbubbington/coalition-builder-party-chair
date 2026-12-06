@@ -9088,13 +9088,33 @@ function factionsTabMarkup() {
   // REQ-284: Nationwide aggregation or active state for 50-State Faction Inspector
   const isNationwide = factionInspectorState === 'nationwide';
   const activeState = isNationwide ? null : (STATES.find((s) => s.id === factionInspectorState) || STATES[0]);
+  const stateVmRecord = isNationwide
+    ? null
+    : (Array.isArray(game?.voterModel?.states)
+      ? game.voterModel.states.find((s) => s && (s.stateId === activeState.id || s.id === activeState.id))
+      : game?.voterModel?.states?.[activeState.id]);
   const stateFactions = isNationwide
     ? (game?.voterModel?.factions || window.PartyChairData?.FACTION_NATIONAL_TOTALS || {})
-    : (game?.voterModel?.states?.[activeState.id]?.factions || stateMatrix[activeState.id] || {});
+    : ((stateVmRecord?.factions && Object.keys(stateVmRecord.factions).length)
+      ? stateVmRecord.factions
+      : (stateMatrix[activeState.id] || {}));
 
-  const totalStateFactionVoters = isNationwide
-    ? catalog.reduce((sum, f) => sum + Number(stateFactions[f.id] ?? stateFactions[f.name] ?? f.targetVoters ?? 0), 0)
-    : catalog.reduce((sum, f) => sum + Number(stateFactions[f.id] ?? stateFactions[f.name] ?? 0), 0);
+  const seenStateFacKeys = new Set();
+  const totalStateFactionVoters = catalog.reduce((sum, f) => {
+    if (!f || seenStateFacKeys.has(f.id)) return sum;
+    seenStateFacKeys.add(f.id);
+    const val = isNationwide
+      ? Number(stateFactions[f.id] ?? stateFactions[f.name] ?? f.targetVoters ?? 0)
+      : Number(stateFactions[f.id] ?? stateFactions[f.name] ?? 0);
+    return sum + (Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0);
+  }, 0);
+  const expectedInspectorVoters = isNationwide
+    ? Number(game?.voterModel?.representedVoters || totalStateFactionVoters)
+    : Number(stateVmRecord?.representedVoters || totalStateFactionVoters);
+  const inspectorVariance = Math.abs(Math.round(totalStateFactionVoters - expectedInspectorVoters));
+  const inspectorVariancePct = expectedInspectorVoters > 0
+    ? ((inspectorVariance / expectedInspectorVoters) * 100).toFixed(3)
+    : '0.000';
 
   // Active Coalition Compacts Widget Helper
   function activeCompactsWidgetMarkup() {
@@ -9325,10 +9345,10 @@ function factionsTabMarkup() {
     `;
   }
 
-  const demFactions = catalog.filter((f) => f.partyId === 'people');
-  const gopFactions = catalog.filter((f) => f.partyId === 'heritage');
-  const swingFactions = catalog.filter((f) => f.partyId === 'independent' || f.id.startsWith('swg_'));
-  const minorFactions = catalog.filter((f) => !['people', 'heritage', 'independent'].includes(f.partyId) && !f.id.startsWith('swg_'));
+  const demFactions = catalog.filter((f) => f && f.partyId === 'people');
+  const gopFactions = catalog.filter((f) => f && f.partyId === 'heritage');
+  const swingFactions = catalog.filter((f) => f && (f.partyId === 'independent' || f.partyId === 'unaffiliated' || f.partyId === 'none' || (!f.partyId && String(f.id || '').startsWith('swg_'))));
+  const minorFactions = catalog.filter((f) => f && !['people', 'heritage', 'independent', 'unaffiliated', 'none'].includes(f.partyId) && (f.partyId || !String(f.id || '').startsWith('swg_')));
 
   return `
     <div class="v15-factions-layout">
@@ -9498,8 +9518,8 @@ function factionsTabMarkup() {
           </div>
           <div class="v15-state-stat">
             <small>Reconciliation Variance</small>
-            <b style="color:#75c89a">0 Variance (0.000%)</b>
-            <span class="v15-cert-badge-small">✔ Strictly Reconciled to Baseline</span>
+            <b style="color:${inspectorVariance === 0 ? '#75c89a' : '#e2bd70'}">${inspectorVariance.toLocaleString()} Variance (${inspectorVariancePct}%)</b>
+            <span class="v15-cert-badge-small">${inspectorVariance === 0 ? '✔ Strictly Reconciled to Baseline' : '● Live Electorate Synced'}</span>
           </div>
         </div>
 

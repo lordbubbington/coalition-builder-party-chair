@@ -56,15 +56,35 @@
     return AUTO_CANDIDATE_RATES[t] || AUTO_CANDIDATE_RATES[1];
   }
 
+  function resolveAutoFaction(game, partyId, raceId, stateId, seedKey) {
+    const data = root.PartyChairData || {};
+    const catalog = (Array.isArray(game?.factions) && game.factions.length) ? game.factions : (data.FACTIONS_CATALOG || []);
+    let partyPool = catalog.filter((f) => f && f.partyId === partyId && !['racial', 'demographic'].includes(f.type));
+    if (!partyPool.length) partyPool = catalog.filter((f) => f && f.partyId === partyId);
+    if (!partyPool.length && partyId === 'player' && game?.player && !game.player.custom) {
+      const baseId = game.player.baseTemplateId || 'people';
+      partyPool = catalog.filter((f) => f && f.partyId === baseId);
+    }
+    if (!partyPool.length && root.PartyChairEngine?.factionsForParty) {
+      partyPool = root.PartyChairEngine.factionsForParty(partyId, game) || [];
+    }
+    if (!partyPool.length) {
+      return { id: 'dem_liberal_establishment', name: 'The Liberal Establishment' };
+    }
+    const idx = Math.floor(detHash(`fac:${seedKey}:${partyId}:${raceId}:${stateId}`) * partyPool.length) % partyPool.length;
+    return partyPool[idx] || partyPool[0];
+  }
+
   function buildAutoCandidate(game, raceId, stateId, partyId, officeKind, idx) {
     const data = root.PartyChairData || {};
     const stateObj = (data.STATES || []).find((s) => s.id === stateId);
     const stateName = stateObj?.name || stateId;
     const year = Number(game.year || 2028);
     const seed = Number(game.seed || 2028);
+    const pickedFac = resolveAutoFaction(game, partyId, raceId, stateId, `${seed}:${year}:${idx}`);
     if (typeof data.VERSION_01_STATE_RECRUIT === 'function') {
       const base = data.VERSION_01_STATE_RECRUIT(raceId, stateName, partyId, seed + year + idx * 17, idx);
-      return {
+      const candRec = {
         ...base,
         id: `auto:${year}:${partyId}:${raceId}`,
         party: partyId,
@@ -72,10 +92,16 @@
         stateId,
         raceId,
         office: officeKind,
+        factionId: (base.factionId && !/_main$/.test(String(base.factionId))) ? base.factionId : pickedFac.id,
+        faction: (base.factionId && !/_main$/.test(String(base.factionId))) ? (base.faction || base.factionId) : pickedFac.id,
+        factionLabel: pickedFac.name || base.factionLabel,
         autoCandidate: true,
         recruit: false,
         poll: Math.max(15, Math.min(45, Number(base.poll || 24))),
       };
+      return root.PartyChairEngine?.ensurePoliticianFactionAssignment
+        ? root.PartyChairEngine.ensurePoliticianFactionAssignment(candRec, game, { partyId })
+        : candRec;
     }
     const firstNames = ['Alex', 'Jordan', 'Morgan', 'Taylor', 'Casey', 'Riley', 'Drew', 'Quinn', 'Avery', 'Sam'];
     const lastNames = ['Rivera', 'Chen', 'Patel', 'Brooks', 'Morales', 'Hayes', 'Nguyen', 'Grant', 'Ellis', 'Walsh'];
@@ -90,7 +116,10 @@
       stateId,
       raceId,
       office: officeKind,
-      wing: 'Grassroots',
+      factionId: pickedFac.id,
+      faction: pickedFac.id,
+      factionLabel: pickedFac.name,
+      wing: pickedFac.name || 'Grassroots',
       quality: 5 + Math.floor(detHash(`q:${seed}:${year}:${partyId}:${raceId}`) * 3),
       fame: 20 + Math.floor(detHash(`f:${seed}:${year}:${partyId}:${raceId}`) * 25),
       poll: 24,

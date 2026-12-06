@@ -1768,35 +1768,62 @@
       const rngVal = hashFloat(`shBlitz:${game.seed || 2028}:${game.year || 2028}:${month}:${stateId}:${blitzCount}`);
       const addedVoters = Math.floor(rngVal * 1000) + 1;
 
-      let nextVoterModel = game.voterModel;
-      if (game.voterModel && Array.isArray(game.voterModel.states)) {
-        nextVoterModel = {
-          ...game.voterModel,
-          states: game.voterModel.states.map((st) => {
-            if ((st.stateId || st.id) !== stateId || !st.affiliations) return st;
-            const aff = { ...st.affiliations };
-            aff[playerPid] = Math.round(Number(aff[playerPid] || 0) + addedVoters);
-            const isMinor = !['people', 'heritage', 'independent'].includes(playerPid);
-            if (isMinor && aff.thirdParty !== undefined) {
-              aff.thirdParty = Math.round(
-                Number(aff.liberty || 0)
-                + Number(aff.green || 0)
-                + Number(aff.constitution || 0)
-                + Number(aff.socialist || 0)
-                + Number(aff.other || 0)
-                + (game.player?.custom ? Number(aff.player || 0) : 0)
-              );
+      let nextVoterModel = game.voterModel ? JSON.parse(JSON.stringify(game.voterModel)) : null;
+      if (nextVoterModel && Array.isArray(nextVoterModel.states)) {
+        const is1to1Blitz = nextVoterModel.voterScale === '1:1' || Number(nextVoterModel.sampleVoters || 0) >= 10_000_000;
+        const sampleBlitzDelta = is1to1Blitz ? addedVoters : Math.max(1, Math.round(addedVoters / 100));
+        const stRow = nextVoterModel.states.find((st) => st && (st.stateId === stateId || st.id === stateId));
+        if (stRow && stRow.affiliations) {
+          stRow.affiliations[playerPid] = Math.round(Number(stRow.affiliations[playerPid] || 0) + sampleBlitzDelta);
+          const isMinor = !['people', 'heritage', 'independent'].includes(playerPid);
+          if (isMinor && stRow.affiliations.thirdParty !== undefined) {
+            stRow.affiliations.thirdParty = Math.round(
+              Number(stRow.affiliations.liberty || 0)
+              + Number(stRow.affiliations.green || 0)
+              + Number(stRow.affiliations.constitution || 0)
+              + Number(stRow.affiliations.socialist || 0)
+              + Number(stRow.affiliations.other || 0)
+              + (game.player?.custom ? Number(stRow.affiliations.player || 0) : 0)
+            );
+          }
+          if (stRow.totalVoters !== undefined) {
+            stRow.totalVoters = Math.round(Number(stRow.totalVoters || 0) + addedVoters);
+          }
+          if (stRow.representedVoters !== undefined) {
+            stRow.representedVoters = Math.round(Number(stRow.representedVoters || 0) + addedVoters);
+          }
+          if (stRow.sampleVoters !== undefined) {
+            stRow.sampleVoters = Math.round(Number(stRow.sampleVoters || 0) + sampleBlitzDelta);
+          }
+          const engMod = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof global !== 'undefined' && global.PartyChairEngine) || null;
+          if (engMod?.distributePartyVoterDeltaToStateFactions) {
+            engMod.distributePartyVoterDeltaToStateFactions(nextVoterModel, stRow, playerPid, addedVoters, { factions: game.factions });
+          } else {
+            stRow.factions = stRow.factions || {};
+            nextVoterModel.factions = nextVoterModel.factions || {};
+            const liveFacs = (Array.isArray(game.factions) && game.factions.length) ? game.factions : (window?.PartyChairData?.FACTIONS_CATALOG || []);
+            const partyFacs = liveFacs.filter((f) => f && f.partyId === playerPid);
+            if (partyFacs.length > 0) {
+              const weights = partyFacs.map((f) => (f.status === 'fringe' ? 1 : f.status === 'minor' ? 5 : 20));
+              const wTot = weights.reduce((a, b) => a + b, 0) || 1;
+              let remAdd = addedVoters;
+              partyFacs.forEach((f, idx) => {
+                const share = idx === partyFacs.length - 1 ? remAdd : Math.round(addedVoters * (weights[idx] / wTot));
+                remAdd -= share;
+                stRow.factions[f.id] = Number(stRow.factions[f.id] || 0) + share;
+                nextVoterModel.factions[f.id] = Number(nextVoterModel.factions[f.id] || 0) + share;
+              });
             }
-            const nextSt = { ...st, affiliations: aff };
-            if (st.totalVoters !== undefined) {
-              nextSt.totalVoters = Math.round(Number(st.totalVoters || 0) + addedVoters);
+          }
+          if (nextVoterModel.affiliations) {
+            if (nextVoterModel.affiliations[playerPid]) {
+              nextVoterModel.affiliations[playerPid].sampleVoters = Number(nextVoterModel.affiliations[playerPid].sampleVoters || 0) + sampleBlitzDelta;
+              nextVoterModel.affiliations[playerPid].representedVoters = Number(nextVoterModel.affiliations[playerPid].representedVoters || 0) + addedVoters;
             }
-            if (st.representedVoters !== undefined) {
-              nextSt.representedVoters = Math.round(Number(st.representedVoters || 0) + addedVoters);
-            }
-            return nextSt;
-          }),
-        };
+            nextVoterModel.sampleVoters = Number(nextVoterModel.sampleVoters || 0) + sampleBlitzDelta;
+            nextVoterModel.representedVoters = Number(nextVoterModel.representedVoters || 0) + addedVoters;
+          }
+        }
       }
 
       const prevBoosts = c.generalPersuasionStateBoosts || {};

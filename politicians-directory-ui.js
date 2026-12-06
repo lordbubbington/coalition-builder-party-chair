@@ -126,8 +126,18 @@
   }
 
   function resolveFactionLabel(game, m) {
-    const fId = m.factionId || m.faction;
-    if (!fId) return '—';
+    let fId = m?.factionId || m?.faction;
+    const eng = root.PartyChairEngine;
+    if ((!fId || /_main$/i.test(String(fId)) || ['coalition', 'grassroots', 'mainstream wing', 'unassigned'].includes(String(fId).toLowerCase())) && eng?.ensurePoliticianFactionAssignment) {
+      const assigned = eng.ensurePoliticianFactionAssignment(m, game);
+      fId = assigned?.factionId || assigned?.faction || fId;
+    }
+    if (!fId) {
+      const fallbackFac = (game?.factions && game.factions.length ? game.factions : (root.PartyChairData?.FACTIONS_CATALOG || []))
+        .find((f) => f && f.partyId === (m?.party || m?.partyId || 'people'))
+        || (root.PartyChairData?.FACTIONS_CATALOG || [])[0];
+      return fallbackFac?.name || 'Coalition';
+    }
     const list = (game?.factions && game.factions.length) ? game.factions : (root.PartyChairData?.FACTIONS_CATALOG || []);
     const found = list.find((f) => f && (f.id === fId || f.name === fId || f.legacyId === fId));
     return found ? found.name : String(fId);

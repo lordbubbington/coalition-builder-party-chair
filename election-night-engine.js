@@ -1514,9 +1514,38 @@
           if ((incumbent.fame || 0) > 70 && ['attorney_general', 'state_treasurer', 'lieutenant_governor'].includes(office.officeKey)) {
             incumbent.statewideStandout = true;
           }
+          if (typeof window !== 'undefined' && window.PartyChairEngine?.ensurePoliticianFactionAssignment) {
+            const fixed = window.PartyChairEngine.ensurePoliticianFactionAssignment(incumbent, game);
+            if (fixed?.factionId) {
+              incumbent.factionId = fixed.factionId;
+              incumbent.faction = fixed.faction || fixed.factionId;
+              if (fixed.factionLabel) incumbent.factionLabel = fixed.factionLabel;
+            }
+          }
         } else {
           incumbent.party = winner;
+          incumbent.partyId = winner;
           incumbent.isIncumbent = true;
+          // Ensure flipped minor statewide officeholder gets a valid faction for the winning party
+          incumbent.factionId = null;
+          incumbent.faction = null;
+          if (typeof window !== 'undefined' && window.PartyChairEngine?.ensurePoliticianFactionAssignment) {
+            const reassigned = window.PartyChairEngine.ensurePoliticianFactionAssignment(incumbent, game, { partyId: winner, forceReassign: true });
+            if (reassigned?.factionId) {
+              incumbent.factionId = reassigned.factionId;
+              incumbent.faction = reassigned.faction || reassigned.factionId;
+              if (reassigned.factionLabel) incumbent.factionLabel = reassigned.factionLabel;
+            }
+          } else {
+            const facs = (Array.isArray(game.factions) && game.factions.length) ? game.factions : (window?.PartyChairData?.FACTIONS_CATALOG || []);
+            const wFacs = facs.filter((f) => f && f.partyId === winner);
+            const fallbackF = wFacs[0] || facs[0];
+            if (fallbackF) {
+              incumbent.factionId = fallbackF.id;
+              incumbent.faction = fallbackF.id;
+              incumbent.factionLabel = fallbackF.name;
+            }
+          }
         }
       }
     });

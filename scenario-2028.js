@@ -6643,10 +6643,10 @@ function generatePoliticianRatings(seedKey, targetQuality = 6, options = {}) {
 const STATE_BY_ID = Object.fromEntries(VERSION_01_STATES.map((s) => [s.id, s]));
 
 // REQ-159: Public perception & ideological mapping of all politicians to constituent factions
-function resolvePoliticianFactionId(member) {
+function resolvePoliticianFactionId(member, liveFactions = null) {
   if (!member) return 'dem_liberal_establishment';
   const name = member.name || '';
-  const party = member.party || member.partyId || 'people';
+  const party = member.party || member.partyId || member.caucus || 'people';
   const state = member.state || member.stateId || '';
 
   // Specific high-profile alignments by public perception
@@ -6792,6 +6792,20 @@ function resolvePoliticianFactionId(member) {
   }
   if (party === 'socialist') {
     return (h % 2 === 0) ? 'soc_socialists' : 'soc_communists';
+  }
+
+  // Check live/custom/emergent factions matching party before Democratic default
+  const cat = (Array.isArray(liveFactions) && liveFactions.length)
+    ? liveFactions
+    : ((typeof window !== 'undefined' && Array.isArray(window.PartyChairData?.FACTIONS_CATALOG)) ? window.PartyChairData.FACTIONS_CATALOG : []);
+  if (cat.length > 0 && party !== 'people') {
+    const matched = cat.filter((f) => f && f.partyId === party && !['racial', 'demographic'].includes(f.type));
+    const pool = matched.length ? matched : cat.filter((f) => f && f.partyId === party);
+    if (pool.length > 0) return pool[h % pool.length].id;
+    if (party === 'independent') {
+      const indPool = cat.filter((f) => f && (f.partyId === 'independent' || String(f.id || '').startsWith('swg_')));
+      if (indPool.length > 0) return indPool[h % indPool.length].id;
+    }
   }
 
   // [v0.18.5] Keep generic hash fallback strictly ideological (never randomly assign racial/demographic factions)

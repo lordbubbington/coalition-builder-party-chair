@@ -1703,7 +1703,7 @@ function resolveFaction(idOrLegacy, partyId = null, game = null) {
   let pid = partyId;
   if (pid === 'democrat') pid = 'people';
   if (pid === 'republican') pid = 'heritage';
-  if (pid === 'liberty') pid = 'libertarian';
+  if (pid === 'libertarian') pid = 'liberty';
 
   const cat = getFactionsCatalog();
   const nameToId = window.PartyChairData?.FACTION_NAME_TO_ID || {};
@@ -1720,6 +1720,151 @@ function resolveFaction(idOrLegacy, partyId = null, game = null) {
 
   const partyFallback = pid ? factionsForParty(pid, game) : allFactionsCatalog();
   return partyFallback[0] || cat[0] || FACTIONS[0];
+}
+
+// [minor-1b-factions] Universal canonical politician faction resolver & save backfill
+function ensurePoliticianFactionAssignment(pol, game = null) {
+  if (!pol || typeof pol !== 'object') return pol;
+  const rawParty = pol.party || pol.partyId || pol.caucus || 'people';
+  let pid = rawParty;
+  if (pid === 'democrat') pid = 'people';
+  if (pid === 'republican') pid = 'heritage';
+  if (pid === 'libertarian') pid = 'liberty';
+  if (pid === 'ind' || pid === 'unaffiliated') pid = 'independent';
+
+  const liveFactions = (Array.isArray(game?.factions) && game.factions.length) ? game.factions : allFactionsCatalog();
+  let partyFactions = [];
+  if (pid === 'independent') {
+    partyFactions = liveFactions.filter((f) => f && (f.partyId === 'independent' || f.partyId === 'unaffiliated' || (pol.caucus && pol.caucus !== 'unaligned' && f.partyId === pol.caucus)));
+    if (!partyFactions.length) {
+      partyFactions = liveFactions.filter((f) => f && !String(f.id || '').startsWith('nv_'));
+    }
+  } else {
+    partyFactions = factionsForParty(pid, game) || [];
+    if (!partyFactions.length) {
+      partyFactions = liveFactions.filter((f) => f && f.partyId === pid);
+    }
+  }
+  const pool = partyFactions.length ? partyFactions : liveFactions.filter((f) => f && !String(f.id || '').startsWith('nv_'));
+  const validIds = new Set(partyFactions.map((f) => f.id));
+
+  const rawFaction = pol.factionId || pol.faction || null;
+  const isPlaceholder = !rawFaction
+    || String(rawFaction) === 'Coalition'
+    || String(rawFaction) === 'unassigned'
+    || /_main$/.test(String(rawFaction));
+
+  let resolvedObj = null;
+  if (!isPlaceholder) {
+    resolvedObj = partyFactions.find((f) => f.id === rawFaction || f.name === rawFaction) || null;
+    if (!resolvedObj && (pid === 'people' || pid === 'heritage')) {
+      const legacyMapped = LEGACY_WING_MAP[pid]?.[rawFaction];
+      if (legacyMapped) resolvedObj = partyFactions.find((f) => f.id === legacyMapped) || null;
+    }
+    if (!resolvedObj) {
+      const catHit = liveFactions.find((f) => f && (f.id === rawFaction || f.name === rawFaction));
+      if (catHit && (!validIds.size || validIds.has(catHit.id))) {
+        resolvedObj = catHit;
+      }
+    }
+  }
+
+  if (!resolvedObj && window.PartyChairData?.resolvePoliticianFactionId) {
+    const dataPickedId = window.PartyChairData.resolvePoliticianFactionId({ ...pol, party: pid, partyId: pid }, liveFactions);
+    if (dataPickedId) {
+      resolvedObj = partyFactions.find((f) => f.id === dataPickedId) || liveFactions.find((f) => f.id === dataPickedId) || null;
+      if (resolvedObj && validIds.size && !validIds.has(resolvedObj.id)) {
+        resolvedObj = null;
+      }
+    }
+  }
+
+  if (!resolvedObj && pool.length) {
+    const hVal = Math.abs(hash(`fac-assign:${pol.id || pol.name || ''}:${pol.stateId || pol.districtId || ''}:${pid}`));
+    const idx = Math.floor(hVal * pool.length) % pool.length;
+    resolvedObj = pool[idx] || pool[0];
+  }
+
+  if (!resolvedObj) {
+    const fbId = DEFAULT_PARTY_FACTION_FALLBACK[pid] || 'dem_liberal_establishment';
+    resolvedObj = liveFactions.find((f) => f && f.id === fbId) || { id: fbId, name: fbId };
+  }
+
+  const keepFaction = pol.faction && (pol.faction === resolvedObj.id || pol.faction === resolvedObj.name);
+  return {
+    ...pol,
+    factionId: resolvedObj.id,
+    faction: keepFaction ? pol.faction : resolvedObj.id,
+    factionLabel: resolvedObj.name || resolvedObj.id,
+  };
+}
+
+function backfillAllPoliticianFactions(game) {
+  if (!game || typeof game !== 'object') return game;
+  const fixOne = (p) => (p && typeof p === 'object' ? ensurePoliticianFactionAssignment(p, game) : p);
+  const next = { ...game };
+  if (Array.isArray(game.sittingMembers)) {
+    next.sittingMembers = game.sittingMembers.map(fixOne);
+  }
+  if (Array.isArray(game.politicians)) {
+    next.politicians = game.politicians.map(fixOne);
+  }
+  if (Array.isArray(game.generatedMembers)) {
+    next.generatedMembers = game.generatedMembers.map(fixOne);
+  }
+  if (Array.isArray(game.representatives)) {
+    next.representatives = game.representatives.map(fixOne);
+  }
+  if (game.stateLegStandouts && typeof game.stateLegStandouts === 'object') {
+    const nextStandouts = {};
+    Object.keys(game.stateLegStandouts).forEach((pid) => {
+      const arr = game.stateLegStandouts[pid];
+      nextStandouts[pid] = Array.isArray(arr) ? arr.map(fixOne) : arr;
+    });
+    next.stateLegStandouts = nextStandouts;
+  }
+  if (game.primaryFields && typeof game.primaryFields === 'object') {
+    const nextPf = {};
+    Object.keys(game.primaryFields).forEach((rk) => {
+      const byParty = game.primaryFields[rk];
+      if (!byParty || typeof byParty !== 'object') { nextPf[rk] = byParty; return; }
+      const nextByP = {};
+      Object.keys(byParty).forEach((pid) => {
+        const list = byParty[pid];
+        nextByP[pid] = Array.isArray(list) ? list.map(fixOne) : list;
+      });
+      nextPf[rk] = nextByP;
+    });
+    next.primaryFields = nextPf;
+  }
+  if (game.primaries && typeof game.primaries === 'object' && game.primaries.fields) {
+    const nextFields = {};
+    Object.keys(game.primaries.fields).forEach((rk) => {
+      const byParty = game.primaries.fields[rk];
+      if (!byParty || typeof byParty !== 'object') { nextFields[rk] = byParty; return; }
+      const nextByP = {};
+      Object.keys(byParty).forEach((pid) => {
+        const list = byParty[pid];
+        nextByP[pid] = Array.isArray(list) ? list.map(fixOne) : list;
+      });
+      nextFields[rk] = nextByP;
+    });
+    next.primaries = { ...game.primaries, fields: nextFields };
+  }
+  if (game.offCycle && Array.isArray(game.offCycle.races)) {
+    next.offCycle = {
+      ...game.offCycle,
+      races: game.offCycle.races.map((r) => {
+        if (!r || !r.candidates || typeof r.candidates !== 'object') return r;
+        const nextCands = {};
+        Object.keys(r.candidates).forEach((pid) => {
+          nextCands[pid] = fixOne(r.candidates[pid]);
+        });
+        return { ...r, candidates: nextCands };
+      }),
+    };
+  }
+  return next;
 }
 
 // REQ-147 & REQ-193: Grassroots Fundraising Multiplier: M = 0.50 + (Average_Happiness / 100) * 0.70 (+0.25 under Vanguard doctrine)
@@ -2549,7 +2694,7 @@ function lockInStateLegislativeSlateVoters(game) {
       const pop = getStateVotingPop(stateId);
       const grant = Math.round(pop * 0.001); // 0.1% of state voting population per surge
       if (grant > 0) {
-        transferVotersInModel(updatedVoterModel, stateId, grant, identityId);
+        transferVotersInModel(updatedVoterModel, stateId, grant, identityId, { factions: game.factions });
         anyTransferred = true;
       }
     });
@@ -2566,14 +2711,14 @@ function lockInStateLegislativeSlateVoters(game) {
       if (houseTier > 0 && houseOnCycle) {
         const grant = Math.round(pop * 0.001 * houseTier); // 0.1% per slate level (0.5% at tier 5)
         if (grant > 0) {
-          transferVotersInModel(updatedVoterModel, stateId, grant, identityId);
+          transferVotersInModel(updatedVoterModel, stateId, grant, identityId, { factions: game.factions });
           anyTransferred = true;
         }
       }
       if (senateTier > 0 && senateOnCycle) {
         const grant = Math.round(pop * 0.001 * senateTier); // 0.1% per slate level (0.5% at tier 5)
         if (grant > 0) {
-          transferVotersInModel(updatedVoterModel, stateId, grant, identityId);
+          transferVotersInModel(updatedVoterModel, stateId, grant, identityId, { factions: game.factions });
           anyTransferred = true;
         }
       }
@@ -3279,7 +3424,7 @@ function enrichCandidateForV07(candidate) {
   };
   const careerMilestones = Array.isArray(candidate.careerMilestones) ? [...candidate.careerMilestones] : [];
 
-  return {
+  return ensurePoliticianFactionAssignment({
     ...candidate,
     party,
     rawParty: isInd ? 'I' : (candidate.rawParty || (party === 'people' ? 'D' : party === 'heritage' ? 'R' : party.slice(0, 1).toUpperCase())),
@@ -3312,7 +3457,7 @@ function enrichCandidateForV07(candidate) {
       ideology: r.ideology ?? regionalStrength,
       discipline: r.discipline ?? debate,
     },
-  };
+  });
 }
 
 function getIndependentCaucusSummary(game) {
@@ -3760,12 +3905,108 @@ function getEligibleOverallQuests(game) {
   return list.filter((quest) => quest.checkEligibility(game));
 }
 
-function addVotersToModel(voterModel, stateId, voterCount, partyId) {
+function resolveLiveFactionsList(voterModel = null, options = {}) {
+  const baseCatalog = getFactionsCatalog();
+  const explicit = Array.isArray(options?.factions) && options.factions.length
+    ? options.factions
+    : (Array.isArray(voterModel?._liveFactions) && voterModel._liveFactions.length ? voterModel._liveFactions : null);
+  const catalog = explicit || baseCatalog;
+  return Array.isArray(catalog) ? catalog : [];
+}
+
+function distributePartyVoterDeltaToStateFactions(voterModel, stateOrId, partyId, deltaVoters, options = {}) {
+  if (!voterModel || !stateOrId || !partyId) return 0;
+  const targetState = typeof stateOrId === 'string'
+    ? (Array.isArray(voterModel.states) ? voterModel.states.find((s) => s && (s.stateId === stateOrId || s.id === stateOrId)) : null)
+    : stateOrId;
+  if (!targetState) return 0;
+  const amount = Math.round(Number(deltaVoters || 0));
+  if (amount === 0) return 0;
+
+  targetState.factions = targetState.factions || {};
+  voterModel.factions = voterModel.factions || {};
+
+  const catalog = resolveLiveFactionsList(voterModel, options);
+  let partyFactions = catalog.filter((f) => f && f.partyId === partyId);
+  if (partyId === 'independent' && partyFactions.length === 0) {
+    partyFactions = catalog.filter((f) => f && (f.partyId === 'independent' || (String(f.id || '').startsWith('swg_') && !['people', 'heritage', 'player'].includes(f.partyId))));
+  }
+  if (partyId === 'player' && partyFactions.length === 0 && Array.isArray(voterModel._customFactionIds) && voterModel._customFactionIds.length > 0) {
+    partyFactions = voterModel._customFactionIds.map((fid) => catalog.find((f) => f.id === fid) || { id: fid, partyId: 'player', status: 'major' });
+  }
+
+  if (amount > 0) {
+    if (partyFactions.length > 0) {
+      const drivingFid = options?.drivingFactionId || options?.factionId || null;
+      const weights = partyFactions.map((f) => {
+        const status = f.status || 'major';
+        let baseW = status === 'fringe' ? 1 : (status === 'minor' ? 5 : 20);
+        if (drivingFid && f.id === drivingFid) {
+          baseW = 50;
+        } else if (drivingFid) {
+          const df = catalog.find((x) => x.id === drivingFid);
+          if (df?.growthProfile?.archetype && f.growthProfile?.archetype === df.growthProfile.archetype) {
+            baseW *= 1.5;
+          }
+        }
+        return baseW;
+      });
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+      let rem = amount;
+      partyFactions.forEach((f, idx) => {
+        const share = idx === partyFactions.length - 1 ? rem : Math.round(amount * (weights[idx] / totalWeight));
+        rem -= share;
+        targetState.factions[f.id] = Number(targetState.factions[f.id] || 0) + share;
+        voterModel.factions[f.id] = Number(voterModel.factions[f.id] || 0) + share;
+      });
+      return amount;
+    }
+    const fallbackKey = partyId === 'player'
+      ? ((voterModel.factions?.custom_founding_faction !== undefined || targetState.factions?.custom_founding_faction !== undefined)
+          ? 'custom_founding_faction'
+          : 'custom_founding_coalition')
+      : partyId;
+    targetState.factions[fallbackKey] = Number(targetState.factions[fallbackKey] || 0) + amount;
+    voterModel.factions[fallbackKey] = Number(voterModel.factions[fallbackKey] || 0) + amount;
+    return amount;
+  }
+
+  // Negative delta: deduct proportionally from available party factions without going below 0
+  const deductWant = Math.abs(amount);
+  const availFactions = partyFactions.length
+    ? partyFactions
+    : [{ id: partyId === 'player' ? ((targetState.factions.custom_founding_faction !== undefined) ? 'custom_founding_faction' : 'custom_founding_coalition') : partyId }];
+  const availTotal = availFactions.reduce((s, f) => s + Math.max(0, Number(targetState.factions[f.id] || 0)), 0);
+  if (availTotal <= 0) return 0;
+  const targetTake = Math.min(deductWant, availTotal);
+  let remTake = targetTake;
+  availFactions.forEach((f, idx) => {
+    const cur = Math.max(0, Number(targetState.factions[f.id] || 0));
+    if (cur <= 0 || remTake <= 0) return;
+    const portion = idx === availFactions.length - 1
+      ? Math.min(cur, remTake)
+      : Math.min(cur, Math.round(targetTake * (cur / availTotal)));
+    remTake -= portion;
+    targetState.factions[f.id] = cur - portion;
+    if (f.name && targetState.factions[f.name] !== undefined) {
+      targetState.factions[f.name] = Math.max(0, Number(targetState.factions[f.name] || 0) - portion);
+    }
+    voterModel.factions[f.id] = Math.max(0, Number(voterModel.factions[f.id] || 0) - portion);
+    if (f.name && voterModel.factions[f.name] !== undefined) {
+      voterModel.factions[f.name] = Math.max(0, Number(voterModel.factions[f.name] || 0) - portion);
+    }
+  });
+  return -(targetTake - remTake);
+}
+
+function addVotersToModel(voterModel, stateId, voterCount, partyId, options = {}) {
   if (!voterModel || !voterModel.states) return;
   const targetState = voterModel.states.find((s) => s.stateId === stateId || s.id === stateId);
   if (!targetState) return;
 
-  const sampleDelta = Math.round(voterCount);
+  const is1to1 = voterModel.voterScale === '1:1' || Number(voterModel.sampleVoters || 0) >= 10_000_000;
+  const scaleMult = is1to1 ? 1 : 100;
+  const sampleDelta = is1to1 ? Math.round(voterCount) : Math.max(1, Math.round(voterCount / scaleMult));
 
   targetState.cvap = (targetState.cvap || 0) + voterCount;
   targetState.representedVoters = (targetState.representedVoters || 0) + voterCount;
@@ -3780,39 +4021,8 @@ function addVotersToModel(voterModel, stateId, voterCount, partyId) {
   if (!voterModel.stateDeltas[stKey]) voterModel.stateDeltas[stKey] = {};
   voterModel.stateDeltas[stKey][partyId] = (voterModel.stateDeltas[stKey][partyId] || 0) + voterCount;
 
-  // REQ-148: Distribute GOTV voters among party factions weighted by tier (Fringe: 1, Minor: 5, Major/Leading: 20)
-  const catalog = getFactionsCatalog();
-  let partyFactions = catalog.filter((f) => f.partyId === partyId);
-  if (partyId === 'player' && partyFactions.length === 0 && Array.isArray(voterModel._customFactionIds) && voterModel._customFactionIds.length > 0) {
-    partyFactions = voterModel._customFactionIds.map((fid) => catalog.find((f) => f.id === fid) || { id: fid, partyId: 'player', status: 'major' });
-  }
-  if (partyFactions.length && targetState.factions) {
-    const weights = partyFactions.map((f) => {
-      const status = f.status || 'major';
-      return status === 'fringe' ? 1 : (status === 'minor' ? 5 : 20);
-    });
-    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
-    let remaining = voterCount;
-    partyFactions.forEach((f, idx) => {
-      const share = idx === partyFactions.length - 1
-        ? remaining
-        : Math.round(voterCount * (weights[idx] / totalWeight));
-      remaining -= share;
-      // [QA-BATCH2-FIX] B2-01: Write strictly by canonical faction ID to avoid double-counting st.factions
-      targetState.factions[f.id] = (targetState.factions[f.id] || 0) + share;
-      if (voterModel.factions) {
-        voterModel.factions[f.id] = (voterModel.factions[f.id] || 0) + share;
-      }
-    });
-  } else if (partyId === 'player' && targetState.factions) {
-    const customKey = (voterModel.factions?.custom_founding_faction !== undefined || targetState.factions?.custom_founding_faction !== undefined)
-      ? 'custom_founding_faction'
-      : 'custom_founding_coalition';
-    targetState.factions[customKey] = (targetState.factions[customKey] || 0) + voterCount;
-    if (voterModel.factions) {
-      voterModel.factions[customKey] = (voterModel.factions[customKey] || 0) + voterCount;
-    }
-  }
+  // REQ-148: Distribute GOTV/outreach voters among party factions (using live factions if available)
+  distributePartyVoterDeltaToStateFactions(voterModel, targetState, partyId, voterCount, options);
 
   // Update national affiliations
   if (voterModel.affiliations) {
@@ -3823,6 +4033,8 @@ function addVotersToModel(voterModel, stateId, voterCount, partyId) {
       voterModel.affiliations.player = voterModel.affiliations.player || { name: 'Custom Party', sampleVoters: 0, representedVoters: 0 };
       voterModel.affiliations.player.representedVoters = (voterModel.affiliations.player.representedVoters || 0) + voterCount;
       voterModel.affiliations.player.sampleVoters = (voterModel.affiliations.player.sampleVoters || 0) + sampleDelta;
+    } else {
+      voterModel.affiliations[partyId] = { name: partyId, sampleVoters: sampleDelta, representedVoters: voterCount };
     }
     if (voterModel.affiliations.thirdParty?.byParty?.[partyId] !== undefined) {
       voterModel.affiliations.thirdParty.byParty[partyId] += sampleDelta;
@@ -3835,8 +4047,8 @@ function addVotersToModel(voterModel, stateId, voterCount, partyId) {
 }
 
 // REQ-145: Dynamic GOTV Voter Registration Gain alias
-function applyGOTVRegistrationGain(voterModel, stateId, newVotersCount, partyId) {
-  return addVotersToModel(voterModel, stateId, newVotersCount, partyId);
+function applyGOTVRegistrationGain(voterModel, stateId, newVotersCount, partyId, options = {}) {
+  return addVotersToModel(voterModel, stateId, newVotersCount, partyId, options);
 }
 
 // REQ-277 & v1.0.2: Free Monetary Cost ($0M), Hidden 2 PP/Tier Cost, & 250/1K/2.5K/5K/7.5K/10K Yield Matrix (Max 100k/state/cycle)
@@ -4530,12 +4742,13 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
   const targetState = voterModel.states.find((s) => s.stateId === stateId || s.id === stateId);
   if (!targetState) return { transferred: 0, donorBreakdown: {} };
 
-  const sampleDelta = Math.round(voterCount);
+  const is1to1 = voterModel.voterScale === '1:1' || Number(voterModel.sampleVoters || 0) >= 10_000_000;
+  const scaleMult = is1to1 ? 1 : 100;
   targetState.affiliations = targetState.affiliations || {};
   targetState.factions = targetState.factions || {};
 
-  // 1. Transfer represented voters in state & national faction ledgers (strictly zero-sum)
-  const catalog = getFactionsCatalog();
+  // 1. Transfer represented voters in state & national faction ledgers (strictly zero-sum, using live factions)
+  const catalog = resolveLiveFactionsList(voterModel, options);
   const donorOrder = ['independent', 'unaffiliated', partyId === 'people' ? 'heritage' : 'people', partyId === 'heritage' ? 'people' : 'heritage']
     .filter((pid, idx, arr) => pid !== partyId && arr.indexOf(pid) === idx);
 
@@ -4544,7 +4757,7 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
 
   for (const donorPid of donorOrder) {
     if (remainingToTake <= 0) break;
-    const donorFactions = catalog.filter((f) => f.partyId === donorPid);
+    const donorFactions = catalog.filter((f) => f && (f.partyId === donorPid || (donorPid === 'independent' && String(f.id || '').startsWith('swg_') && !['people', 'heritage', 'player'].includes(f.partyId))));
     const availableInParty = donorFactions.reduce((sum, f) => sum + Math.max(0, Number(targetState.factions[f.id] || 0)), 0);
     if (availableInParty <= 0) continue;
     const takeFromParty = Math.min(remainingToTake, availableInParty);
@@ -4575,50 +4788,11 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
   const transferred = voterCount - remainingToTake;
   if (transferred <= 0) return { transferred: 0, donorBreakdown };
 
-  // Credit recipient party factions (shaped by driving faction growth profile REQ-287)
-  let recipientFactions = catalog.filter((f) => f.partyId === partyId);
-  if (partyId === 'player' && recipientFactions.length === 0 && Array.isArray(voterModel._customFactionIds) && voterModel._customFactionIds.length > 0) {
-    recipientFactions = voterModel._customFactionIds.map((fid) => catalog.find((f) => f.id === fid) || { id: fid, partyId: 'player', status: 'major' });
-  }
-  if (recipientFactions.length) {
-    const drivingFid = options?.drivingFactionId || options?.factionId || null;
-    const weights = recipientFactions.map((f) => {
-      let baseW = (f.status === 'fringe' ? 1 : f.status === 'minor' ? 5 : 20);
-      if (drivingFid && f.id === drivingFid) {
-        baseW = 50; // dominant allocation to driving faction
-      } else if (drivingFid) {
-        const df = catalog.find((x) => x.id === drivingFid);
-        if (df?.growthProfile?.archetype && f.growthProfile?.archetype === df.growthProfile.archetype) {
-          baseW *= 1.5;
-        }
-      }
-      return baseW;
-    });
-    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
-    let remCredit = transferred;
-    recipientFactions.forEach((f, idx) => {
-      const share = idx === recipientFactions.length - 1 ? remCredit : Math.round(transferred * (weights[idx] / totalWeight));
-      remCredit -= share;
-      // [QA-BATCH2-FIX] B2-01: Write strictly by canonical faction ID to avoid double-counting st.factions
-      targetState.factions[f.id] = Number(targetState.factions[f.id] || 0) + share;
-      if (voterModel.factions) {
-        voterModel.factions[f.id] = Number(voterModel.factions[f.id] || 0) + share;
-      }
-    });
-  } else {
-    // Custom party with no catalog factions: track under synthetic custom faction key
-    const customKey = partyId === 'player'
-      ? ((voterModel.factions?.custom_founding_faction !== undefined || targetState.factions?.custom_founding_faction !== undefined)
-          ? 'custom_founding_faction'
-          : 'custom_founding_coalition')
-      : partyId;
-    targetState.factions[customKey] = Number(targetState.factions[customKey] || 0) + transferred;
-    if (voterModel.factions) {
-      voterModel.factions[customKey] = Number(voterModel.factions[customKey] || 0) + transferred;
-    }
-  }
+  // Credit recipient party factions via shared helper (shaped by driving faction growth profile REQ-287)
+  distributePartyVoterDeltaToStateFactions(voterModel, targetState, partyId, transferred, options);
 
-  // 2. Transfer sample units in state & national affiliations ledgers (conserving 1,550,000 sampleVoters / 155,000,000 representedVoters)
+  // 2. Transfer sample units in state & national affiliations ledgers conserving exact voter scale
+  const sampleDelta = is1to1 ? Math.round(transferred) : Math.max(1, Math.round(transferred / scaleMult));
   let remSample = sampleDelta;
   const affDonorKeys = ['independent', 'other', partyId === 'people' ? 'heritage' : 'people', partyId === 'heritage' ? 'people' : 'heritage']
     .filter((k, idx, arr) => k !== partyId && arr.indexOf(k) === idx);
@@ -4632,13 +4806,13 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
     if (voterModel.affiliations) {
       if (dk === 'other' && voterModel.affiliations.thirdParty) {
         voterModel.affiliations.thirdParty.sampleVoters = Math.max(0, (voterModel.affiliations.thirdParty.sampleVoters || 0) - take);
-        voterModel.affiliations.thirdParty.representedVoters = Math.max(0, (voterModel.affiliations.thirdParty.representedVoters || 0) - take * 100);
+        voterModel.affiliations.thirdParty.representedVoters = Math.max(0, (voterModel.affiliations.thirdParty.representedVoters || 0) - take * scaleMult);
         if (voterModel.affiliations.thirdParty.byParty?.other !== undefined) {
           voterModel.affiliations.thirdParty.byParty.other = Math.max(0, voterModel.affiliations.thirdParty.byParty.other - take);
         }
       } else if (voterModel.affiliations[dk]) {
         voterModel.affiliations[dk].sampleVoters = Math.max(0, (voterModel.affiliations[dk].sampleVoters || 0) - take);
-        voterModel.affiliations[dk].representedVoters = Math.max(0, (voterModel.affiliations[dk].representedVoters || 0) - take * 100);
+        voterModel.affiliations[dk].representedVoters = Math.max(0, (voterModel.affiliations[dk].representedVoters || 0) - take * scaleMult);
       }
     }
   }
@@ -4653,6 +4827,8 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
       voterModel.affiliations.player = voterModel.affiliations.player || { name: 'Custom Party', sampleVoters: 0, representedVoters: 0 };
       voterModel.affiliations.player.sampleVoters += actualSampleTransferred;
       voterModel.affiliations.player.representedVoters += transferred;
+    } else {
+      voterModel.affiliations[partyId] = { name: partyId, sampleVoters: actualSampleTransferred, representedVoters: transferred };
     }
     if (voterModel.affiliations.thirdParty?.byParty?.[partyId] !== undefined) {
       voterModel.affiliations.thirdParty.byParty[partyId] += actualSampleTransferred;
@@ -4672,28 +4848,28 @@ function transferVotersInModel(voterModel, stateId, voterCount, partyId, options
 
 
 // Hardcoded per-region Party Focus commands (10,000 voters split equally across each region's states)
-function distributeRegionFocusVoters(voterModel, states, partyId, totalVoters = 10000) {
+function distributeRegionFocusVoters(voterModel, states, partyId, totalVoters = 10000, options = {}) {
   if (!voterModel || !Array.isArray(states) || states.length === 0) return {};
   const base = Math.floor(totalVoters / states.length);
   const rem = totalVoters - base * states.length;
   const allocated = {};
   states.forEach((stId, i) => {
     const share = base + (i < rem ? 1 : 0);
-    addVotersToModel(voterModel, stId, share, partyId);
+    addVotersToModel(voterModel, stId, share, partyId, options);
     allocated[stId] = share;
   });
   return allocated;
 }
 
 const REGION_FOCUS_COMMANDS = {
-  'Prairie States': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['ND', 'SD', 'NE', 'KS', 'OK', 'IA', 'MN', 'MT', 'WY'], partyId, 10000),
-  'Pacific Northwest': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['WA', 'OR', 'ID', 'AK'], partyId, 10000),
-  'Deep South': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['AL', 'MS', 'GA', 'SC', 'LA', 'AR', 'FL', 'TX'], partyId, 10000),
-  'Appalachia': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['WV', 'KY', 'TN', 'VA', 'NC', 'OH', 'PA'], partyId, 10000),
-  'New England': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['ME', 'NH', 'VT', 'MA', 'RI', 'CT'], partyId, 10000),
-  'Rust Belt': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['PA', 'OH', 'MI', 'WI', 'IN', 'IL', 'NY', 'WV'], partyId, 10000),
-  'Great Lakes States': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['MI', 'WI', 'MN', 'IL', 'IN', 'OH', 'PA', 'NY'], partyId, 10000),
-  'The Rockies': (voterModel, partyId) => distributeRegionFocusVoters(voterModel, ['CO', 'UT', 'ID', 'MT', 'WY', 'NV', 'NM', 'AZ'], partyId, 10000),
+  'Prairie States': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['ND', 'SD', 'NE', 'KS', 'OK', 'IA', 'MN', 'MT', 'WY'], partyId, 10000, options),
+  'Pacific Northwest': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['WA', 'OR', 'ID', 'AK'], partyId, 10000, options),
+  'Deep South': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['AL', 'MS', 'GA', 'SC', 'LA', 'AR', 'FL', 'TX'], partyId, 10000, options),
+  'Appalachia': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['WV', 'KY', 'TN', 'VA', 'NC', 'OH', 'PA'], partyId, 10000, options),
+  'New England': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['ME', 'NH', 'VT', 'MA', 'RI', 'CT'], partyId, 10000, options),
+  'Rust Belt': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['PA', 'OH', 'MI', 'WI', 'IN', 'IL', 'NY', 'WV'], partyId, 10000, options),
+  'Great Lakes States': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['MI', 'WI', 'MN', 'IL', 'IN', 'OH', 'PA', 'NY'], partyId, 10000, options),
+  'The Rockies': (voterModel, partyId, options = {}) => distributeRegionFocusVoters(voterModel, ['CO', 'UT', 'ID', 'MT', 'WY', 'NV', 'NM', 'AZ'], partyId, 10000, options),
 };
 
 // Politician courting leadership promise eligibility:
@@ -4839,7 +5015,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
           remaining -= chunk;
         }
         allocations.forEach(({ stateId: stId, amount }) => {
-          transferVotersInModel(updated.voterModel, stId, amount, effPid);
+          transferVotersInModel(updated.voterModel, stId, amount, effPid, { factions: updated.factions || game.factions });
         });
       }
       break;
@@ -4848,7 +5024,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
     case 'growing-in-state':
       // Gain 5,000 voters in target state (conserving 155M scale)
       if (updated.voterModel) {
-        transferVotersInModel(updated.voterModel, resolvedStateId, 5000, pid);
+        transferVotersInModel(updated.voterModel, resolvedStateId, 5000, pid, { factions: updated.factions || game.factions });
       }
       break;
 
@@ -5052,7 +5228,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
         const stSpawn = chosen10[upgradedCount] || targetState || 'PA';
         _uniqueMemberSeq += 1;
         const baseQ = 5;
-        const spawned = {
+        const spawned = ensurePoliticianFactionAssignment({
           id: `stateLeg_${stSpawn}_${effPid}_${updated.year || 2028}_${_uniqueMemberSeq}`,
           name: fallbackNames[upgradedCount % fallbackNames.length],
           office: 'stateLeg',
@@ -5067,7 +5243,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
           isStateLegStandout: true,
           termsServed: { house: 0, senate: 0, governor: 0, stateLeg: 1 },
           careerMilestones: [{ year: updated.year || 2028, office: 'stateLeg', description: `Elected to State Legislature (${stSpawn})` }],
-        };
+        }, updated);
         existingPartyStandouts.push(spawned);
         nextSitting.push(spawned);
         upgradedCount += 1;
@@ -5085,7 +5261,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
     case 'carve-regional-bastion': {
       const topSt = getHighestVoterShareStateForParty(updated, pid);
       if (updated.voterModel) {
-        transferVotersInModel(updated.voterModel, topSt.stateId, 10000, pid);
+        transferVotersInModel(updated.voterModel, topSt.stateId, 10000, pid, { factions: updated.factions || game.factions });
       }
       updated.highestVoterShareTargetState = topSt.stateId;
       break;
@@ -6942,13 +7118,25 @@ function createGame(options = {}) {
     foundingSeats[partyId] = (foundingSeats[partyId] || 0) + 1;
     const lean = Number(district.leanPercent ?? (typeof district.lean === 'number' && Math.abs(district.lean) <= 1 ? -district.lean * 100 : (district.lean ?? 0)));
     const estShare = round(clamp(50 + Math.abs(lean) / 2, 50.5, 88), 1);
+    const repName = sitting?.name || canonicalInc?.name || generatedMember(partyId, game.seed, 500000 + 2026 * 100 + index, game).name;
+    const repAssigned = ensurePoliticianFactionAssignment({
+      id: sitting?.id || `house:${district.id}`,
+      name: repName,
+      stateId: district.stateId,
+      districtId: district.id,
+      party: partyId,
+      partyId,
+      factionId: sitting?.factionId || canonicalInc?.factionId || null,
+      faction: sitting?.faction || canonicalInc?.faction || null,
+    }, game);
     return {
       districtId: district.id,
       stateId: district.stateId,
       partyId,
       representativeId: sitting?.id || `house:${district.id}`,
-      name: sitting?.name || canonicalInc?.name || generatedMember(partyId, game.seed, 500000 + 2026 * 100 + index).name,
-      faction: sitting?.factionId || sitting?.faction || null,
+      name: repName,
+      factionId: repAssigned.factionId,
+      faction: repAssigned.factionId,
       age: sitting?.age || 50,
       firstChoice: estShare,
       finalShare: estShare,
@@ -7320,7 +7508,7 @@ function createGame(options = {}) {
     delete game._customAnchorFallbackNote;
   }
 
-  return game;
+  return backfillAllPoliticianFactions(game);
 }
 
 function axisDistance(party, target) {
@@ -7366,7 +7554,9 @@ function generatedMember(baseTemplateId, seed, sequence, game = null) {
     name: `${pick(firstNames, 'first')} ${pick(lastNames, 'last')}`,
     title: pick(titlePool, 'title'),
     party: baseTemplateId,
-    faction,
+    partyId: baseTemplateId,
+    factionId: factionObj?.id || faction,
+    faction: factionObj?.id || faction,
     skill,
     quality: skill * 2,
     cost,
@@ -17281,8 +17471,8 @@ function generateFreshPoliticianForSeat(opts = {}) {
   const h4 = Math.abs(version01Hash(hStr + ':t2'));
 
   const name = `${names.first[h1 % names.first.length]} ${names.last[h2 % names.last.length]}`;
-  const catalog = getFactionsCatalog();
-  const partyFactions = catalog.filter((f) => f.partyId === partyId);
+  const catalog = (Array.isArray(opts.factions) && opts.factions.length) ? opts.factions : getFactionsCatalog();
+  const partyFactions = factionsForParty(partyId, opts.factions ? { factions: opts.factions } : null);
   const pickedFaction = (factionId && catalog.find((f) => f.id === factionId))
     || (partyFactions.length ? partyFactions[h1 % partyFactions.length] : null);
 
@@ -17336,6 +17526,7 @@ function generateFreshPoliticianForSeat(opts = {}) {
   }
   // [v0.18.7 QA-FIX] BUG-03: Deterministic unique ID with seat scope + sequence suffix
   _uniqueMemberSeq += 1;
+  const resolvedSeatFac = pickedFaction || ensurePoliticianFactionAssignment({ id: `gen-${year}-${office}-${stateId}`, name, stateId, districtId, party: partyId, partyId }, { factions: catalog });
   const rec = {
     id: `gen-${year}-${office}-${stateId}-${districtId || officeId || senateClass || 'atlarge'}-${h1 % 9999}-${_uniqueMemberSeq}`,
     name,
@@ -17349,9 +17540,9 @@ function generateFreshPoliticianForSeat(opts = {}) {
     ...(senateClass ? { senateClass, class: senateClass } : {}),
     party: partyId,
     partyId,
-    factionId: pickedFaction?.id || factionId || (partyId === 'heritage' ? 'gop_market_country_club' : 'dem_liberal_establishment'),
-    faction: pickedFaction?.name || 'Coalition',
-    wing: pickedFaction?.name || 'Coalition',
+    factionId: resolvedSeatFac.factionId || resolvedSeatFac.id,
+    faction: resolvedSeatFac.factionLabel || resolvedSeatFac.name || resolvedSeatFac.factionId || resolvedSeatFac.id,
+    wing: resolvedSeatFac.factionLabel || resolvedSeatFac.name || resolvedSeatFac.factionId || resolvedSeatFac.id,
     traits: [trait1, trait2],
     ratings,
     quality: avgQ,
@@ -17607,7 +17798,7 @@ function replenishVacantSittingMembers(game, nextYear) {
     }
   }
   // [v0.18.7 QA-FIX] BUG-03: Deduplicate sittingMembers at end of replenishVacantSittingMembers
-  return { ...game, sittingMembers: deduplicateSittingMembers(sitting), politicians: existingPols };
+  return backfillAllPoliticianFactions({ ...game, sittingMembers: deduplicateSittingMembers(sitting), politicians: existingPols });
 }
 
 
@@ -21122,15 +21313,23 @@ function startNextCycleInternal(game) {
           Object.entries(st.factions).forEach(([fid, count]) => {
             natFactions[fid] = (natFactions[fid] || 0) + count;
           });
-          const sumF = (pid) => liveFacs.filter((f) => f.partyId === pid).reduce((s, f) => s + (st.factions[f.id] || 0), 0);
+          const sumF = (pid) => liveFacs.filter((f) => f && f.partyId === pid).reduce((s, f) => s + (st.factions[f.id] || 0), 0);
+          const sumIndF = liveFacs.filter((f) => f && (f.partyId === 'independent' || (!['people', 'heritage', 'liberty', 'green', 'constitution', 'socialist', 'player', 'unaffiliated', 'none'].includes(f.partyId) && String(f.id || '').startsWith('swg_')))).reduce((s, f) => s + (st.factions[f.id] || 0), 0);
           st.affiliations = st.affiliations || {};
           st.affiliations.socialist = Math.round(sumF('socialist') / _sDiv);
           st.affiliations.constitution = Math.round(sumF('constitution') / _sDiv);
           st.affiliations.liberty = Math.round(sumF('liberty') / _sDiv);
           st.affiliations.green = Math.round(sumF('green') / _sDiv);
+          const sumDemF = sumF('people');
+          const sumRepF = sumF('heritage');
+          if (sumDemF > 0) st.affiliations.people = Math.round(sumDemF / _sDiv);
+          if (sumRepF > 0) st.affiliations.heritage = Math.round(sumRepF / _sDiv);
+          if (sumIndF > 0) st.affiliations.independent = Math.round(sumIndF / _sDiv);
           if (game.player?.custom) {
             st.affiliations.player = Math.round(sumF('player') / _sDiv);
           }
+          const tpKeys = ['liberty', 'green', 'constitution', 'socialist', 'other'];
+          st.affiliations.thirdParty = tpKeys.reduce((acc, k) => acc + Number(st.affiliations[k] || 0), 0);
         }
       });
       voterModel.factions = natFactions;
@@ -23556,7 +23755,7 @@ function applyMachineOperation(game, partyId, operationId, payload = {}) {
         curParty.treasury = round(curParty.treasury - cost, 2);
         curParty.organizingActionsRemaining -= 1;
         if (nextGame.voterModel) {
-          transferVotersInModel(nextGame.voterModel, targetState.id, yieldVoters, partyId);
+          transferVotersInModel(nextGame.voterModel, targetState.id, yieldVoters, partyId, { factions: nextGame.factions });
         }
         const catalog = typeof getFactionsCatalog === 'function' ? getFactionsCatalog() : window.PartyChairData?.FACTIONS_CATALOG || [];
         const orgF = catalog.find((f) => f.partyId === partyId && (f.id.includes('organizer') || f.status === 'leading'));
@@ -23628,7 +23827,7 @@ function applyMachineOperation(game, partyId, operationId, payload = {}) {
         curParty.treasury = round(curParty.treasury - cost, 2);
         curParty.organizingActionsRemaining -= 1;
         if (nextGame.voterModel) {
-          transferVotersInModel(nextGame.voterModel, targetState.id, 2000, partyId);
+          transferVotersInModel(nextGame.voterModel, targetState.id, 2000, partyId, { factions: nextGame.factions });
         }
       }
       break;
@@ -26427,7 +26626,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     targetStates.forEach((st) => {
       nextRegBoosts[st.id] = round((nextRegBoosts[st.id] || 0) + 2.5, 2);
       if (vm && typeof addVotersToModel === 'function') {
-        addVotersToModel(vm, st.id, 500, playerPid);
+        addVotersToModel(vm, st.id, 500, playerPid, { factions: game.factions });
       }
     });
 
@@ -27704,17 +27903,17 @@ function takeActionInternal(game, actionId, payload = {}) {
       if (!slot || !slot.targetId) return;
       if (slot.type === 'state') {
         if (updated.voterModel) {
-          addVotersToModel(updated.voterModel, slot.targetId, 5000, pid);
+          addVotersToModel(updated.voterModel, slot.targetId, 5000, pid, { factions: updated.factions || game.factions });
         }
         summaryNotes.push(`+5k voters in ${slot.targetId}`);
       } else if (slot.type === 'region') {
         const regionCmd = REGION_FOCUS_COMMANDS[slot.targetId];
         if (updated.voterModel && typeof regionCmd === 'function') {
-          regionCmd(updated.voterModel, pid);
+          regionCmd(updated.voterModel, pid, { factions: updated.factions || game.factions });
         } else {
           const regionalStates = getStatesInRegion(slot.targetId);
           if (updated.voterModel && regionalStates.length > 0) {
-            distributeRegionFocusVoters(updated.voterModel, regionalStates, pid, 10000);
+            distributeRegionFocusVoters(updated.voterModel, regionalStates, pid, 10000, { factions: updated.factions || game.factions });
           }
         }
         summaryNotes.push(`+10,000 voters split across ${slot.targetId}`);
@@ -28331,7 +28530,7 @@ function takeActionInternal(game, actionId, payload = {}) {
         nextOutreachByState[stCode] = prevUsed + stateShare;
         appliedVoterGain += stateShare;
         if (voterModel) {
-          transferVotersInModel(voterModel, stCode, stateShare, identityId, { drivingFactionId });
+          transferVotersInModel(voterModel, stCode, stateShare, identityId, { drivingFactionId, factions: next.factions || game.factions });
         }
         if (!next.stateVoterDeltas[stCode]) next.stateVoterDeltas[stCode] = {};
         next.stateVoterDeltas[stCode][identityId] = (next.stateVoterDeltas[stCode][identityId] || 0) + stateShare;
@@ -28354,7 +28553,7 @@ function takeActionInternal(game, actionId, payload = {}) {
       nextOutreachByState[stId] = prevUsed + appliedVoterGain;
 
       if (voterModel && appliedVoterGain > 0) {
-        transferVotersInModel(voterModel, stId, appliedVoterGain, identityId, { drivingFactionId });
+        transferVotersInModel(voterModel, stId, appliedVoterGain, identityId, { drivingFactionId, factions: next.factions || game.factions });
         next.voterModel = voterModel;
       }
 
@@ -29850,6 +30049,7 @@ function normalizeGame(parsed) {
   if (_smMod && typeof _smMod.validateAndRepairSave === 'function') {
     ready = _smMod.validateAndRepairSave(ready);
   }
+  ready = backfillAllPoliticianFactions(ready);
 
   return ready;
 }
@@ -30017,27 +30217,13 @@ function applyPartyDepartureAntiCascadeRelief(membersList, departedPartyId, depa
 
 function ensurePoliticianFactionAndTrait(pol, game) {
   if (!pol || typeof pol !== 'object') return pol;
-  const pParty = pol.party || pol.partyId || pol.caucus || 'people';
-  let fId = pol.factionId || pol.faction || null;
-  if (!fId && window.PartyChairData?.resolvePoliticianFactionId) {
-    fId = window.PartyChairData.resolvePoliticianFactionId(pol);
-  }
-  if (!fId) {
-    const activeFactions = Array.isArray(game?.factions) ? game.factions : (window.PartyChairData?.FACTIONS_CATALOG || []);
-    const matching = activeFactions.filter((f) => f && f.partyId === pParty);
-    if (matching.length > 0) {
-      const idx = Math.floor(Math.abs(hash(`fac:${pol.id || pol.name || ''}:${pParty}`)) * matching.length) % matching.length;
-      fId = matching[idx]?.id || matching[0]?.id;
-    } else {
-      fId = DEFAULT_PARTY_FACTION_FALLBACK[pParty] || 'dem_liberal_establishment';
-    }
-  }
-  let traits = Array.isArray(pol.traits) ? pol.traits.filter(Boolean) : [];
+  const assigned = ensurePoliticianFactionAssignment(pol, game);
+  let traits = Array.isArray(assigned.traits) ? assigned.traits.filter(Boolean) : [];
   if (traits.length === 0) {
-    const tIdx = Math.floor(Math.abs(hash(`trait:${pol.id || pol.name || ''}:${pol.stateId || ''}`)) * GUARANTEED_POLITICIAN_TRAITS_POOL.length) % GUARANTEED_POLITICIAN_TRAITS_POOL.length;
+    const tIdx = Math.floor(Math.abs(hash(`trait:${assigned.id || assigned.name || ''}:${assigned.stateId || ''}`)) * GUARANTEED_POLITICIAN_TRAITS_POOL.length) % GUARANTEED_POLITICIAN_TRAITS_POOL.length;
     traits = [GUARANTEED_POLITICIAN_TRAITS_POOL[tIdx] || 'Disciplined'];
   }
-  return { ...pol, factionId: fId, traits };
+  return { ...assigned, traits };
 }
 
 function enforceExtremistPartySizeDeparture(game) {
@@ -30378,6 +30564,7 @@ window.PartyChairEngine = {
   getSuperPacSummary,
   OVERALL_PRIORITY_QUESTS,
   addVotersToModel,
+  distributePartyVoterDeltaToStateFactions,
   applyGOTVRegistrationGain,
   REALIGNMENT_PARTNERS,
   getActualStateVoteShare,
@@ -30564,6 +30751,8 @@ window.PartyChairEngine = {
   computeCandidateVettingRisk,
   selectRivalVicePresident,
   ensurePoliticianFactionAndTrait,
+  ensurePoliticianFactionAssignment,
+  backfillAllPoliticianFactions,
   enforceExtremistPartySizeDeparture,
   applyPartyDepartureAntiCascadeRelief,
   reallocateStateSenateSeatCounts,

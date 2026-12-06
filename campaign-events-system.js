@@ -731,6 +731,8 @@
     const donorOrder = ['independent', 'other', 'people', 'heritage', 'liberty', 'green', 'constitution', 'socialist']
       .filter((k) => k !== targetPartyId && Number(st.affiliations[k] || 0) > 0);
 
+    const mult = is1to1 ? 1 : 100;
+    const engEv = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof global !== 'undefined' && global.PartyChairEngine) || null;
     donorOrder.forEach((donorKey) => {
       if (remaining <= 0) return;
       const avail = Math.max(0, Number(st.affiliations[donorKey] || 0) - (is1to1 ? 500 : 5));
@@ -738,20 +740,39 @@
       if (take > 0) {
         st.affiliations[donorKey] = Number(st.affiliations[donorKey] || 0) - take;
         remaining -= take;
+        if (engEv?.distributePartyVoterDeltaToStateFactions) {
+          engEv.distributePartyVoterDeltaToStateFactions(game.voterModel, st, donorKey, -(take * mult), { factions: game.factions });
+        }
       }
     });
 
     const transferredUnits = unitDelta - remaining;
     if (transferredUnits > 0) {
       st.affiliations[targetPartyId] = Number(st.affiliations[targetPartyId] || 0) + transferredUnits;
+      if (engEv?.distributePartyVoterDeltaToStateFactions) {
+        engEv.distributePartyVoterDeltaToStateFactions(game.voterModel, st, targetPartyId, transferredUnits * mult, { factions: game.factions });
+      } else {
+        st.factions = st.factions || {};
+        game.voterModel.factions = game.voterModel.factions || {};
+        const liveFacs = Array.isArray(game.factions) ? game.factions : (window?.PartyChairData?.FACTIONS_CATALOG || []);
+        const tFacs = liveFacs.filter((f) => f && f.partyId === targetPartyId);
+        if (tFacs.length > 0) {
+          const shareBase = Math.floor((transferredUnits * mult) / tFacs.length);
+          let remEv = (transferredUnits * mult) - shareBase * tFacs.length;
+          tFacs.forEach((f, idx) => {
+            const add = shareBase + (idx === 0 ? remEv : 0);
+            st.factions[f.id] = Number(st.factions[f.id] || 0) + add;
+            game.voterModel.factions[f.id] = Number(game.voterModel.factions[f.id] || 0) + add;
+          });
+        }
+      }
       // Keep top-level voterModel.affiliations summary in sync if present
       if (game.voterModel.affiliations?.[targetPartyId]) {
-        const mult = is1to1 ? 1 : 100;
         game.voterModel.affiliations[targetPartyId].sampleVoters = Number(game.voterModel.affiliations[targetPartyId].sampleVoters || 0) + transferredUnits;
         game.voterModel.affiliations[targetPartyId].representedVoters = Number(game.voterModel.affiliations[targetPartyId].representedVoters || 0) + (transferredUnits * mult);
       }
     }
-    return is1to1 ? transferredUnits : transferredUnits * 100;
+    return transferredUnits * mult;
   }
 
   function selectTenSeededStates(game, month) {
