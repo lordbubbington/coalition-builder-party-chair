@@ -6816,6 +6816,9 @@ function createGame(options = {}) {
   let game = {
     schema: 7,
     version: '1.2.0',
+    // [v1.1.0 DISTRICT-MAP-LIBRARY] Conditional statehood boolean flags (triggers to be wired later)
+    dcStatehood: false,
+    prStatehood: false,
     politicalPower: initialPoliticalPower,
     ppPurchasesThisCycle: 0,
     stateOutreachVotersThisCycle: {},
@@ -11388,14 +11391,19 @@ function generateStateDistrictSlices(stateShape, n) {
   return slices;
 }
 
-function loadStateDistrictSlice(stateId, n, baseStateShape) {
+function loadStateDistrictSlice(stateId, n, baseStateShape, variantIndex = 0) {
   const count = Math.max(1, Number(n) || 1);
   if (typeof window !== 'undefined' && window.PartyChairData?.DISTRICT_SLICES?.[`${stateId}-${count}`]) {
     return window.PartyChairData.DISTRICT_SLICES[`${stateId}-${count}`];
   }
+  const dml = (typeof window !== 'undefined' && window.DistrictMapLibrary) || (typeof global !== 'undefined' && global.DistrictMapLibrary) || null;
+  if (dml && typeof dml.getStateDistrictsSync === 'function') {
+    const cached = dml.getStateDistrictsSync(stateId, count, variantIndex);
+    if (cached && Array.isArray(cached) && cached.length === count) return cached;
+  }
   if (typeof window !== 'undefined' && typeof window.loadDistrictSliceFromFile === 'function') {
     try {
-      const loaded = window.loadDistrictSliceFromFile(stateId, count);
+      const loaded = window.loadDistrictSliceFromFile(stateId, count, variantIndex);
       if (loaded && Array.isArray(loaded)) return loaded;
     } catch { /* proceed to procedural fallback */ }
   }
@@ -11414,18 +11422,31 @@ function loadStateDistrictSlice(stateId, n, baseStateShape) {
   return generateStateDistrictSlices(shape, count);
 }
 
-function assembleNationalHouseMap(apportionedSeats, year, decennialPops) {
+function assembleNationalHouseMap(apportionedSeats, year, decennialPops, game = null) {
   const mapData = (typeof window !== 'undefined' && window.PartyChairData?.VERSION_03_MAPS) || { states: [], districts: [] };
-  const statesList = mapData.states.filter((s) => s.id !== 'DC');
+  const dml = (typeof window !== 'undefined' && window.DistrictMapLibrary) || (typeof global !== 'undefined' && global.DistrictMapLibrary) || null;
+  const dcStatehood = Boolean(dml ? dml.isDcStatehoodActive(game) : game?.dcStatehood);
+  const prStatehood = Boolean(dml ? dml.isPrStatehoodActive(game) : game?.prStatehood);
+  const statesList = dml && typeof dml.getMapStates === 'function'
+    ? dml.getMapStates(mapData.states, game, { isPres: false })
+    : mapData.states.filter((s) => s.id !== 'DC');
   const statesById = Object.fromEntries(statesList.map((s) => [s.id, s]));
   const defaultDistricts = (typeof window !== 'undefined' && window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS) || [];
 
+  const effectiveSeats = { ...(apportionedSeats || {}) };
+  if (dcStatehood && !effectiveSeats.DC) effectiveSeats.DC = 1;
+  if (prStatehood && !effectiveSeats.PR) effectiveSeats.PR = 4;
+
   const assembledDistricts = [];
   const assembledModelDistricts = [];
-  const stateIds = Object.keys(apportionedSeats).filter((id) => id !== 'DC').sort();
+  const stateIds = Object.keys(effectiveSeats).filter((id) => {
+    if (id === 'DC') return dcStatehood;
+    if (id === 'PR') return prStatehood;
+    return true;
+  }).sort();
 
   stateIds.forEach((stId) => {
-    const seatCount = apportionedSeats[stId] || 1;
+    const seatCount = effectiveSeats[stId] || 1;
     const baseState = statesById[stId] || { id: stId, q: '', cx: 500, cy: 250 };
     const stPop = (decennialPops && decennialPops[stId]) || 1000000;
     const distPop = Math.round(stPop / seatCount);
@@ -11440,8 +11461,12 @@ function assembleNationalHouseMap(apportionedSeats, year, decennialPops) {
       const dNum = slice.districtNumber || (idx + 1);
       const districtId = `${stId}-${dNum}`;
       const oldD = oldStateDistricts.find((d) => d.district === dNum || d.id === districtId);
-      // Chunk 2.5: Calculate district lean shifts relative to clean baseline demographics rather than compounding prior gerrymanders
-      const baseLean = oldD ? Number(oldD.baselineLean ?? oldD.lean ?? 0) : Math.round((avgLean + ((idx % 3) - 1) * 3.5) * 100) / 100;
+      // [Patch 1.2.1] Use real-geography slice.lean when seatCount changes (or no 1:1 baseline district exists);
+      // when seatCount matches baseline 2026, districts are now 1:1 geographically aligned so oldD matches real-world location.
+      const hasGeoLean = Number.isFinite(Number(slice.lean));
+      const baseLean = (oldD && seatCount === oldStateDistricts.length)
+        ? Number(oldD.baselineLean ?? oldD.lean ?? 0)
+        : (hasGeoLean ? Number(slice.lean) : (oldD ? Number(oldD.baselineLean ?? oldD.lean ?? 0) : Math.round((avgLean + ((idx % 3) - 1) * 3.5) * 100) / 100));
 
       assembledModelDistricts.push({
         id: districtId,
@@ -11472,15 +11497,52 @@ function assembleNationalHouseMap(apportionedSeats, year, decennialPops) {
     });
   });
 
-  return {
+  const assembled = {
     year,
     decennialYear: year,
     totalDistricts: assembledDistricts.length,
     districts: assembledDistricts,
     modelDistricts: assembledModelDistricts,
-    seats: { ...apportionedSeats },
+    seats: { ...effectiveSeats },
+    districtLibraryHydrated: Boolean(dml && stateIds.every((sid) => dml.isStateCached(sid))),
     assembledAt: new Date().toISOString(),
   };
+  if (dml && !assembled.districtLibraryHydrated && typeof dml.hydrateHouseMapAsync === 'function') {
+    dml.hydrateHouseMapAsync(assembled, game).catch(() => {});
+  }
+  return assembled;
+}
+
+async function rebuildHouseMapFromLibrary(game, options = {}) {
+  const dml = (typeof window !== 'undefined' && window.DistrictMapLibrary) || (typeof global !== 'undefined' && global.DistrictMapLibrary) || null;
+  const year = options.year || game?.year || 2028;
+  const dcActive = Boolean(dml ? dml.isDcStatehoodActive(game) : game?.dcStatehood);
+  const prActive = Boolean(dml ? dml.isPrStatehoodActive(game) : game?.prStatehood);
+  const seats = { ...(options.apportionedSeats || game?.apportionedHouseSeats || {}) };
+  if (Object.keys(seats).length === 0) {
+    (STATES || []).forEach((s) => {
+      if (s.id === 'DC') return;
+      seats[s.id] = Math.max(1, Number(s.districtCount || Math.max(1, (s.ev || 3) - 2)));
+    });
+  }
+  if (dcActive && !seats.DC) seats.DC = 1;
+  if (prActive && !seats.PR) seats.PR = 4;
+  if (!dcActive) delete seats.DC;
+  if (!prActive) delete seats.PR;
+  if (dml && typeof dml.preloadStates === 'function') {
+    await dml.preloadStates(Object.keys(seats));
+  }
+  const pops = options.populations || Object.fromEntries(
+    Object.keys(seats).map((sid) => {
+      const vmSt = (game?.voterModel?.states || []).find((x) => (x.stateId || x.id) === sid);
+      return [sid, Number(vmSt?.representedVoters || seats[sid] * 760000)];
+    })
+  );
+  const assembled = assembleNationalHouseMap(seats, year, pops, game);
+  if (dml && typeof dml.hydrateHouseMapAsync === 'function') {
+    await dml.hydrateHouseMapAsync(assembled, game, options);
+  }
+  return assembled;
 }
 
 // [v0.18.8 PLAYTEST-FIX #5] Built-in deterministic Huntington-Hill 435-seat apportionment + full EV sync helper
@@ -11567,7 +11629,7 @@ function runDecennialRedistricting(game, decennialYear = null) {
   const trCoreDec = getTrifectaReformsCore();
   const targetHouseTotal = trCoreDec ? trCoreDec.getHouseTotalSeats(game) : 435;
   const apportioned = apportion(pops, targetHouseTotal);
-  const assembledMap = assembleNationalHouseMap(apportioned, year, pops);
+  const assembledMap = assembleNationalHouseMap(apportioned, year, pops, game);
   const mapKey = `${year} map`;
 
   const evPack = trCoreDec && typeof trCoreDec.computeElectoralVotes === 'function'
@@ -25967,7 +26029,7 @@ function takeActionInternal(game, actionId, payload = {}) {
           return [s.id, Number(vmSt?.representedVoters || Math.max(1, (s.ev || 3) - 2) * 760000)];
         })
       );
-      const assembled = assembleNationalHouseMap(working.apportionedHouseSeats, yr, pops);
+      const assembled = assembleNationalHouseMap(working.apportionedHouseSeats, yr, pops, working);
       const mapKey = `${yr} map`;
       working.activeHouseMapKey = mapKey;
       working[mapKey] = assembled;
@@ -30590,6 +30652,8 @@ function normalizeGame(parsed) {
   if (parsed.offCycle && typeof parsed.offCycle === 'object') ready.offCycle = parsed.offCycle;
   if (parsed.pendingBellwetherBonus && typeof parsed.pendingBellwetherBonus === 'object') ready.pendingBellwetherBonus = parsed.pendingBellwetherBonus;
   ready.version = '1.2.0';
+  ready.dcStatehood = Boolean(parsed.dcStatehood);
+  ready.prStatehood = Boolean(parsed.prStatehood);
   ready.focusesLocked = Boolean(parsed.focusesLocked);
   ready.lastCycleControl = parsed.lastCycleControl || {
     house: false,
@@ -31511,6 +31575,7 @@ window.PartyChairEngine = {
   allocateTwoPartySeats,
   applyCampaignEventChoice,
   assembleNationalHouseMap,
+  rebuildHouseMapFromLibrary,
   buildForecasters,
   detectRaceThirdPartyIncumbent,
   calculateAccurateRaceSnapshot,
