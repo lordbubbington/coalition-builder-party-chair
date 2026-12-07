@@ -95,6 +95,10 @@
   let selectedStatewideOfficeState = null;
   let selectedLegInspectorState = { lower: 'PA', upper: 'PA' };
   let selectedLegInspectorSort = { lower: 'closest', upper: 'closest' };
+  const legInspectorColSort = {
+    lower: { col: null, dir: 'asc' },
+    upper: { col: null, dir: 'asc' },
+  };
   const showAllLegInspectorSeats = { lower: false, upper: false };
   const sortStateByView = {
     'senate-seats': { col: 'stateId', dir: 'asc' },
@@ -747,7 +751,36 @@
     const playerLabel = playerMeta?.label || playerId;
 
     const seats = [...(res.seats || [])];
-    if (sortMode === 'closest') {
+    const activeColSort = legInspectorColSort[chKey] || { col: null, dir: 'asc' };
+    const signedMarginVal = (s) => {
+      if (s.status === 'Leading') return Number(s.playerMargin || 0);
+      if (s.status === 'Trailing') return -Number(s.playerDistance || 0);
+      return -9999;
+    };
+    const topPartiesKey = (s) => Object.entries(s.shares || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([pid, pct]) => `${resolvePartyMeta(pid, game)?.label || pid} ${Number(pct).toFixed(1)}%`)
+      .join(' · ');
+
+    if (activeColSort.col) {
+      const col = activeColSort.col;
+      const mult = activeColSort.dir === 'desc' ? -1 : 1;
+      seats.sort((a, b) => {
+        if (col === 'seat') return (Number(a.number || 0) - Number(b.number || 0)) * mult;
+        if (col === 'winner') {
+          const wa = String(resolvePartyMeta(a.winner, game)?.label || a.winner || '');
+          const wb = String(resolvePartyMeta(b.winner, game)?.label || b.winner || '');
+          const cmp = wa.localeCompare(wb);
+          return cmp !== 0 ? cmp * mult : Number(a.number || 0) - Number(b.number || 0);
+        }
+        if (col === 'playerPct') return (Number(a.playerPct || 0) - Number(b.playerPct || 0)) * mult;
+        if (col === 'leaderPct') return (Number(a.leaderPct || 0) - Number(b.leaderPct || 0)) * mult;
+        if (col === 'marginDistance') return (signedMarginVal(a) - signedMarginVal(b)) * mult;
+        if (col === 'topParties') return topPartiesKey(a).localeCompare(topPartiesKey(b)) * mult;
+        return 0;
+      });
+    } else if (sortMode === 'closest') {
       seats.sort((a, b) => {
         const aTrail = a.status === 'Trailing' ? 0 : (a.status === 'Leading' ? 1 : 2);
         const bTrail = b.status === 'Trailing' ? 0 : (b.status === 'Leading' ? 1 : 2);
@@ -759,6 +792,11 @@
     } else {
       seats.sort((a, b) => a.number - b.number);
     }
+
+    const legColArrow = (col) => {
+      if (!activeColSort || activeColSort.col !== col) return '';
+      return activeColSort.dir === 'asc' ? ' ▲' : ' ▼';
+    };
 
     const playerWins = seats.filter((s) => s.status === 'Leading').length;
     const within5 = seats.filter((s) => s.status === 'Trailing' && s.playerDistance <= 5).length;
@@ -808,8 +846,8 @@
             <select data-sot-leg-state="${chKey}" style="padding:4px 8px;border-radius:6px;background:#0b131c;color:var(--text);border:1px solid var(--line);font-size:12.5px">
               ${optionsHtml}
             </select>
-            <button type="button" class="button button-small ${sortMode === 'closest' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:closest" style="padding:4px 8px;font-size:11.5px">Closest to Win</button>
-            <button type="button" class="button button-small ${sortMode === 'number' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:number" style="padding:4px 8px;font-size:11.5px">Seat #</button>
+            <button type="button" class="button button-small ${!activeColSort.col && sortMode === 'closest' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:closest" style="padding:4px 8px;font-size:11.5px">Closest to Win</button>
+            <button type="button" class="button button-small ${!activeColSort.col && sortMode === 'number' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:number" style="padding:4px 8px;font-size:11.5px">Seat #</button>
           </div>
         </div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;color:var(--gold);margin-bottom:10px">
@@ -822,12 +860,12 @@
           <table class="v08-triage-table" style="margin:0;width:100%">
             <thead>
               <tr>
-                <th>Seat</th>
-                <th>Projected Winner</th>
-                <th style="text-align:right">${esc(playerLabel)} %</th>
-                <th style="text-align:right">Leader %</th>
-                <th style="text-align:right">Margin / Distance</th>
-                <th>Top Parties</th>
+                <th style="cursor:pointer" data-sot-leg-col="${chKey}:seat">Seat${legColArrow('seat')}</th>
+                <th style="cursor:pointer" data-sot-leg-col="${chKey}:winner">Projected Winner${legColArrow('winner')}</th>
+                <th style="text-align:right;cursor:pointer" data-sot-leg-col="${chKey}:playerPct">${esc(playerLabel)} %${legColArrow('playerPct')}</th>
+                <th style="text-align:right;cursor:pointer" data-sot-leg-col="${chKey}:leaderPct">Leader %${legColArrow('leaderPct')}</th>
+                <th style="text-align:right;cursor:pointer" data-sot-leg-col="${chKey}:marginDistance">Margin / Distance${legColArrow('marginDistance')}</th>
+                <th style="cursor:pointer" data-sot-leg-col="${chKey}:topParties">Top Parties${legColArrow('topParties')}</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -957,7 +995,27 @@
         const idx = raw.indexOf(':');
         if (idx > 0) {
           const ch = raw.slice(0, idx) === 'upper' ? 'upper' : 'lower';
+          legInspectorColSort[ch] = { col: null, dir: 'asc' };
           selectedLegInspectorSort[ch] = raw.slice(idx + 1);
+          onUpdate();
+        }
+      });
+    });
+    document.querySelectorAll('[data-sot-leg-col]').forEach((th) => {
+      th.addEventListener('click', () => {
+        const raw = String(th.dataset.sotLegCol || '');
+        const idx = raw.indexOf(':');
+        if (idx > 0) {
+          const ch = raw.slice(0, idx) === 'upper' ? 'upper' : 'lower';
+          const col = raw.slice(idx + 1);
+          const cur = legInspectorColSort[ch] || { col: null, dir: 'asc' };
+          if (cur.col === col) {
+            cur.dir = cur.dir === 'asc' ? 'desc' : 'asc';
+          } else {
+            cur.col = col;
+            cur.dir = ['playerPct', 'leaderPct', 'marginDistance'].includes(col) ? 'desc' : 'asc';
+          }
+          legInspectorColSort[ch] = cur;
           onUpdate();
         }
       });

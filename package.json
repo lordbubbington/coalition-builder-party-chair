@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.1.1",
-  "description": "Coalition Builder: Party Chair — Version 1.1.1 (Slates Map, Forecasters, Faction Sync & Politician Bench)",
+  "version": "1.2.0",
+  "description": "Coalition Builder: Party Chair — Version 1.2.0 (UI Polish, Focus Stability, Seat History Graph & Control Tracker)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",

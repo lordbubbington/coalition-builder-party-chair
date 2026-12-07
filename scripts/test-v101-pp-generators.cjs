@@ -113,7 +113,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   assert.strictEqual(PPIncome.MAX_POLITICAL_POWER, 9999);
 
   let g = Engine.createGame('people', { seed: 7001 });
-  assert.strictEqual(g.version, '1.1.0');
+  assert.strictEqual(g.version, '1.2.0');
   assert.strictEqual(g.ppPurchasesThisCycle, 0);
   assert.ok(g.cycleOpeningRatings && g.cycleOpeningRatings.year === 2028, 'createGame must snapshot cycleOpeningRatings');
   assert.strictEqual(g.pendingMilestonePopups.length, 0, 'createGame major party must not queue Turn-1 milestone popups');
@@ -130,7 +130,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   delete v100Save.ppMilestonesAchieved;
   delete v100Save.pendingMilestonePopups;
   const migrated = Engine.normalizeGame(v100Save);
-  assert.strictEqual(migrated.version, '1.1.0');
+  assert.strictEqual(migrated.version, '1.2.0');
   assert.strictEqual(Engine.getPoliticalPower(migrated, 'player'), 2500, 'normalizeGame must preserve 2500 PP up to 9999');
   assert.strictEqual(migrated.ppPurchasesThisCycle, 0);
   assert.strictEqual(migrated.pendingMilestonePopups.length, 0);
