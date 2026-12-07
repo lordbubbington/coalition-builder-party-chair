@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.2.0",
-  "description": "Coalition Builder: Party Chair — Version 1.2.0 (UI Polish, Focus Stability, Seat History Graph & Control Tracker)",
+  "version": "1.2.2",
+  "description": "Coalition Builder: Party Chair — Version 1.2.2 (3rd-Party Color Parity, AI PP Spending & Voter Growth, Plurality Negotiation & Minority Governments)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",

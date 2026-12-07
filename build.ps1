@@ -81,6 +81,7 @@ try {
         (Join-Path $projectDir 'trifecta-reforms-core.js'),
         (Join-Path $projectDir 'voting-reform-map-adapter.js'),
         (Join-Path $projectDir 'voting-reforms-ui.js'),
+        (Join-Path $projectDir 'political-power-income.js'),
         (Join-Path $projectDir 'engine.js'),
         (Join-Path $projectDir 'states-officials-tables.js'),
         (Join-Path $projectDir 'politicians-directory-ui.js'),

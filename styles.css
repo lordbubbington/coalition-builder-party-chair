@@ -262,16 +262,18 @@ body{min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at 50
   overflow: visible;
   border: 1px solid rgba(255,255,255,0.14);
 }
+.ec-segment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
 .ec-segment.dem {
   background: #3478c8;
   border-radius: 5px 0 0 5px;
-  transition: width 0.3s ease;
 }
 .ec-segment.rep {
   background: #c9474e;
   border-radius: 0 5px 5px 0;
   margin-left: auto;
-  transition: width 0.3s ease;
 }
 .ec-marker-270 {
   position: absolute;
@@ -1143,6 +1145,7 @@ input[data-pri-asset] {
 .party-gov-dem-leg-split { fill: #8b5cf6; background: #8b5cf6; }
 .party-gov-rep-leg-split { fill: #8b5cf6; background: #8b5cf6; }
 .party-nonpartisan { fill: #475569; background: #475569; }
+.party-minority-control { fill: #64748b; background: #64748b; opacity: 0.72; }
 .v08-gradient-bar { height: 12px; border-radius: 6px; background: linear-gradient(to right, #1d5fb4 0%, #5c94dc 25%, #7c6fa5 50%, #d4656c 75%, #9a1d24 100%); margin: 8px 0; border: 1px solid #ffffff1a; }
 .v08-gradient-labels { display: flex; justify-content: space-between; font-family: 'Spectral', Georgia, serif;font-variant-numeric:tabular-nums; font-size: 11px; color: var(--muted); }
 
@@ -7248,3 +7251,34 @@ table, td, th, output,
   .v120-ctrl-header { display: none; }
   .v120-ctrl-row { grid-template-columns: 1fr; }
 }
+
+/* [v1.2.2] Multi-Party Seat/Control Breakdown Bars & Plurality Negotiation UI */
+.v122-seat-bar-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.v122-seat-bar {
+  position: relative; display: flex; height: 14px; width: 100%;
+  background: #141e2b; border-radius: 5px; overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.v122-seat-seg { height: 100%; min-width: 2px; transition: width 0.25s ease; }
+.v122-seat-seg:first-child { border-radius: 4px 0 0 4px; }
+.v122-seat-seg:last-of-type { border-radius: 0 4px 4px 0; }
+.v122-seat-seg:only-of-type { border-radius: 4px; }
+.v122-seat-majority-tick {
+  position: absolute; top: -3px; bottom: -3px; width: 2px;
+  background: #e5c478; z-index: 2; pointer-events: none;
+}
+.v122-seat-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.v122-seat-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.24);
+  color: var(--text);
+}
+.v122-seat-pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.v122-demands-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.v122-demand-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+}
+.v122-demand-card.is-removed { opacity: 0.48; text-decoration: line-through; border-style: dashed; }

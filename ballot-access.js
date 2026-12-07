@@ -707,6 +707,7 @@
    */
   function hasPartyStateTrifecta(game, stateId, partyId) {
     if (!game || !stateId || !partyId) return false;
+    if (game.minorityGovernments?.stateChambers?.[stateId]) return false;
     const gov = game.governorships?.[stateId];
     if (gov !== partyId) return false;
 
@@ -733,6 +734,7 @@
 
   function hasPartyStateSupermajority(game, stateId, partyId) {
     if (!game || !stateId || !partyId) return false;
+    if (game.minorityGovernments?.stateChambers?.[stateId]) return false;
     const playerBase = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
     const resolvedId = partyId === 'player' ? playerBase : partyId;
     const isPlayerParty = partyId === 'player' || resolvedId === playerBase;

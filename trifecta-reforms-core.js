@@ -724,6 +724,10 @@
 
   function hasNationwideTrifecta(game, partyId = 'player') {
     if (!game || typeof game !== 'object') return false;
+    const minGov = game.minorityGovernments;
+    if (minGov && (minGov.active || minGov.byChamber?.house || minGov.byChamber?.senate || minGov.byChamber?.presidency)) {
+      return false;
+    }
     const target = resolveCanonicalParty(partyId, game);
 
     // 1. Presidency control check

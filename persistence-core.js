@@ -6,7 +6,9 @@
 (function (root) {
   'use strict';
 
-  const SAVE_KEY = 'partyChairGame.save.v1.2.0';
+  const SAVE_KEY = 'partyChairGame.save.v1.2.2';
+  const PREVIOUS_SAVE_KEY_V121 = 'partyChairGame.save.v1.2.1';
+  const PREVIOUS_SAVE_KEY_V120 = 'partyChairGame.save.v1.2.0';
   const PREVIOUS_SAVE_KEY_V111 = 'partyChairGame.save.v1.1.1';
   const PREVIOUS_SAVE_KEY_V110 = 'partyChairGame.save.v1.1.0';
   const PREVIOUS_SAVE_KEY_V103 = 'partyChairGame.save.v1.0.3';
@@ -42,6 +44,8 @@
 
   const ALL_AUTOSAVE_KEYS = [
     SAVE_KEY,
+    PREVIOUS_SAVE_KEY_V121,
+    PREVIOUS_SAVE_KEY_V120,
     PREVIOUS_SAVE_KEY_V111,
     PREVIOUS_SAVE_KEY_V110,
     PREVIOUS_SAVE_KEY_V103,

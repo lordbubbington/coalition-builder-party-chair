@@ -1926,7 +1926,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.0</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.2</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1954,7 +1954,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.2.0 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.2.2 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -2209,11 +2209,15 @@ function electionMarkup() {
   const winner = partyList(game).find((party) => party.id === election.winner);
   const pres = election.presidential;
   const isPresidential = (election.type === 'presidential' || election.cycleType === 'presidential' || ((election.year || game.year || 2028) % 4 === 0));
-  const presWinnerId = election.presidentialWinner || (election.ev?.people >= 270 ? 'people' : 'heritage');
-  const presWinnerName = presWinnerId === 'people' ? (game.presidentialTicket?.people || 'Jon Ossoff') : (game.presidentialTicket?.heritage || 'J. D. Vance');
-  const presWinnerParty = presWinnerId === 'people' ? 'Democratic' : 'Republican';
-  const presEv = (presWinnerId === 'people' ? (election.ev?.people || pres?.demEv) : (election.ev?.heritage || pres?.repEv)) || 270;
-  const presOtherEv = 538 - presEv;
+  const presWinnerId = election.presidentialWinner || (election.ev?.people >= 270 ? 'people' : election.ev?.heritage >= 270 ? 'heritage' : (Object.entries(election.evByParty || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || 'heritage'));
+  const presWinnerName = presWinnerId === 'people'
+    ? (game.presidentialTicket?.people || 'Jon Ossoff')
+    : presWinnerId === 'heritage'
+      ? (game.presidentialTicket?.heritage || 'J. D. Vance')
+      : (game.presidentialTicket?.[presWinnerId] || `${resolveControlPartyLabel(presWinnerId, game)} Nominee`);
+  const presWinnerParty = resolveControlPartyLabel(presWinnerId, game);
+  const presEv = (election.evByParty?.[presWinnerId] ?? (presWinnerId === 'people' ? (election.ev?.people || pres?.demEv) : presWinnerId === 'heritage' ? (election.ev?.heritage || pres?.repEv) : 0)) || 270;
+  const presOtherEv = Math.max(0, 538 - presEv);
   const presRunnerName = presWinnerId === 'people' ? (game.presidentialTicket?.heritage || 'J. D. Vance') : (game.presidentialTicket?.people || 'Jon Ossoff');
 
   const presCard = isPresidential
@@ -7507,33 +7511,151 @@ function decodePath(encoded) {
   return out;
 }
 const svgPath = (row, cls, title) => `<path class="${cls}" d="${row.q.split('!').map(decodePath).join('')}" data-map-state="${row.stateId || row.id}" tabindex="0"><title>${safe(title)}</title></path>`;
-// [v0.18.8 PLAYTEST-FIX #10] Full 3rd-party & custom-party control color/label resolution for House, State Leg, Senate & Governor maps
+// [v0.18.8 PLAYTEST-FIX #10] & [v1.2.2] Full 3rd-party & custom-party control color/label resolution
+function resolveCanonicalControlPartyId(party, g = game) {
+  if (!party) return party;
+  if (party === 'player') return g?.player?.custom ? 'player' : (g?.player?.baseTemplateId || 'people');
+  if (g?.player?.custom && g.player?.id && party === g.player.id) return 'player';
+  return party;
+}
+function lookupCustomOrSpawnedPartyMeta(party, g = game) {
+  const pid = resolveCanonicalControlPartyId(party, g);
+  if (pid === 'player' || (g?.player?.custom && pid === g.player?.id)) {
+    return { name: g?.player?.name || 'Custom Party', color: g?.player?.color || '#8b5cf6', short: g?.player?.short || g?.player?.shortCode || g?.player?.partyCode || 'PLY' };
+  }
+  const sources = [
+    ...(Array.isArray(g?.rivals) ? g.rivals : []),
+    ...(Array.isArray(g?.partySystems?.coalitionSystem?.postBreakupParties) ? g.partySystems.coalitionSystem.postBreakupParties : []),
+    ...(Array.isArray(g?.partySystems?.robotSystem?.robotParties) ? g.partySystems.robotSystem.robotParties : []),
+    ...(typeof allPartyArchetypes === 'function' ? allPartyArchetypes() : []),
+  ];
+  return sources.find((p) => p && (p.id === pid || p.id === party || p.baseTemplateId === pid)) || null;
+}
 function resolveControlPartyColor(party, g = game) {
-  if (!party || party === 'pending' || party === 'unknown') return null;
-  if (party === 'people') return '#3478c8';
-  if (party === 'heritage') return '#c9474e';
-  if (party === 'green') return '#22c55e';
-  if (party === 'liberty') return '#eab308';
-  if (party === 'constitution') return '#a855f7';
-  if (party === 'socialist') return '#f97316';
-  if (party === 'independent' || party === 'ind-dem' || party === 'ind-rep') return '#14b8a6';
-  if (party === 'player' || (g?.player?.custom && party === g.player.id)) return g?.player?.color || '#8b5cf6';
-  if (party === 'split') return '#8654a4';
-  if (party === 'nonpartisan') return '#475569';
+  const canon = resolveCanonicalControlPartyId(party, g);
+  if (!canon || canon === 'pending' || canon === 'unknown') return null;
+  if (canon === 'people') return '#3478c8';
+  if (canon === 'heritage') return '#c9474e';
+  if (canon === 'green') return '#22c55e';
+  if (canon === 'liberty') return '#eab308';
+  if (canon === 'constitution') return '#a855f7';
+  if (canon === 'socialist') return '#f97316';
+  if (canon === 'independent' || canon === 'ind-dem' || canon === 'ind-rep') return '#14b8a6';
+  if (canon === 'player') return g?.player?.color || '#8b5cf6';
+  if (canon === 'split') return '#8654a4';
+  if (canon === 'nonpartisan') return '#475569';
+  if (canon === 'minority') return '#64748b';
+  const meta = lookupCustomOrSpawnedPartyMeta(canon, g);
+  if (meta?.color) return meta.color;
   return '#14b8a6';
 }
 function resolveControlPartyLabel(party, g = game) {
-  if (party === 'people') return 'Democratic';
-  if (party === 'heritage') return 'Republican';
-  if (party === 'green') return 'Green';
-  if (party === 'liberty') return 'Libertarian';
-  if (party === 'constitution') return 'Constitution';
-  if (party === 'socialist') return 'Socialist / PFP';
-  if (party === 'independent' || party === 'ind-dem' || party === 'ind-rep') return 'Independent';
-  if (party === 'player' || (g?.player?.custom && party === g.player.id)) return g?.player?.name || 'Custom Party';
-  if (party === 'split') return 'Split Control';
-  if (party === 'nonpartisan') return 'Nonpartisan';
+  const canon = resolveCanonicalControlPartyId(party, g);
+  if (canon === 'people') return 'Democratic';
+  if (canon === 'heritage') return 'Republican';
+  if (canon === 'green') return 'Green';
+  if (canon === 'liberty') return 'Libertarian';
+  if (canon === 'constitution') return 'Constitution';
+  if (canon === 'socialist') return 'Socialist / PFP';
+  if (canon === 'independent' || canon === 'ind-dem' || canon === 'ind-rep') return 'Independent';
+  if (canon === 'player') return g?.player?.name || 'Custom Party';
+  if (canon === 'split') return 'Split Control';
+  if (canon === 'nonpartisan') return 'Nonpartisan';
+  if (canon === 'minority') return 'Minority Government';
+  const meta = lookupCustomOrSpawnedPartyMeta(canon, g);
+  if (meta?.name) return meta.name;
   return party ? String(party) : 'Unknown';
+}
+function computeStateLegLargestParty(stateId, g = game) {
+  const rawChambers = g?.stateLegislatures?.[stateId] || MAPS.legislatures[stateId] || [];
+  const [lowerRaw, upperRaw] = rawChambers;
+  const lower = resolveCanonicalControlPartyId(lowerRaw, g);
+  const upper = resolveCanonicalControlPartyId(upperRaw, g);
+  if (stateId === 'NE' && (!lower || lower === 'nonpartisan') && (!upper || upper === 'nonpartisan')) {
+    return { party: 'nonpartisan', lower: 'nonpartisan', upper: 'nonpartisan', counts: {}, largestParty: 'nonpartisan' };
+  }
+  const combined = {};
+  const skipKeys = new Set(['total', 'chamber', 'unallocated', 'slateShares', 'winner', 'control', 'seatsByParty', 'electoralSystem', 'pending', 'unknown', 'other']);
+  [g?.stateHouseSeatCounts?.[stateId], g?.stateSenateSeatCounts?.[stateId]].forEach((row) => {
+    if (!row || typeof row !== 'object') return;
+    const seatSource = row.seatsByParty && typeof row.seatsByParty === 'object' ? row.seatsByParty : row;
+    Object.entries(seatSource).forEach(([k, val]) => {
+      if (skipKeys.has(k)) return;
+      const n = Number(val || 0);
+      if (n <= 0) return;
+      const canon = resolveCanonicalControlPartyId(k, g);
+      if (!canon || skipKeys.has(canon)) return;
+      combined[canon] = (combined[canon] || 0) + n;
+    });
+  });
+  const sorted = Object.entries(combined).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (sorted.length > 0) {
+    const [topParty, topSeats] = sorted[0];
+    const secondSeats = sorted[1]?.[1] ?? -1;
+    if (topSeats > secondSeats) {
+      return { party: topParty, lower, upper, counts: combined, largestParty: topParty };
+    }
+    // Exact tie: fall back to chamber control if unified, else first 3rd-party or split
+    if (lower && lower === upper && lower !== 'unknown') {
+      return { party: lower, lower, upper, counts: combined, largestParty: lower };
+    }
+    return { party: ['people', 'heritage'].includes(topParty) && ['people', 'heritage'].includes(sorted[1]?.[0]) ? 'split' : topParty, lower, upper, counts: combined, largestParty: topParty };
+  }
+  const fallbackParty = [lower, upper].includes('unknown')
+    ? 'unknown'
+    : (lower && lower === upper)
+      ? lower
+      : (lower === 'nonpartisan' || upper === 'nonpartisan')
+        ? 'nonpartisan'
+        : 'split';
+  return { party: fallbackParty, lower, upper, counts: combined, largestParty: fallbackParty };
+}
+function renderMultiPartySeatBar(countsByParty, totalCap, g = game, options = {}) {
+  const skip = new Set(['pending', 'unknown', 'unallocated', 'total', ...(options.excludeKeys || [])]);
+  const merged = {};
+  Object.entries(countsByParty || {}).forEach(([rawKey, val]) => {
+    const n = Number(val || 0);
+    if (n <= 0 || skip.has(rawKey)) return;
+    const key = (rawKey === 'split' || rawKey === 'nonpartisan' || rawKey === 'minority') ? rawKey : resolveCanonicalControlPartyId(rawKey, g);
+    if (!key || skip.has(key)) return;
+    merged[key] = (merged[key] || 0) + n;
+  });
+  const keys = Object.keys(merged);
+  const thirdKeys = keys.filter((k) => !['people', 'heritage', 'split', 'nonpartisan', 'minority'].includes(k))
+    .sort((a, b) => (merged[b] || 0) - (merged[a] || 0));
+  const extraKeys = ['split', 'minority', 'nonpartisan'].filter((k) => merged[k] > 0);
+  const ordered = [
+    ...(merged.people > 0 ? ['people'] : []),
+    ...thirdKeys,
+    ...extraKeys,
+    ...(merged.heritage > 0 ? ['heritage'] : []),
+  ];
+  const cap = Math.max(1, Number(totalCap || Object.values(merged).reduce((s, n) => s + n, 0) || 1));
+  const segsHtml = ordered.map((pid) => {
+    const cnt = merged[pid] || 0;
+    const widthPct = Math.max(0.5, (cnt / cap) * 100);
+    const col = resolveControlPartyColor(pid, g) || '#64748b';
+    const lbl = resolveControlPartyLabel(pid, g);
+    return `<div class="v122-seat-seg" data-party-bar="${safe(pid)}" style="width:${widthPct.toFixed(2)}%;background:${safe(col)}" title="${safe(lbl)}: ${cnt}/${cap}"></div>`;
+  }).join('');
+  const majThresh = Number(options.majorityThreshold || 0);
+  const majTickHtml = majThresh > 0 && majThresh <= cap
+    ? `<div class="v122-seat-majority-tick" style="left:${((majThresh / cap) * 100).toFixed(2)}%" title="${majThresh} for majority"></div>`
+    : '';
+  const pillsHtml = options.showPills === false ? '' : `
+    <div class="v122-seat-pills">
+      ${ordered.map((pid) => {
+        const col = resolveControlPartyColor(pid, g) || '#64748b';
+        const lbl = resolveControlPartyLabel(pid, g);
+        return `<span class="v122-seat-pill"><i style="background:${safe(col)}"></i><span>${safe(lbl)}:</span> <b>${merged[pid]}</b></span>`;
+      }).join('')}
+    </div>`;
+  return `
+    <div class="v122-seat-bar-wrap">
+      <div class="v122-seat-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${cap}">${segsHtml}${majTickHtml}</div>
+      ${pillsHtml}
+    </div>
+  `;
 }
 const partyClass = (party) => party === 'people' ? 'party-dem' : party === 'heritage' ? 'party-rep' : party === 'split' ? 'party-split' : party === 'ind-dem' ? 'party-ind-dem' : ['ind-rep', 'independent', 'other', 'liberty', 'green', 'constitution', 'socialist', 'player', 'moderate'].includes(party) ? 'party-other' : 'party-pending';
 
@@ -7753,12 +7875,19 @@ function nationalMapSvg(mode, options = {}) {
       if (extraDists.length) districts = [...districts, ...extraDists];
     }
   }
-  const houseCounts = { people: 0, heritage: 0, other: 0, pending: 0 };
+  const houseCounts = { people: 0, heritage: 0, pending: 0 };
+  const houseThirdParties = new Set();
   districts.forEach((district) => {
     const result = houseById.get(district.id);
-    const key = !result || result.pending ? 'pending' : result.party || 'pending';
+    const key = !result || result.pending ? 'pending' : resolveCanonicalControlPartyId(result.party, game) || 'pending';
     houseCounts[key] = (houseCounts[key] || 0) + 1;
+    if (!['people', 'heritage', 'pending', 'unknown'].includes(key)) houseThirdParties.add(key);
   });
+  const presThirdParties = new Set();
+  const trifectaThirdParties = new Set();
+  let trifectaHasMinority = false;
+  const stateLegThirdParties = new Set();
+  const govThirdParties = new Set();
 
   let svgDefs = '';
   const flipStripeDefs = [];
@@ -8002,13 +8131,21 @@ function nationalMapSvg(mode, options = {}) {
         let party, winnerName, leadText;
         if (inGameOutcome?.presidentialResults?.[state.id]) {
           const res = inGameOutcome.presidentialResults[state.id];
-          party = typeof res === 'string' ? res : (res?.winner || 'pending');
-          winnerName = party === 'people' ? (game.presidentialTicket?.people || 'Democratic') : (game.presidentialTicket?.heritage || 'Republican');
-          leadText = `Certified ${inGameOutcome.year || game.year}: ${winnerName} (${party === 'people' ? 'D' : 'R'})`;
+          party = resolveCanonicalControlPartyId(typeof res === 'string' ? res : (res?.winner || 'pending'), game);
+          winnerName = party === 'people'
+            ? (game.presidentialTicket?.people || 'Democratic')
+            : party === 'heritage'
+              ? (game.presidentialTicket?.heritage || 'Republican')
+              : (game.presidentialTicket?.[party] || `${resolveControlPartyLabel(party, game)} Nominee`);
+          const shortTag = party === 'people' ? 'D' : party === 'heritage' ? 'R' : getElectionPartyShort(party);
+          leadText = `Certified ${inGameOutcome.year || game.year}: ${winnerName} (${shortTag})`;
         } else {
           party = harris2024States.has(state.id) ? 'people' : 'heritage';
           winnerName = party === 'people' ? 'Kamala Harris' : 'Donald Trump';
           leadText = `Certified 2024 Baseline: ${winnerName} (${party === 'people' ? 'Dem' : 'GOP'})`;
+        }
+        if (party && !['people', 'heritage', 'pending', 'unknown'].includes(party)) {
+          presThirdParties.add(party);
         }
         const stateVoters = voterStates.get(state.id);
         const vis = mapAdapterCtx.visByState?.[state.id];
@@ -8019,19 +8156,31 @@ function nationalMapSvg(mode, options = {}) {
           ? ` · ${formatSharesForTooltip(presResObj.shares, stateVoters?.representedVoters || 0, true)}`
           : '';
         const title = `${state.name || state.id} (${state.id}) · ${stateEvCount} EV · ${leadText}${presVotesText}${extraNote} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
+        const customPresFill = (party && !['people', 'heritage', 'pending', 'unknown'].includes(party)) ? resolveControlPartyColor(party, game) : null;
         if (vis && (vis.patternId || vis.npvicOverridden || vis.cssClasses?.length)) {
-          const fillAttr = vis.patternId ? `style="fill:${vis.fill}"` : '';
+          const fillAttr = vis.patternId ? `style="fill:${vis.fill}"` : (customPresFill ? `style="fill:${customPresFill}"` : '');
           return `<path ${fillAttr} class="map-state-shape ${partyClass(party)} ${(vis.cssClasses || []).join(' ')}" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
+        }
+        if (customPresFill) {
+          return `<path style="fill:${customPresFill}" class="map-state-shape ${partyClass(party)}" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
         }
         return svgPath(state, `map-state-shape ${partyClass(party)}`, title);
       }).join('');
 
       const dcGeo = !dcStatehoodActive ? MAPS.states.find((s) => s.id === 'DC') : null;
       if (dcGeo) {
-        const dcParty = inGameOutcome?.presidentialResults?.['DC'] ? (typeof inGameOutcome.presidentialResults['DC'] === 'string' ? inGameOutcome.presidentialResults['DC'] : inGameOutcome.presidentialResults['DC'].winner) : 'people';
-        const dcName = dcParty === 'people' ? (inGameOutcome ? game.presidentialTicket?.people || 'Democratic' : 'Kamala Harris') : (inGameOutcome ? game.presidentialTicket?.heritage || 'Republican' : 'Donald Trump');
-        const dcTitle = `DC · 3 EV · ${inGameOutcome ? `Certified ${inGameOutcome.year || game.year}` : 'Certified 2024'}: ${dcName} (${dcParty === 'people' ? 'Dem' : 'GOP'})`;
-        geometry += `<circle cx="${dcGeo.cx}" cy="${dcGeo.cy}" r="4.5" class="map-dc-callout ${partyClass(dcParty)}" tabindex="0"><title>${safe(dcTitle)}</title></circle>`;
+        const dcRaw = inGameOutcome?.presidentialResults?.['DC'] ? (typeof inGameOutcome.presidentialResults['DC'] === 'string' ? inGameOutcome.presidentialResults['DC'] : inGameOutcome.presidentialResults['DC'].winner) : 'people';
+        const dcParty = resolveCanonicalControlPartyId(dcRaw, game);
+        if (dcParty && !['people', 'heritage', 'pending', 'unknown'].includes(dcParty)) presThirdParties.add(dcParty);
+        const dcName = dcParty === 'people'
+          ? (inGameOutcome ? game.presidentialTicket?.people || 'Democratic' : 'Kamala Harris')
+          : dcParty === 'heritage'
+            ? (inGameOutcome ? game.presidentialTicket?.heritage || 'Republican' : 'Donald Trump')
+            : (game.presidentialTicket?.[dcParty] || resolveControlPartyLabel(dcParty, game));
+        const dcTag = dcParty === 'people' ? 'Dem' : dcParty === 'heritage' ? 'GOP' : getElectionPartyShort(dcParty);
+        const dcTitle = `DC · 3 EV · ${inGameOutcome ? `Certified ${inGameOutcome.year || game.year}` : 'Certified 2024'}: ${dcName} (${dcTag})`;
+        const dcCustomFill = (dcParty && !['people', 'heritage'].includes(dcParty)) ? `style="fill:${resolveControlPartyColor(dcParty, game)}"` : '';
+        geometry += `<circle cx="${dcGeo.cx}" cy="${dcGeo.cy}" r="4.5" ${dcCustomFill} class="map-dc-callout ${partyClass(dcParty)}" tabindex="0"><title>${safe(dcTitle)}</title></circle>`;
       }
     }
   } else if (mode === 'lean-gradient') {
@@ -8061,25 +8210,39 @@ function nationalMapSvg(mode, options = {}) {
     }).join('');
   } else if (mode === 'trifectas') {
     geometry = stateRows.map((state) => {
-      const [lower, upper] = game.stateLegislatures?.[state.id] || MAPS.legislatures[state.id] || [];
-      const gov = game.governorships?.[state.id] || MAPS.governors[state.id];
+      const rawChambers = game.stateLegislatures?.[state.id] || MAPS.legislatures[state.id] || [];
+      const lower = resolveCanonicalControlPartyId(rawChambers[0], game);
+      const upper = resolveCanonicalControlPartyId(rawChambers[1], game);
+      const gov = resolveCanonicalControlPartyId(game.governorships?.[state.id] || MAPS.governors[state.id], game);
+      const isMinorityState = Boolean(game?.minorityGovernments?.stateChambers?.[state.id] || lower === 'minority' || upper === 'minority' || gov === 'minority');
       let cls = 'party-mixed-control';
-      let label = 'Mixed Control';
+      let label = 'Mixed Control (Divided Government)';
+      let customFill = null;
       if (state.id === 'NE' || lower === 'nonpartisan' || upper === 'nonpartisan') {
         cls = 'party-nonpartisan';
         label = 'Nebraska (NE) · Nonpartisan Unicameral Legislature';
+      } else if (isMinorityState) {
+        cls = 'party-minority-control';
+        label = 'Minority Government (No Party Control)';
+        trifectaHasMinority = true;
       } else if (lower === 'people' && upper === 'people' && gov === 'people') {
         cls = 'party-dem-trifecta';
         label = 'Democrat Trifecta (Gov + Both Chambers)';
       } else if (lower === 'heritage' && upper === 'heritage' && gov === 'heritage') {
         cls = 'party-rep-trifecta';
         label = 'Republican Trifecta (Gov + Both Chambers)';
-      } else {
-        cls = 'party-mixed-control';
-        label = 'Mixed Control (Divided Government)';
+      } else if (lower && upper && gov && lower === upper && upper === gov && !['unknown', 'pending', 'split'].includes(lower)) {
+        cls = 'party-third-trifecta';
+        customFill = resolveControlPartyColor(lower, game);
+        const pLabel = resolveControlPartyLabel(lower, game);
+        label = `${pLabel} Trifecta (Gov + Both Chambers)`;
+        trifectaThirdParties.add(lower);
       }
       const stateVoters = voterStates.get(state.id);
       const title = `${state.name || state.id} (${state.id}) · ${label} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
+      if (customFill) {
+        return `<path style="fill:${customFill}" class="map-state-shape ${cls}" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
+      }
       return svgPath(state, `map-state-shape ${cls}`, title);
     }).join('');
   } else if (mode === 'senate-combined' || isUniversalSenate) {
@@ -8152,7 +8315,10 @@ function nationalMapSvg(mode, options = {}) {
           const govTitle = `${state.name || state.id} Gubernatorial · Rating: ${formatRating(r)} [${activeOutletName}]${isProjFlip ? ' · Projected Flip' : ''} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
           return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(govTitle)}</title></path>`;
         }
-        party = game.governorships?.[state.id] || MAPS.governors[state.id];
+        party = resolveCanonicalControlPartyId(game.governorships?.[state.id] || MAPS.governors[state.id], game);
+        if (party && !['people', 'heritage', 'pending', 'unknown', 'nonpartisan'].includes(party)) {
+          govThirdParties.add(party);
+        }
         const govElecRec = lastElecGovMap.get(state.id);
         const govShareStr = govElecRec?.shares
           ? ` · ${formatSharesForTooltip(govElecRec.shares, stateVoters?.representedVoters || 0, showVoteTotals)}`
@@ -8219,13 +8385,21 @@ function nationalMapSvg(mode, options = {}) {
         const legTitle = `${state.name || state.id} (${state.id}) State Legislature · Rating: ${formatRating(r)} [${activeOutletName}] · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
         return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(legTitle)}</title></path>`;
       } else {
-        const [lower, upper] = game.stateLegislatures?.[state.id] || MAPS.legislatures[state.id] || [];
-        party = [lower, upper].includes('unknown') ? 'unknown' : lower === upper ? lower : [lower, upper].every((value) => ['people', 'heritage'].includes(value)) ? 'split' : lower === 'nonpartisan' ? 'nonpartisan' : 'other';
+        const legLargest = computeStateLegLargestParty(state.id, game);
+        const lower = legLargest.lower;
+        const upper = legLargest.upper;
+        party = legLargest.party;
+        if (party && !['people', 'heritage', 'split', 'nonpartisan', 'unknown', 'pending'].includes(party)) {
+          stateLegThirdParties.add(party);
+        }
         const legSharesRec = game?.lastElection?.stateLegislatureShares?.[state.id] || null;
         const legVotesStr = (showVoteTotals && legSharesRec)
           ? ` · ${formatSharesForTooltip(legSharesRec, voterStates.get(state.id)?.representedVoters || 0, true)}`
           : '';
-        title = `${state.id}: lower ${lower || 'unknown'}, upper ${upper || 'unknown'}${legVotesStr}`;
+        const largestLabel = party && party !== 'split' && party !== 'nonpartisan' && party !== 'unknown'
+          ? ` · Largest Party: ${resolveControlPartyLabel(party, game)}`
+          : '';
+        title = `${state.id}: lower ${lower ? resolveControlPartyLabel(lower, game) : 'unknown'}, upper ${upper ? resolveControlPartyLabel(upper, game) : 'unknown'}${largestLabel}${legVotesStr}`;
       }
       const stateVoters = voterStates.get(state.id);
       const visLeg = mapAdapterCtx.visByState?.[state.id];
@@ -8317,14 +8491,22 @@ function nationalMapSvg(mode, options = {}) {
     const hasInGamePres = (game.lastElection?.year && (game.lastElection?.presidentialResults || game.lastElection?.presidential)) || (isComplete && game.presidentialForecast);
     const demName = hasInGamePres ? (game.presidentialTicket?.people || 'Democratic') : 'Kamala Harris (Democratic · 226 EV)';
     const repName = hasInGamePres ? (game.presidentialTicket?.heritage || 'Republican') : 'Donald Trump (Republican · 312 EV)';
-    legend = `<div class="map-legend"><span><i class="party-dem"></i>${safe(demName)}</span><span><i class="party-rep"></i>${safe(repName)}</span></div>`;
+    const thirdPresLegend = Array.from(presThirdParties).map((pid) => {
+      const col = resolveControlPartyColor(pid, game) || '#14b8a6';
+      const lbl = (hasInGamePres && game.presidentialTicket?.[pid]) ? `${game.presidentialTicket[pid]} (${resolveControlPartyLabel(pid, game)})` : resolveControlPartyLabel(pid, game);
+      return `<span><i style="background:${col}"></i>${safe(lbl)}</span>`;
+    }).join('');
+    legend = `<div class="map-legend"><span><i class="party-dem"></i>${safe(demName)}</span><span><i class="party-rep"></i>${safe(repName)}</span>${thirdPresLegend}</div>`;
   } else if (mode === 'senate-combined') {
-    legend = `<div class="map-legend"><span><i class="party-dem"></i>Both Senators Democratic (or caucus Dem)</span><span><i class="party-rep"></i>Both Senators Republican (or caucus GOP)</span><span><i class="party-split"></i>Split Delegation (Purple)</span><span><i class="party-other"></i>Both Third-Party / Independent</span></div>`;
+    legend = `<div class="map-legend"><span><i class="party-dem"></i>Both Senators Democratic (or caucus Dem)</span><span><i class="party-rep"></i>Both Senators Republican (or caucus GOP)</span><span><i class="party-split"></i>Split Delegation (Purple)</span><span><i class="party-other"></i>Third-Party / Independent</span></div>`;
   } else if (mode === 'senate-class' || mode === 'senate') {
     const activeRoman = targetSenateClassNum === 1 ? 'I' : targetSenateClassNum === 2 ? 'II' : 'III';
     legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic Incumbent</span><span><i class="party-rep"></i>Republican Incumbent</span><span><i class="party-ind-dem"></i>Independent (Caucuses Dem)</span><span><i style="background:#334155"></i>No Class ${activeRoman} seat up</span></div>`;
   } else if (mode === 'house') {
-    legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic Incumbent</span><span><i class="party-rep"></i>Republican Incumbent</span><span><i class="party-other"></i>Other / Independent Incumbent</span></div>`;
+    const thirdHouseLegend = Array.from(houseThirdParties).map((pid) =>
+      `<span><i style="background:${resolveControlPartyColor(pid, game) || '#14b8a6'}"></i>${safe(resolveControlPartyLabel(pid, game))}</span>`
+    ).join('');
+    legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic Incumbent</span><span><i class="party-rep"></i>Republican Incumbent</span>${thirdHouseLegend || '<span><i class="party-other"></i>Third-Party / Independent</span>'}</div>`;
   } else if (mode === 'lean-gradient') {
     legend = `<div class="v08-gradient-legend">
       <div class="v08-gradient-bar"></div>
@@ -8337,14 +8519,23 @@ function nationalMapSvg(mode, options = {}) {
       </div>
     </div>`;
   } else if (mode === 'trifectas') {
+    const thirdTriLegend = Array.from(trifectaThirdParties).map((pid) =>
+      `<span><i style="background:${resolveControlPartyColor(pid, game) || '#14b8a6'}"></i>${safe(resolveControlPartyLabel(pid, game))} Trifecta</span>`
+    ).join('');
     legend = `<div class="map-legend">
       <span><i class="party-dem-trifecta"></i>Democrat Trifecta</span>
       <span><i class="party-rep-trifecta"></i>Republican Trifecta</span>
+      ${thirdTriLegend}
       <span><i class="party-mixed-control"></i>Mixed Control</span>
+      ${trifectaHasMinority ? '<span><i class="party-minority-control"></i>Minority Gov (No Majority)</span>' : ''}
       <span><i class="party-nonpartisan"></i>Nonpartisan (NE)</span>
     </div>`;
   } else {
-    legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic</span><span><i class="party-rep"></i>Republican</span>${mode === 'senate' ? '<span><i class="party-ind-dem"></i>Independent (Caucuses Dem)</span>' : ''}${isUniversalSenate ? '<span><i style="background:repeating-linear-gradient(45deg,#3478c8 0 6px,#c9474e 6px 12px)"></i>Split Delegation (50/50 Diagonal)</span><span><i style="background:repeating-linear-gradient(45deg,#1abc9c 0 6px,#3478c8 6px 12px)"></i>Split (Ind + Dem)</span><span><i style="background:repeating-linear-gradient(45deg,#1abc9c 0 6px,#c9474e 6px 12px)"></i>Split (Ind + GOP)</span>' : ''}<span><i class="party-other"></i>Other / Independent</span>${!isUniversalSenate ? '<span><i class="party-pending"></i>No seat in class / pending</span>' : ''}${mode === 'state-legislatures' ? '<span><i class="party-split"></i>Split legislature (whole state)</span>' : ''}</div>`;
+    const thirdMapSet = mode === 'governors' ? govThirdParties : (mode === 'state-legislatures' ? stateLegThirdParties : new Set());
+    const dynamicThirdLegend = Array.from(thirdMapSet).map((pid) =>
+      `<span><i style="background:${resolveControlPartyColor(pid, game) || '#14b8a6'}"></i>${safe(resolveControlPartyLabel(pid, game))}</span>`
+    ).join('');
+    legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic</span><span><i class="party-rep"></i>Republican</span>${mode === 'senate' ? '<span><i class="party-ind-dem"></i>Independent (Caucuses Dem)</span>' : ''}${isUniversalSenate ? '<span><i style="background:repeating-linear-gradient(45deg,#3478c8 0 6px,#c9474e 6px 12px)"></i>Split Delegation (50/50 Diagonal)</span><span><i style="background:repeating-linear-gradient(45deg,#1abc9c 0 6px,#3478c8 6px 12px)"></i>Split (Ind + Dem)</span><span><i style="background:repeating-linear-gradient(45deg,#1abc9c 0 6px,#c9474e 6px 12px)"></i>Split (Ind + GOP)</span>' : ''}${dynamicThirdLegend || '<span><i class="party-other"></i>Other / Independent</span>'}${!isUniversalSenate ? '<span><i class="party-pending"></i>No seat in class / pending</span>' : ''}${mode === 'state-legislatures' ? '<span><i class="party-split"></i>Tied Legislature (Purple)</span>' : ''}</div>`;
   }
   return { view, legend, houseCounts, presForecast, senateByState, chamber };
 }
@@ -8354,6 +8545,7 @@ function renderFinalMapsModalMarkup() {
   const activeSenateClass = game?.activeSenateClass || (window.PartyChairEngine?.getSenateClassForYear ? window.PartyChairEngine.getSenateClassForYear(game?.year || 2028) : 3);
   const activeSenateRoman = activeSenateClass === 1 ? 'I' : activeSenateClass === 2 ? 'II' : 'III';
   const houseTotalMap = Number(game?.federalReforms?.totalHouseSeats || game?.totalHouseSeats || 435);
+  const houseMajMap = Number(game?.federalReforms?.houseMajorityThreshold || game?.houseMajorityThreshold || (Math.floor(houseTotalMap / 2) + 1));
   const senateTotalMap = Number(game?.federalReforms?.totalSenateSeats || game?.totalSenateSeats || 100);
   const fmTabs = [
     ['presidential', `Final Presidential (${game?.year || 2028})`],
@@ -8394,6 +8586,7 @@ function mapTabMarkup() {
   if (currentMapMode === 'senate') currentMapMode = 'senate-class';
 
   const houseTotalMap = Number(game?.federalReforms?.totalHouseSeats || game?.totalHouseSeats || 435);
+  const houseMajMap = Number(game?.federalReforms?.houseMajorityThreshold || game?.houseMajorityThreshold || (Math.floor(houseTotalMap / 2) + 1));
   const senateTotalMap = Number(game?.federalReforms?.totalSenateSeats || game?.totalSenateSeats || 100);
   const totalEvMap = Number(game?.federalReforms?.totalEv || game?.totalEv || 538);
   const evMajMap = Number(game?.federalReforms?.evMajorityThreshold || game?.evMajorityThreshold || (Math.floor(totalEvMap / 2) + 1));
@@ -8438,23 +8631,40 @@ function mapTabMarkup() {
       ? game.lastElection
       : (game.phase === 'complete' && game.presidentialForecast ? { presidentialResults: game.presidentialForecast.byState, year: game.year } : null);
 
-    let demEv = 0, repEv = 0;
+    const evByPartyMap = {};
     if (inGameOutcome?.presidentialResults) {
       STATES.forEach((s) => {
         const res = inGameOutcome.presidentialResults[s.id];
-        const w = typeof res === 'string' ? res : res?.winner;
-        const ev = s.ev || 3;
-        if (w === 'people') demEv += ev;
-        else if (w === 'heritage') repEv += ev;
+        const rawW = typeof res === 'string' ? res : res?.winner;
+        const w = resolveCanonicalControlPartyId(rawW, game);
+        if (!w || w === 'pending' || w === 'unknown') return;
+        const ev = game?.federalReforms?.electoralVotesByState?.[s.id] ?? s.ev ?? 3;
+        evByPartyMap[w] = (evByPartyMap[w] || 0) + ev;
       });
     } else {
-      demEv = 226;
-      repEv = 312;
+      evByPartyMap.people = 226;
+      evByPartyMap.heritage = 312;
     }
+    const demEv = evByPartyMap.people || 0;
+    const repEv = evByPartyMap.heritage || 0;
+    const thirdEvEntries = Object.entries(evByPartyMap)
+      .filter(([pid, ev]) => !['people', 'heritage'].includes(pid) && ev > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const sortedEvEntries = Object.entries(evByPartyMap)
+      .filter(([, ev]) => ev > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const [topPresParty, topPresEv] = sortedEvEntries[0] || ['heritage', repEv];
     const demName = inGameOutcome ? (game.presidentialTicket?.people || 'Democratic Nominee') : 'Kamala Harris';
     const repName = inGameOutcome ? (game.presidentialTicket?.heritage || 'Republican Nominee') : 'Donald Trump';
+    const topPresName = topPresParty === 'people'
+      ? demName
+      : topPresParty === 'heritage'
+        ? repName
+        : (game.presidentialTicket?.[topPresParty] || `${resolveControlPartyLabel(topPresParty, game)} Nominee`);
     const presYearLabel = inGameOutcome ? inGameOutcome.year || game.year : 2024;
-    const winnerTitle = repEv > demEv ? `${repName} won President with ${repEv} EV` : `${demName} won President with ${demEv} EV`;
+    const winnerTitle = topPresEv >= evMajMap
+      ? `${topPresName} won President with ${topPresEv} EV`
+      : `${topPresName} led with ${topPresEv} EV (plurality)`;
 
     const Eng = window.PartyChairEngine;
     const npvicEv = Eng?.getNpvicTotalEV ? Eng.getNpvicTotalEV(game) : (game.npvicTotalEV || 205);
@@ -8480,6 +8690,19 @@ function mapTabMarkup() {
         </div>
       </div>
     `;
+    const thirdEcSegsHtml = thirdEvEntries.map(([pid, ev]) => {
+      const col = resolveControlPartyColor(pid, game) || '#14b8a6';
+      const lbl = resolveControlPartyLabel(pid, game);
+      return `<div class="ec-segment ec-segment-third" data-party-bar="${safe(pid)}" style="width:${(ev / Math.max(1, totalEvMap)) * 100}%;background:${safe(col)}" title="${safe(lbl)}: ${ev} EV"></div>`;
+    }).join('');
+    const thirdEvPillsHtml = thirdEvEntries.length > 0 ? `
+      <div class="v122-seat-pills" style="justify-content:center;margin-top:4px">
+        ${thirdEvEntries.map(([pid, ev]) => {
+          const col = resolveControlPartyColor(pid, game) || '#14b8a6';
+          const lbl = resolveControlPartyLabel(pid, game);
+          return `<span class="v122-seat-pill"><i style="background:${safe(col)}"></i><span>${safe(lbl)}:</span> <b>${ev} EV</b></span>`;
+        }).join('')}
+      </div>` : '';
 
     detail = `
       ${npvicTrackerMarkup}
@@ -8492,6 +8715,7 @@ function mapTabMarkup() {
         <div class="ec-bar-wrapper">
           <div class="ec-bar" role="progressbar" aria-valuenow="${demEv}" aria-valuemin="0" aria-valuemax="${totalEvMap}">
             <div class="ec-segment dem" style="width:${(demEv / Math.max(1, totalEvMap)) * 100}%"></div>
+            ${thirdEcSegsHtml}
             <div class="ec-marker-270" style="left:${(evMajMap / Math.max(1, totalEvMap)) * 100}%" title="${evMajMap} needed to win"><span>${evMajMap} to win</span></div>
             <div class="ec-segment rep" style="width:${(repEv / Math.max(1, totalEvMap)) * 100}%"></div>
           </div>
@@ -8500,6 +8724,7 @@ function mapTabMarkup() {
             <span class="ec-majority-note">${evMajMap} needed to win (${totalEvMap} total)</span>
             <span>${repEv} Electoral Votes</span>
           </div>
+          ${thirdEvPillsHtml}
         </div>
         <div class="ec-candidate rep">
           <span class="candidate-party">Republican</span>
@@ -8509,52 +8734,102 @@ function mapTabMarkup() {
       </div>
       <p class="map-summary"><b>Certified ${presYearLabel} Presidential Outcome:</b> ${winnerTitle}. Displays historical certified outcome representing current executive branch reality.</p>`;
   } else if (currentMapMode === 'house') {
-    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
-      <h4 style="margin:0 0 4px;font-size:15px;color:var(--gold)">Current U.S. House of Representatives (${houseTotalMap.toLocaleString()} Districts)</h4>
-      <p style="margin:0;font-size:13px;color:var(--muted)">Sitting incumbent party control: <b>${map.houseCounts.people || 0} Democratic</b> · <b>${map.houseCounts.heritage || 0} Republican</b>${map.houseCounts.other ? ` · <b>${map.houseCounts.other} Other</b>` : ''}. All ${houseTotalMap.toLocaleString()} congressional seats are contested every two years.</p>
+    const houseSeatBar = renderMultiPartySeatBar(map.houseCounts, houseTotalMap, game, { majorityThreshold: houseMajMap, excludeKeys: ['other'] });
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Current U.S. House of Representatives (${houseTotalMap.toLocaleString()} Districts)</h4>
+        <span style="font-size:12px;color:var(--muted)">Majority: ${houseMajMap} seats · Contested every 2 years</span>
+      </div>
+      ${houseSeatBar}
     </div>`;
   } else if (currentMapMode === 'senate-class') {
     const clsNum = activeSenateClass;
     const seats = chamber.seats.filter((row) => row.classNum === clsNum);
-    const demC = seats.filter((r) => r.caucus === 'people').length;
-    const indD = seats.filter((r) => r.isIndependent && r.caucus === 'people').length;
-    const repC = seats.filter((r) => r.caucus === 'heritage').length;
-    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
-      <h4 style="margin:0 0 4px;font-size:15px;color:var(--gold)">Current U.S. Senate Class ${activeSenateRoman} (${seats.length} Seats Contested)</h4>
-      <p style="margin:0;font-size:13px;color:var(--muted)">Incumbent seats up for election this cycle: <b>${demC} Democratic</b>${indD ? ` (including ${indD} Independent caucusing Dem)` : ''} · <b>${repC} Republican</b>. Inactive states (${50 - seats.length} states) are shaded in neutral slate (#334155).</p>
+    const senClassCounts = {};
+    seats.forEach((r) => {
+      const k = resolveCanonicalControlPartyId(r.party || r.caucus || 'people', game);
+      senClassCounts[k] = (senClassCounts[k] || 0) + 1;
+    });
+    const senClassBar = renderMultiPartySeatBar(senClassCounts, Math.max(1, seats.length), game, {});
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Current U.S. Senate Class ${activeSenateRoman} (${seats.length} Seats Contested)</h4>
+        <span style="font-size:12px;color:var(--muted)">Inactive states (${Math.max(0, 50 - seats.length)} states) shaded slate</span>
+      </div>
+      ${senClassBar}
     </div>`;
   } else if (currentMapMode === 'senate-combined') {
     const seatTotals = {};
     MAPS.states.filter((s) => s.id !== 'DC').forEach((st) => {
       const pair = (senatePairByState.get(st.id) || []);
       pair.forEach((s) => {
-        const key = (s && (s.party || s.caucus)) || 'people';
+        const key = resolveCanonicalControlPartyId((s && (s.party || s.caucus)) || 'people', game);
         seatTotals[key] = (seatTotals[key] || 0) + 1;
       });
     });
-    const orderedKeys = ['people', 'heritage', ...Object.keys(seatTotals).filter((k) => !['people', 'heritage'].includes(k))];
-    const seatSummaryHtml = orderedKeys
-      .filter((k) => (seatTotals[k] || 0) > 0 || k === 'people' || k === 'heritage')
-      .map((k) => `<b style="color:${resolveControlPartyColor(k, game) || '#94a3b8'}">${safe(resolveControlPartyLabel(k, game))}: ${seatTotals[k] || 0}</b>`)
-      .join(' · ');
-    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
-      <h4 style="margin:0 0 4px;font-size:15px;color:var(--gold)">Combined 50-State U.S. Senate Seats (100 Total)</h4>
-      <p style="margin:0;font-size:13px;color:var(--muted)">${seatSummaryHtml}</p>
+    const senTotalBar = renderMultiPartySeatBar(seatTotals, senateTotalMap, game, { majorityThreshold: Math.floor(senateTotalMap / 2) + 1 });
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Combined 50-State U.S. Senate Seats (${senateTotalMap} Total)</h4>
+        <span style="font-size:12px;color:var(--muted)">Majority: ${Math.floor(senateTotalMap / 2) + 1} seats</span>
+      </div>
+      ${senTotalBar}
     </div>`;
   } else if (currentMapMode === 'governors') {
-    detail = `<p class="map-summary">Gubernatorial control across all 50 states. ${(game?.activeGubernatorialStates || window.PartyChairData.VERSION_01_GUBERNATORIAL_ELECTIONS || []).length} governorships are up in ${game?.year || 2028}.</p>`;
+    const govCounts = {};
+    MAPS.states.filter((s) => s.id !== 'DC').forEach((st) => {
+      const gParty = resolveCanonicalControlPartyId(game.governorships?.[st.id] || MAPS.governors[st.id], game);
+      if (gParty) govCounts[gParty] = (govCounts[gParty] || 0) + 1;
+    });
+    const govBar = renderMultiPartySeatBar(govCounts, 50, game, { majorityThreshold: 26 });
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">50-State Governorships Control</h4>
+        <span style="font-size:12px;color:var(--muted)">${(game?.activeGubernatorialStates || window.PartyChairData.VERSION_01_GUBERNATORIAL_ELECTIONS || []).length} up in ${game?.year || 2028}</span>
+      </div>
+      ${govBar}
+    </div>`;
   } else if (currentMapMode === 'lean-gradient') {
     detail = `<p class="map-summary"><b>Partisan Lean Gradient:</b> Continuous smooth partisan tilt across all 50 states. Blue indicates Democratic lean; Red indicates Republican lean; Slate/Purple indicates pure Toss-Up territory. Use the gradient legend to evaluate national elasticity.</p>`;
   } else if (currentMapMode === 'trifectas') {
-    detail = `<p class="map-summary"><b>Trifectas & Mixed Control:</b> State government control across the nation. Colors distinctly map Democratic Trifectas, Republican Trifectas, Divided Gov/Leg combinations, and Split Legislatures (whole-state Purple). Nonpartisan Nebraska is indicated separately.</p>`;
-  } else {
-    const totals = { people: 0, heritage: 0, split: 0, nonpartisan: 0, other: 0, unknown: 0 };
-    Object.entries(MAPS.legislatures).forEach(([state, chambers]) => {
-      const [a, b] = game.stateLegislatures?.[state] || chambers;
-      const key = [a, b].includes('unknown') ? 'unknown' : a === b ? a : ['people', 'heritage'].includes(a) && ['people', 'heritage'].includes(b) ? 'split' : 'other';
-      totals[key] = (totals[key] || 0) + 1;
+    const trifectaCounts = {};
+    MAPS.states.filter((s) => s.id !== 'DC').forEach((st) => {
+      const rawCh = game.stateLegislatures?.[st.id] || MAPS.legislatures[st.id] || [];
+      const l = resolveCanonicalControlPartyId(rawCh[0], game);
+      const u = resolveCanonicalControlPartyId(rawCh[1], game);
+      const g = resolveCanonicalControlPartyId(game.governorships?.[st.id] || MAPS.governors[st.id], game);
+      if (st.id === 'NE' || l === 'nonpartisan' || u === 'nonpartisan') {
+        trifectaCounts.nonpartisan = (trifectaCounts.nonpartisan || 0) + 1;
+      } else if (game?.minorityGovernments?.stateChambers?.[st.id] || l === 'minority' || u === 'minority' || g === 'minority') {
+        trifectaCounts.minority = (trifectaCounts.minority || 0) + 1;
+      } else if (l && u && g && l === u && u === g && !['unknown', 'pending', 'split'].includes(l)) {
+        trifectaCounts[l] = (trifectaCounts[l] || 0) + 1;
+      } else {
+        trifectaCounts.split = (trifectaCounts.split || 0) + 1;
+      }
     });
-    detail = `<p class="map-summary">${totals.people} states Democratic both chambers · ${totals.heritage} Republican · ${totals.split} split (purple) · ${totals.nonpartisan} nonpartisan (NE).</p>`;
+    const trifectaBar = renderMultiPartySeatBar(trifectaCounts, 50, game, {});
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Trifectas &amp; Divided State Government Control (50 States)</h4>
+        <span style="font-size:12px;color:var(--muted)">Governor + Both Chambers · Displays 3rd-party trifectas in party colors</span>
+      </div>
+      ${trifectaBar}
+    </div>`;
+  } else {
+    const stateLegLargestCounts = {};
+    MAPS.states.filter((s) => s.id !== 'DC').forEach((st) => {
+      const largest = computeStateLegLargestParty(st.id, game).party || 'split';
+      stateLegLargestCounts[largest] = (stateLegLargestCounts[largest] || 0) + 1;
+    });
+    const stateLegBar = renderMultiPartySeatBar(stateLegLargestCounts, 50, game, {});
+    detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">50-State Legislatures — Largest Party Per State</h4>
+        <span style="font-size:12px;color:var(--muted)">States shaded by largest party (including 3rd parties)</span>
+      </div>
+      ${stateLegBar}
+    </div>`;
   }
 
   // Clicked-state quick inspector below the map
@@ -8566,17 +8841,21 @@ function mapTabMarkup() {
   const stateVoters = (game?.voterModel?.states || VOTER_MODEL.states).find((s) => s.stateId === inspectedState.id);
   const statePresMargin = window.PartyChairEngine.presidentialStateMargin ? window.PartyChairEngine.presidentialStateMargin(game, inspectedState.id) : 0;
   const trifectaLabel = (function() {
-    const [lower, upper] = stateLeg;
-    if (lower === 'nonpartisan') return `Nonpartisan Unicameral (NE) · Gov: ${stateGovParty === 'people' ? 'Dem' : 'GOP'}`;
-    if (lower === 'people' && upper === 'people' && stateGovParty === 'people') return 'Democrat Trifecta';
-    if (lower === 'heritage' && upper === 'heritage' && stateGovParty === 'heritage') return 'Republican Trifecta';
+    const lower = resolveCanonicalControlPartyId(stateLeg[0], game);
+    const upper = resolveCanonicalControlPartyId(stateLeg[1], game);
+    const govId = resolveCanonicalControlPartyId(stateGovParty, game);
+    if (lower === 'nonpartisan') return `Nonpartisan Unicameral (NE) · Gov: ${resolveControlPartyLabel(govId, game)}`;
+    if (game?.minorityGovernments?.stateChambers?.[inspectedState.id] || lower === 'minority' || upper === 'minority' || govId === 'minority') return 'Minority Government (No Party Control)';
+    if (lower && upper && govId && lower === upper && upper === govId && !['unknown', 'pending', 'split'].includes(lower)) {
+      return `${resolveControlPartyLabel(lower, game)} Trifecta`;
+    }
     return 'Mixed Control';
   })();
 
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.2.0 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.2.2 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -10435,6 +10714,72 @@ function kingmakerModalMarkup() {
   const st2 = reformStateOptions.some((s) => s.id === kingmakerTargetState2 && s.id !== st1) ? kingmakerTargetState2 : (reformStateOptions.find((s) => s.id !== st1)?.id || 'CO');
 
   const isPluralityLeader = neg.role === 'plurality_leader_offer' || Boolean(neg.canOfferMajorityDeal);
+  const isThirdPlurality = Boolean(neg.isThirdPartyPlurality && Array.isArray(neg.demands));
+  if (isThirdPlurality) {
+    const partnerId = neg.negotiatingPartnerId || 'people';
+    const partnerColor = resolveControlPartyColor(partnerId, game) || '#3b82f6';
+    const partnerName = neg.negotiatingPartnerName || resolveControlPartyLabel(partnerId, game);
+    const demands = neg.demands || [];
+    const activeDemands = demands.filter((d) => !d.knockedOff);
+    const knockOffUsed = Boolean(neg.negotiatedKnockOffUsed);
+    return `
+      <div class="v08-modal-overlay" id="kingmaker-modal-overlay">
+        <div class="v159-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="kingmaker-modal-title">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="eyebrow" style="color:var(--gold)">3rd-Party Plurality · Closest Major Party Support Demands</div>
+            ${list.length > 1 ? `<span class="turnout-chip">Chamber 1 of ${list.length} Pending</span>` : ''}
+          </div>
+          <h2 id="kingmaker-modal-title">Plurality Negotiation: ${safe(neg.chamberLabel)}</h2>
+          <p style="font-size:13.5px;line-height:1.5;color:var(--muted);margin:6px 0 0">
+            <b style="color:${game.player?.color || 'var(--gold)'}">${safe(game.player?.name || 'Your Party')}</b> won the most seats (<b>${playerSeats}</b>) in the ${safe(neg.chamberLabel)}, short of an outright <b>${neg.majorityNeeded}-seat</b> majority.
+            The ideologically closest major party — <b style="color:${partnerColor}">${safe(partnerName)}</b> — has presented ${demands.length} governing support conditions:
+          </p>
+
+          <div class="v159-modal-summary-strip">
+            <span class="v159-tally-chip" style="border-color:#3478c8;color:#7fb4f2">Democrats: ${demSeats}</span>
+            <span class="v159-tally-chip" style="border-color:#c9474e;color:#f49499">Republicans: ${repSeats}</span>
+            <span class="v159-tally-chip" style="border-color:${game.player?.color || 'var(--gold)'};color:var(--gold)">${safe(game.player?.name)}: ${playerSeats} (Plurality)</span>
+            <span class="v159-tally-chip">Majority Needed: ${neg.majorityNeeded}</span>
+          </div>
+
+          <div class="eyebrow" style="margin-top:10px">Coalition Support Conditions (${activeDemands.length}/${demands.length} Active)</div>
+          <div class="v122-demands-list">
+            ${demands.map((dem, idx) => `
+              <div class="v122-demand-card ${dem.knockedOff ? 'is-removed' : ''}" data-demand-id="${safe(dem.id)}">
+                <div>
+                  <div style="font-weight:700;font-size:13px">${idx + 1}. ${safe(dem.title)}</div>
+                  <div style="font-size:12px;color:var(--muted)">${safe(dem.label)}</div>
+                </div>
+                ${dem.knockedOff
+                  ? '<span class="turnout-chip" style="border-color:#ef4444;color:#fca5a5">Knocked Off</span>'
+                  : `<button type="button" class="button button-small" data-knock-off-demand="${safe(dem.id)}" data-chamber="${safe(neg.chamber)}" data-state="${safe(neg.stateId || '')}" ${knockOffUsed ? 'disabled' : ''}>${knockOffUsed ? 'Negotiated' : 'Knock Off Condition'}</button>`}
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="v159-modal-actions" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px">
+            <button type="button" class="button" id="btn-plurality-decline"
+              data-chamber="${safe(neg.chamber)}"
+              data-state="${safe(neg.stateId || '')}">
+              Decline &amp; Form Minority Government
+            </button>
+            <button type="button" class="button" id="btn-plurality-negotiate"
+              data-chamber="${safe(neg.chamber)}"
+              data-state="${safe(neg.stateId || '')}"
+              ${knockOffUsed || activeDemands.length === 0 ? 'disabled' : ''}>
+              ${knockOffUsed ? 'Negotiate Used (1/1 Knocked Off)' : 'Negotiate (Knock Off 1 Condition)'}
+            </button>
+            <button type="button" class="button button-gold" id="btn-plurality-accept"
+              data-chamber="${safe(neg.chamber)}"
+              data-state="${safe(neg.stateId || '')}"
+              data-partner="${safe(partnerId)}">
+              Accept (${activeDemands.length} Active Condition${activeDemands.length === 1 ? '' : 's'})
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   const hasLegitTax = Boolean(neg.minorPartyLegitimizationTax);
   const reqConcessions = Number(neg.requiredConcessions || 1);
   const taxMult = Number(neg.concessionCostMultiplier || 1.0);
@@ -11411,7 +11756,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.0</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.2</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -11420,6 +11765,7 @@ function campaignMarkup() {
         <div class="v07-header-badges">
           ${institutionalStatusBadgeMarkup(game)}
           ${partyDoctrineBadgeMarkup(game)}
+          ${game?.minorityGovernments?.active ? '<span class="v07-happiness-pill" style="border-color:#94a3b8;color:#cbd5e1">Minority Gov · No Party Control</span>' : ''}
           ${window.PartySystemsUI?.renderCoalitionStabilityHud ? window.PartySystemsUI.renderCoalitionStabilityHud(game) : ''}
           <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPpDisplay}/9,999 PP</b></span>
           <span class="v07-happiness-pill">Sitting Member Happiness: <b>${Math.round(game.sittingMemberHappiness ?? 70)}/100</b></span>
@@ -11484,7 +11830,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.0</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.2</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -11703,6 +12049,20 @@ function patchElectionNightLiveDOM() {
   const hseRep = document.querySelector('[data-en-house="heritage"]');
   if (hseDem && sb.house) hseDem.textContent = String(sb.house.people || 0);
   if (hseRep && sb.house) hseRep.textContent = String(sb.house.heritage || 0);
+  const enBarEl = document.querySelector('[data-en-scoreboard-bar]');
+  if (enBarEl && sb[activeTab]) {
+    const capAttr = Number(enBarEl.getAttribute('data-en-scoreboard-cap') || 100);
+    const built = buildElectionNightScoreboardSegmentsHtml(sb[activeTab], capAttr);
+    enBarEl.innerHTML = built.segsHtml;
+    const chipsHost = document.querySelector('[data-en-third-chips]');
+    if (chipsHost) {
+      chipsHost.innerHTML = built.thirdEntries.map(([p, cnt]) => {
+        const pCol = getElectionPartyColor(p);
+        const pLbl = resolveControlPartyLabel(p, game) || getElectionPartyShort(p);
+        return `<span class="score-chip" style="color:${pCol};border-color:${pCol}44;">${safe(pLbl)}: ${cnt}</span>`;
+      }).join('');
+    }
+  }
   const presOddsEl = document.querySelector('[data-en-sallow-forecast="president"]');
   if (presOddsEl && snap.forecast?.presidentialWinOdds) {
     const o = snap.forecast.presidentialWinOdds;
@@ -11835,30 +12195,49 @@ function stopElectionNightPlayback() {
 }
 
 function getElectionPartyColor(partyId) {
-  if (partyId === 'people') return '#3b82f6';
-  if (partyId === 'heritage') return '#ef4444';
-  if (partyId === 'liberty') return '#f59e0b';
-  if (partyId === 'green') return '#10b981';
-  if (partyId === 'constitution') return '#8b5cf6';
-  if (partyId === 'socialist') return '#ec4899';
-  if (partyId === 'independent') return '#14b8a6';
-  if (partyId === 'split') return '#a855f7';
-  if (partyId === 'player' && game?.player?.color) return game.player.color;
-  const arch = allPartyArchetypes().find((p) => p.id === partyId);
-  return arch?.color || '#64748b';
+  return resolveControlPartyColor(partyId, game) || '#64748b';
 }
 
 function getElectionPartyShort(partyId) {
-  if (partyId === 'people') return 'DEM';
-  if (partyId === 'heritage') return 'GOP';
-  if (partyId === 'liberty') return 'LIB';
-  if (partyId === 'green') return 'GRN';
-  if (partyId === 'constitution') return 'CON';
-  if (partyId === 'socialist') return 'PFP';
-  if (partyId === 'independent') return 'IND';
-  if (partyId === 'split') return 'SPLIT';
-  if (partyId === 'player') return (game?.player?.partyCode || 'PLY');
-  return String(partyId || '').slice(0, 3).toUpperCase();
+  const canon = resolveCanonicalControlPartyId(partyId, game);
+  if (canon === 'people') return 'DEM';
+  if (canon === 'heritage') return 'GOP';
+  if (canon === 'liberty') return 'LIB';
+  if (canon === 'green') return 'GRN';
+  if (canon === 'constitution') return 'CON';
+  if (canon === 'socialist') return 'PFP';
+  if (canon === 'independent') return 'IND';
+  if (canon === 'split') return 'SPLIT';
+  if (canon === 'player') return (game?.player?.short || game?.player?.shortCode || game?.player?.partyCode || 'PLY');
+  const meta = lookupCustomOrSpawnedPartyMeta(canon, game);
+  if (meta?.short) return meta.short;
+  return String(canon || '').slice(0, 3).toUpperCase();
+}
+
+function buildElectionNightScoreboardSegmentsHtml(tabScore, totalCap) {
+  const cap = Math.max(1, Number(totalCap || 1));
+  const byParty = { ...(tabScore?.byParty || {}) };
+  if (tabScore?.people && byParty.people === undefined) byParty.people = tabScore.people;
+  if (tabScore?.heritage && byParty.heritage === undefined) byParty.heritage = tabScore.heritage;
+  const thirdEntries = Object.entries(byParty)
+    .filter(([p, cnt]) => p !== 'people' && p !== 'heritage' && Number(cnt) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]));
+  const segs = [];
+  if (Number(byParty.people || 0) > 0) {
+    const pct = Math.min(100, (Number(byParty.people) / cap) * 100);
+    segs.push(`<div class="stacked-segment" data-en-seg="people" style="width:${pct.toFixed(2)}%;background:${getElectionPartyColor('people')}" title="Democratic: ${byParty.people}"></div>`);
+  }
+  thirdEntries.forEach(([pid, cnt]) => {
+    const pct = Math.min(100, (Number(cnt) / cap) * 100);
+    const col = getElectionPartyColor(pid);
+    const lbl = resolveControlPartyLabel(pid, game);
+    segs.push(`<div class="stacked-segment" data-en-seg="${safe(pid)}" style="width:${pct.toFixed(2)}%;background:${safe(col)}" title="${safe(lbl)}: ${cnt}"></div>`);
+  });
+  if (Number(byParty.heritage || 0) > 0) {
+    const pct = Math.min(100, (Number(byParty.heritage) / cap) * 100);
+    segs.push(`<div class="stacked-segment" data-en-seg="heritage" style="width:${pct.toFixed(2)}%;background:${getElectionPartyColor('heritage')}" title="Republican: ${byParty.heritage}"></div>`);
+  }
+  return { segsHtml: segs.join(''), thirdEntries };
 }
 
 function renderElectionNightScreen() {
@@ -12265,7 +12644,9 @@ function renderElectionNightScreen() {
         return 'Electoral College Deadlock — 12th Amendment Contingent Election';
       })() : 'Midterm Election Resolution Complete'}</div>
       <div class="final-summary">
-        ${timeline.isPresidential ? `Final Electoral College: ${snapshot.scoreboard.president.people} Dem · ${snapshot.scoreboard.president.heritage} GOP` : `Senate: ${snapshot.scoreboard.senate.people} Dem · ${snapshot.scoreboard.senate.heritage} GOP | House: ${snapshot.scoreboard.house.people} Dem · ${snapshot.scoreboard.house.heritage} GOP`}
+        ${timeline.isPresidential
+          ? `Final Electoral College: ${snapshot.scoreboard.president.people} Dem · ${snapshot.scoreboard.president.heritage} GOP${snapshot.scoreboard.president.third > 0 ? ` · ${Object.entries(snapshot.scoreboard.president.byParty || {}).filter(([p, n]) => !['people', 'heritage'].includes(p) && n > 0).map(([p, n]) => `${n} ${getElectionPartyShort(p)}`).join(' · ')}` : ''}`
+          : `Senate: ${snapshot.scoreboard.senate.people} Dem · ${snapshot.scoreboard.senate.heritage} GOP | House: ${snapshot.scoreboard.house.people} Dem · ${snapshot.scoreboard.house.heritage} GOP`}
       </div>
 ${(game?.electionNight?.completed || snapshot.isFinished) ? v0180PollingMissBannerMarkup() : ''}
       <button type="button" class="button button-gold desk-complete-btn" id="desk-btn-complete">See the full results →</button>
@@ -12327,7 +12708,14 @@ ${(game?.electionNight?.completed || snapshot.isFinished) ? v0180PollingMissBann
             ${mapSvg}
 
             <div class="desk-map-footer">
-              <span><b>${tabScore.people}</b> Dem · <b>${tabScore.heritage}</b> GOP · <b>${tabScore.third}</b> Other called</span>
+              <span><b>${tabScore.people}</b> Dem · <b>${tabScore.heritage}</b> GOP${(() => {
+                const thirdStr = Object.entries(tabScore.byParty || {})
+                  .filter(([p, cnt]) => !['people', 'heritage'].includes(p) && Number(cnt) > 0)
+                  .sort((a, b) => Number(b[1]) - Number(a[1]))
+                  .map(([p, cnt]) => ` · <b style="color:${getElectionPartyColor(p)}">${cnt}</b> ${safe(getElectionPartyShort(p))}`)
+                  .join('');
+                return thirdStr || (tabScore.third > 0 ? ` · <b>${tabScore.third}</b> Other` : '');
+              })()} called</span>
               <span>Map brightness shows vote counted</span>
             </div>
           </div>
@@ -12406,13 +12794,11 @@ ${(game?.electionNight?.completed || snapshot.isFinished) ? v0180PollingMissBann
               </div>
             </div>
 
-            <div class="scoreboard-stacked-bar">
-              <div class="stacked-segment" style="width:${demPct}%;background:#3b82f6"></div>
-              <div class="stacked-segment" style="width:${thirdPct}%;background:var(--gold)"></div>
-              <div class="stacked-segment" style="width:${repPct}%;background:#ef4444"></div>
+            <div class="scoreboard-stacked-bar" data-en-scoreboard-bar data-en-scoreboard-cap="${totalCap}">
+              ${buildElectionNightScoreboardSegmentsHtml(tabScore, totalCap).segsHtml}
             </div>
 
-            ${tabScore.third > 0 ? (() => {
+            ${(() => {
               const thirdEntries = Object.entries(tabScore.byParty || {})
                 .filter(([p, cnt]) => p !== 'people' && p !== 'heritage' && Number(cnt) > 0)
                 .sort((a, b) => b[1] - a[1]);
@@ -12423,8 +12809,8 @@ ${(game?.electionNight?.completed || snapshot.isFinished) ? v0180PollingMissBann
                   return `<span class="score-chip" style="color:${pCol};border-color:${pCol}44;">${safe(pLbl)}: ${cnt}</span>`;
                 }).join('')}</div>`;
               }
-              return `<div class="scoreboard-chips" data-en-third-chips><span class="score-chip" style="color:var(--gold)">Other / 3rd Parties: ${tabScore.third}</span></div>`;
-            })() : ''}
+              return `<div class="scoreboard-chips" data-en-third-chips></div>`;
+            })()}
           </div>
 
           ${forecastCardMarkup}
@@ -14566,6 +14952,32 @@ function bind() {
   });
   document.querySelector('#kingmaker-state-2')?.addEventListener('change', (e) => {
     kingmakerTargetState2 = e.target.value;
+    render();
+  });
+  document.querySelectorAll('[data-knock-off-demand]').forEach((btn) => btn.addEventListener('click', (e) => {
+    const demandId = e.currentTarget.dataset.knockOffDemand;
+    const chamber = e.currentTarget.dataset.chamber;
+    const stateId = e.currentTarget.dataset.state || null;
+    dispatchAction('knock-off-plurality-demand', { chamber, stateId, demandId });
+    render();
+  }));
+  document.querySelector('#btn-plurality-negotiate')?.addEventListener('click', (e) => {
+    const chamber = e.currentTarget.dataset.chamber;
+    const stateId = e.currentTarget.dataset.state || null;
+    dispatchAction('knock-off-plurality-demand', { chamber, stateId });
+    render();
+  });
+  document.querySelector('#btn-plurality-accept')?.addEventListener('click', (e) => {
+    const chamber = e.currentTarget.dataset.chamber;
+    const stateId = e.currentTarget.dataset.state || null;
+    const partner = e.currentTarget.dataset.partner || 'people';
+    dispatchAction('resolve-kingmaker-negotiation', { chamber, stateId, partner, decision: 'accept' });
+    render();
+  });
+  document.querySelector('#btn-plurality-decline')?.addEventListener('click', (e) => {
+    const chamber = e.currentTarget.dataset.chamber;
+    const stateId = e.currentTarget.dataset.state || null;
+    dispatchAction('resolve-kingmaker-negotiation', { chamber, stateId, partner: 'minority', decision: 'decline' });
     render();
   });
   document.querySelector('#btn-confirm-kingmaker')?.addEventListener('click', (e) => {

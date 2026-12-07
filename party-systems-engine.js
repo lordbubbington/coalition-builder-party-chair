@@ -1911,6 +1911,7 @@
   }
 
   function applyNewDemMajorityPrimaryHook(game, primaryState = null) {
+    if (primaryState?.partyId && primaryState.partyId !== 'people') return game;
     const sysState = getTrajectoryStateRef(game);
     if (!sysState || sysState.demFutureId !== 'dem_new_majority') return game;
     return ensure2028PrimaryContenderForNewDemMajority(game, sysState, primaryState);

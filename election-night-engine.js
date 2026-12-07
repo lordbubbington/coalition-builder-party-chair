@@ -1050,7 +1050,10 @@
       } else {
         if (senateHoldovers.people > 0) senateHoldovers.byParty.people = senateHoldovers.people;
         if (senateHoldovers.heritage > 0) senateHoldovers.byParty.heritage = senateHoldovers.heritage;
-        if (senateHoldovers.third > 0) senateHoldovers.byParty.other = senateHoldovers.third;
+        if (senateHoldovers.third > 0) {
+          const fallback3rd = (safeGame?.player?.custom ? 'player' : safeGame?.player?.baseTemplateId) || 'independent';
+          senateHoldovers.byParty[fallback3rd] = (senateHoldovers.byParty[fallback3rd] || 0) + senateHoldovers.third;
+        }
       }
     } else if (Array.isArray(safeGame?.sittingMembers)) {
       const senateMembers = safeGame.sittingMembers.filter((m) => m && m.office === 'senate');
@@ -1240,20 +1243,41 @@
     // Detect National Breaking Call (EV threshold or Midterm chamber clinches)
     let breakingCall = null;
     if (timeline.isPresidential) {
+      const presWinnerEntry = Object.entries(scoreboard.president.byParty || {})
+        .filter(([, ev]) => Number(ev) >= evMajThresh)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))[0];
       if (scoreboard.president.people >= evMajThresh) {
         breakingCall = { partyId: 'people', headline: 'Democrats Win the White House', stamp: 'THE PRESIDENCY IS CALLED' };
       } else if (scoreboard.president.heritage >= evMajThresh) {
         breakingCall = { partyId: 'heritage', headline: 'Republicans Win the White House', stamp: 'THE PRESIDENCY IS CALLED' };
+      } else if (presWinnerEntry) {
+        const wId = presWinnerEntry[0];
+        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        breakingCall = { partyId: wId, headline: `${wName} Wins the White House`, stamp: 'THE PRESIDENCY IS CALLED' };
       }
     } else {
+      const senWinnerEntry = Object.entries(scoreboard.senate.byParty || {})
+        .filter(([, cnt]) => Number(cnt) >= senMajThresh)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))[0];
+      const houseWinnerEntry = Object.entries(scoreboard.house.byParty || {})
+        .filter(([, cnt]) => Number(cnt) >= houseMajThresh)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))[0];
       if (scoreboard.senate.people >= senMajThresh) {
         breakingCall = { partyId: 'people', headline: 'Democrats Clinch Senate Majority', stamp: 'SENATE MAJORITY CLINCHED' };
       } else if (scoreboard.senate.heritage >= senMajThresh) {
         breakingCall = { partyId: 'heritage', headline: 'Republicans Clinch Senate Majority', stamp: 'SENATE MAJORITY CLINCHED' };
+      } else if (senWinnerEntry) {
+        const wId = senWinnerEntry[0];
+        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        breakingCall = { partyId: wId, headline: `${wName} Clinches Senate Majority`, stamp: 'SENATE MAJORITY CLINCHED' };
       } else if (scoreboard.house.people >= houseMajThresh) {
         breakingCall = { partyId: 'people', headline: 'Democrats Clinch House Majority', stamp: 'HOUSE MAJORITY CLINCHED' };
       } else if (scoreboard.house.heritage >= houseMajThresh) {
         breakingCall = { partyId: 'heritage', headline: 'Republicans Clinch House Majority', stamp: 'HOUSE MAJORITY CLINCHED' };
+      } else if (houseWinnerEntry) {
+        const wId = houseWinnerEntry[0];
+        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        breakingCall = { partyId: wId, headline: `${wName} Clinches House Majority`, stamp: 'HOUSE MAJORITY CLINCHED' };
       }
     }
 

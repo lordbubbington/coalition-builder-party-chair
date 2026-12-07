@@ -252,28 +252,28 @@ function createHarness() {
   assert.ok(Engine && App, 'Engine and App initialized');
 
   // -------------------------------------------------------------------------
-  // 1. Version Bump & Save Migration (v1.1.1 -> v1.2.0)
+  // 1. Version Bump & Save Migration (v1.1.1 -> v1.2.2)
   // -------------------------------------------------------------------------
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const htmlFile = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const batFile = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.0', 'package.json must be 1.2.0');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.0', 'Engine SAVE_KEY must be v1.2.0');
-  assert.ok(htmlFile.includes('app.js?v=1.2.0'), 'index.html script tags must be v=1.2.0');
-  assert.ok(batFile.includes('(v1.2.0)'), 'BUILD_EXE.bat must mention v1.2.0');
+  assert.strictEqual(pkg.version, '1.2.2', 'package.json must be 1.2.2');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.2', 'Engine SAVE_KEY must be v1.2.2');
+  assert.ok(htmlFile.includes('app.js?v=1.2.2'), 'index.html script tags must be v=1.2.2');
+  assert.ok(batFile.includes('(v1.2.2)'), 'BUILD_EXE.bat must mention v1.2.2');
   assert.ok(!batFile.includes('\n') || batFile.split('\n').every((line) => line.endsWith('\r') || line === ''), 'BUILD_EXE.bat must remain CRLF');
 
   const baseGame = Engine.createGame('people', { seed: 2028 });
-  assert.strictEqual(baseGame.version, '1.2.0');
+  assert.strictEqual(baseGame.version, '1.2.2');
   const legacyV111 = JSON.parse(JSON.stringify(baseGame));
   legacyV111.version = '1.1.1';
   delete legacyV111.seatHistorySnapshots;
   delete legacyV111.controlHistory;
   store['partyChairGame.save.v1.1.1'] = JSON.stringify(legacyV111);
   const migrated = Engine.loadGame();
-  assert.strictEqual(migrated.version, '1.2.0');
+  assert.strictEqual(migrated.version, '1.2.2');
   assert.ok(Array.isArray(migrated.seatHistorySnapshots) && migrated.seatHistorySnapshots.some((s) => s.year === 2026), 'v1.1.1 migration reconstructs 2026 baseline');
-  console.log('  PASS [1]: Version 1.2.0 metadata, CRLF script check & v1.1.1 -> v1.2.0 migration verified.');
+  console.log('  PASS [1]: Version 1.2.2 metadata, CRLF script check & v1.1.1 -> v1.2.2 migration verified.');
 
   // -------------------------------------------------------------------------
   // 2. Typebox Focus & Caret Preservation
