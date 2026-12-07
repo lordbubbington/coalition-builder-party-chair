@@ -6942,7 +6942,12 @@ function buildMapAdapterContext(g, rawMode, stateRows, inGameOutcome = null, ove
 
 function nationalMapSvg(mode, options = {}) {
   const isPres = mode === 'presidential';
-  const stateRows = isPres ? MAPS.states : MAPS.states.filter((state) => state.id !== 'DC');
+  const dml = window.DistrictMapLibrary || null;
+  const dcStatehoodActive = Boolean(dml && dml.isDcStatehoodActive(game));
+  const prStatehoodActive = Boolean(dml && dml.isPrStatehoodActive(game));
+  const stateRows = (dml && typeof dml.getMapStates === 'function')
+    ? dml.getMapStates(MAPS.states, game, { isPres })
+    : (isPres ? MAPS.states : MAPS.states.filter((state) => state.id !== 'DC'));
   const activeHouseMap = (game?.currentHouseMap?.districts?.length ? game.currentHouseMap : (game?.activeHouseMapKey && game[game.activeHouseMapKey]?.districts?.length ? game[game.activeHouseMapKey] : null));
   const sittingHouse = (game.sittingMembers || []).filter((m) => m.office === 'house');
   const liveHouseMap = new Map(sittingHouse.map((m) => [m.districtId || m.district, m.party || m.caucus]));
@@ -7006,7 +7011,41 @@ function nationalMapSvg(mode, options = {}) {
   });
 
   const presForecast = (window.PartyChairEngine.presidentialForecast && game) ? window.PartyChairEngine.presidentialForecast(game) : null;
-  const districts = mode === 'house' ? (activeHouseMap?.districts || MAPS.districts) : [];
+  let districts = mode === 'house' ? (activeHouseMap?.districts || MAPS.districts) : [];
+  if (mode === 'house' && dml) {
+    if (activeHouseMap && !activeHouseMap.districtLibraryHydrated && !activeHouseMap._hydratingDistrictLibrary) {
+      activeHouseMap._hydratingDistrictLibrary = true;
+      dml.hydrateHouseMapAsync(activeHouseMap, game, {
+        onHydrated: () => {
+          activeHouseMap._hydratingDistrictLibrary = false;
+          if (typeof render === 'function') render();
+        },
+      }).catch(() => { activeHouseMap._hydratingDistrictLibrary = false; });
+    } else if (!activeHouseMap && (dcStatehoodActive || prStatehoodActive)) {
+      const extraDists = [];
+      if (dcStatehoodActive) {
+        const dcSeats = Math.max(1, Number(game?.apportionedHouseSeats?.DC || 1));
+        const dcSlices = dml.getStateDistrictsSync('DC', dcSeats, 0);
+        if (dcSlices) {
+          dcSlices.forEach((sl) => extraDists.push({ ...sl, party: 'people', label: sl.id }));
+        } else {
+          dml.preloadState('DC').then((ok) => { if (ok && typeof render === 'function') render(); });
+          extraDists.push({ ...dml.PREBAKED_INSET_STATES.DC, id: 'DC-1', stateId: 'DC', districtNumber: 1, party: 'people', label: 'DC-1' });
+        }
+      }
+      if (prStatehoodActive) {
+        const prSeats = Math.max(1, Number(game?.apportionedHouseSeats?.PR || dml.INSET_TRANSFORMS.PR.defaultSeats));
+        const prSlices = dml.getStateDistrictsSync('PR', prSeats, 0);
+        if (prSlices) {
+          prSlices.forEach((sl) => extraDists.push({ ...sl, party: 'pending', label: sl.id }));
+        } else {
+          dml.preloadState('PR').then((ok) => { if (ok && typeof render === 'function') render(); });
+          extraDists.push({ ...dml.PREBAKED_INSET_STATES.PR, id: 'PR-1', stateId: 'PR', districtNumber: 1, party: 'pending', label: 'PR-1' });
+        }
+      }
+      if (extraDists.length) districts = [...districts, ...extraDists];
+    }
+  }
   const houseCounts = { people: 0, heritage: 0, other: 0, pending: 0 };
   districts.forEach((district) => {
     const result = houseById.get(district.id);
@@ -7216,7 +7255,7 @@ function nationalMapSvg(mode, options = {}) {
           const title = `${state.name || state.id} (${state.id}) · ${state.ev || 3} EV · Rating: ${formatRating(r)} [${activeOutletName}]${isProjFlip ? ' · Projected Flip' : ''} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
           return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
         }).join('');
-        const dcGeo = MAPS.states.find((s) => s.id === 'DC');
+        const dcGeo = !dcStatehoodActive ? MAPS.states.find((s) => s.id === 'DC') : null;
         if (dcGeo) {
           const dcR = activeOutletData['presidential:DC'] || 'Solid Dem';
           const dcFill = isPollingMode ? '#1d4ed8' : ratingColor(dcR);
@@ -7264,7 +7303,7 @@ function nationalMapSvg(mode, options = {}) {
         return svgPath(state, `map-state-shape ${partyClass(party)}`, title);
       }).join('');
 
-      const dcGeo = MAPS.states.find((s) => s.id === 'DC');
+      const dcGeo = !dcStatehoodActive ? MAPS.states.find((s) => s.id === 'DC') : null;
       if (dcGeo) {
         const dcParty = inGameOutcome?.presidentialResults?.['DC'] ? (typeof inGameOutcome.presidentialResults['DC'] === 'string' ? inGameOutcome.presidentialResults['DC'] : inGameOutcome.presidentialResults['DC'].winner) : 'people';
         const dcName = dcParty === 'people' ? (inGameOutcome ? game.presidentialTicket?.people || 'Democratic' : 'Kamala Harris') : (inGameOutcome ? game.presidentialTicket?.heritage || 'Republican' : 'Donald Trump');
@@ -7483,7 +7522,8 @@ function nationalMapSvg(mode, options = {}) {
   if (flipStripeDefs.length > 0) {
     svgDefs += `<defs>${flipStripeDefs.join('')}</defs>`;
   }
-  const view = `<svg class="us-map-svg" viewBox="${MAPS.viewBox}" role="img" aria-label="United States ${mode} control map">${svgDefs}${geometry}${labels}${overlayBadgesSvg}</svg>`;
+  const statehoodFramesSvg = (dml && typeof dml.renderStatehoodInsetFrames === 'function') ? dml.renderStatehoodInsetFrames(game) : '';
+  const view = `<svg class="us-map-svg" viewBox="${MAPS.viewBox}" role="img" aria-label="United States ${mode} control map">${svgDefs}${statehoodFramesSvg}${geometry}${labels}${overlayBadgesSvg}</svg>`;
   let legend = '';
   if (isForecasterMode) {
     if (isPollingMode) {
@@ -11160,7 +11200,11 @@ function renderElectionNightScreen() {
   `).join('');
 
   // 4. Map Rendering for Active Tab
-  const stateRows = MAPS.states.filter((s) => s.id !== 'DC');
+  const _enDml = window.DistrictMapLibrary || null;
+  const _enDcStatehood = Boolean(_enDml && _enDml.isDcStatehoodActive(game));
+  const stateRows = (_enDml && typeof _enDml.getMapStates === 'function')
+    ? _enDml.getMapStates(MAPS.states, game, { isPres: false })
+    : MAPS.states.filter((s) => s.id !== 'DC');
   const enHouseByState = {};
   timeline.races.filter((r) => r.raceKind === 'house' && r.stateId).forEach((hr) => {
     enHouseByState[hr.stateId] = enHouseByState[hr.stateId] || {};
@@ -11282,7 +11326,7 @@ function renderElectionNightScreen() {
 
   // [v0.18.9 STAGE 1 FIX #6] Render DC (3 EV) callout circle on Election Night Presidential map
   let dcCalloutSvg = '';
-  if (activeTab === 'president') {
+  if (activeTab === 'president' && !_enDcStatehood) {
     const dcGeo = MAPS.states.find((s) => s.id === 'DC');
     const dcRace = timeline.races.find((r) => r.raceKind === 'president' && r.stateId === 'DC');
     if (dcGeo && dcRace) {
@@ -11302,7 +11346,8 @@ function renderElectionNightScreen() {
   const enBadgesSvg = (showVotingSystemsOverlay && window.VotingReformMapAdapter?.renderElectoralSystemBadgesSvg)
     ? window.VotingReformMapAdapter.renderElectoralSystemBadgesSvg(game, stateRows, enAdapterCtx.adapterMode || activeTab, true, enAdapterCtx.electionData)
     : '';
-  const mapSvg = `<svg class="desk-map-svg" viewBox="${MAPS.viewBox}" role="img" aria-label="Election Night Live Results Map">${enAdapterCtx.reformDefs || ''}${mapGeometry}${dcCalloutSvg}${mapLabels}${enBadgesSvg}</svg>`;
+  const _enInsetFrames = (_enDml && typeof _enDml.renderStatehoodInsetFrames === 'function') ? _enDml.renderStatehoodInsetFrames(game) : '';
+  const mapSvg = `<svg class="desk-map-svg" viewBox="${MAPS.viewBox}" role="img" aria-label="Election Night Live Results Map">${enAdapterCtx.reformDefs || ''}${_enInsetFrames}${mapGeometry}${dcCalloutSvg}${mapLabels}${enBadgesSvg}</svg>`;
 
   // 5. "The Count" Live Closest-First Table for Active Tab
   const seoNightResults = (activeTab === 'statewide' || activeTab === 'statewide_executive')

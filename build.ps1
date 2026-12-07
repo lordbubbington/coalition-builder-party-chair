@@ -27,6 +27,8 @@ try {
         (Join-Path $projectDir 'scenario-2028.js'),
         (Join-Path $projectDir 'issues-0.2.1.js'),
         (Join-Path $projectDir 'maps-0.3.js'),
+        # [v1.1.0 DISTRICT-MAP-LIBRARY]
+        (Join-Path $projectDir 'district-library-loader.js'),
         (Join-Path $projectDir 'state-house-data-0.5.js'),
         (Join-Path $projectDir 'voter-model-0.5.js'),
         (Join-Path $projectDir 'demographic-migration-data.js'),

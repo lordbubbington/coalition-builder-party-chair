@@ -756,7 +756,7 @@
     const mapKey = game.activeHouseMapKey;
     const mapObj = (mapKey && game[mapKey]) || game.currentHouseMap;
     const modelDists = mapObj?.modelDistricts || [];
-    if (modelDists.length !== 435) return game;
+    if (!modelDists.length) return game;
 
     const validIds = new Set(modelDists.map((d) => d.id));
     const distById = Object.fromEntries(modelDists.map((d) => [d.id, d]));
@@ -975,8 +975,38 @@
       };
     });
 
+    // [v1.1.0 DISTRICT-MAP-LIBRARY] Apply matching library variant geometry (0=fair, 1=incumbent/master, 2=gerrymander) when cached
+    let updatedGeoDistricts = baseMap.districts;
+    const dml = (typeof window !== 'undefined' && window.DistrictMapLibrary) || (typeof global !== 'undefined' && global.DistrictMapLibrary) || null;
+    if (dml && Array.isArray(baseMap.districts) && baseMap.districts.length > 0) {
+      const seatsByState = {};
+      baseMap.districts.forEach((d) => {
+        const sid = d.stateId || String(d.id || '').split('-')[0];
+        if (sid) seatsByState[sid] = (seatsByState[sid] || 0) + 1;
+      });
+      const swappedById = new Map();
+      wr.controlledStates.forEach((stEntry) => {
+        const sid = stEntry.stateId;
+        const stratKey = (options && options.forceFairCompact && (stEntry.controlType === 'player_trifecta' || stEntry.controlType === 'split'))
+          ? 'fair_compact'
+          : (wr.selections?.[sid] || stEntry.selectedStrategy || 'fair_compact');
+        const vIdx = dml.getStrategyVariantIndex ? dml.getStrategyVariantIndex(stratKey) : 0;
+        const slices = dml.getStateDistrictsSync ? dml.getStateDistrictsSync(sid, seatsByState[sid] || 1, vIdx) : null;
+        if (slices && slices.length === (seatsByState[sid] || 1)) {
+          slices.forEach((sl) => swappedById.set(sl.id, { q: sl.q, cx: sl.cx, cy: sl.cy, libraryVariant: vIdx }));
+        }
+      });
+      if (swappedById.size > 0) {
+        updatedGeoDistricts = baseMap.districts.map((d) => {
+          const sw = swappedById.get(d.id);
+          return sw ? { ...d, q: sw.q, cx: sw.cx, cy: sw.cy, libraryVariant: sw.libraryVariant } : d;
+        });
+      }
+    }
+
     const updatedMap = {
       ...baseMap,
+      districts: updatedGeoDistricts,
       modelDistricts: updatedModelDistricts,
       redistrictingCommittedYear: year,
     };

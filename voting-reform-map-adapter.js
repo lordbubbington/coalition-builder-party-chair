@@ -542,10 +542,19 @@
       ?? legStateData.totalSeats
       ?? (seatsByParty ? Object.values(seatsByParty).reduce((a, b) => a + Number(b || 0), 0) : 0)
     );
-    const staticPolyCount = Number(
-      electionData?.staticDistrictPolygons?.[stateId]
-      ?? game?.staticDistrictPolygons?.[stateId]
-      ?? getStaticDistrictCountForState(stateId)
+    const liveMapPolysForState = Array.isArray(game?.currentHouseMap?.districts)
+      ? game.currentHouseMap.districts.filter((d) => (d.stateId || String(d.id || '').split('-')[0]) === stateId).length
+      : 0;
+    const libMaxSeats = (typeof window !== 'undefined' && window.DistrictMapLibrary?.getMaxSeatsForState)
+      ? window.DistrictMapLibrary.getMaxSeatsForState(stateId)
+      : 0;
+    const staticPolyCount = Math.max(
+      liveMapPolysForState,
+      Number(
+        electionData?.staticDistrictPolygons?.[stateId]
+        ?? game?.staticDistrictPolygons?.[stateId]
+        ?? getStaticDistrictCountForState(stateId)
+      )
     );
     const declaredNationalHouseSize = Number(
       electionData?.houseSize
@@ -553,7 +562,8 @@
       ?? game?.currentHouseMap?.totalDistricts
       ?? 435
     );
-    const expandedHouseOverflow = mode === 'house' && (
+    const libraryCoversState = libMaxSeats > 0 && totalSeats > 0 && totalSeats <= libMaxSeats && (liveMapPolysForState >= totalSeats || Boolean(game?.currentHouseMap?.districtLibraryHydrated));
+    const expandedHouseOverflow = mode === 'house' && !libraryCoversState && (
       (totalSeats > 0 && staticPolyCount > 0 && totalSeats > staticPolyCount)
       || (declaredNationalHouseSize > 435 && totalSeats > staticPolyCount)
     );
