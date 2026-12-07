@@ -110,8 +110,8 @@ const { Engine, PSE, PSD, lsMap } = createHarness();
 // 1. Version 1.1.0 & Registry Verification
 {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.2.2', 'package.json version must be 1.2.2');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.2');
+  assert.strictEqual(pkg.version, '1.2.3', 'package.json version must be 1.2.3');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.3');
   assert.strictEqual(PSE.EVOLUTION_ENGINE_VERSION, '1.1.0');
 
   const enginesList = PSE.listRegisteredPartySystemEngines();
@@ -245,7 +245,7 @@ const { Engine, PSE, PSD, lsMap } = createHarness();
   Engine.saveGame(gSave);
   const reloaded = Engine.loadGame();
   assert.ok(reloaded && reloaded.partySystems?.evolutionEngine, 'Saved Evolution Engine state loads cleanly');
-  assert.strictEqual(reloaded.version, '1.2.2');
+  assert.strictEqual(reloaded.version, '1.2.3');
   assert.strictEqual(reloaded.partySystems.evolutionEngine.systems[7].gopFutureId, rolledGop, 'Rolled GOP future persists across save/load');
   assert.strictEqual(reloaded.partySystems.evolutionEngine.systems[7].demFutureId, rolledDem, 'Rolled Dem future persists across save/load');
   assert.strictEqual(reloaded.partySystems.evolutionEngine.systems[7].flags.customFlagCheck, true, 'Runtime flags persist across save/load');
@@ -259,7 +259,7 @@ const { Engine, PSE, PSD, lsMap } = createHarness();
   lsMap.set('partyChairGame.save.v1.0.3', JSON.stringify(legacy));
   const migrated = Engine.loadGame();
   assert.ok(migrated.partySystems?.evolutionEngine?.systems?.[7]?.gopFutureId, 'Legacy v1.0.3 save backfills 7th System evolutionEngine');
-  assert.strictEqual(migrated.version, '1.2.2');
+  assert.strictEqual(migrated.version, '1.2.3');
   console.log('  PASS [5]: Save/load persistence and legacy v1.0.3 migration verified.');
 }
 

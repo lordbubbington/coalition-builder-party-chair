@@ -40,10 +40,12 @@
       presidency: 25,
     },
     thirdPartyBetweenCycle: {
-      stateHouseRepPerSeat: 1,
-      stateHouseRepCap: 10,
-      stateSenateRepPerSeat: 1,
-      stateSenateRepCap: 10,
+      stateLegPer10Seats: 1,
+      stateLegSeatsStep: 10,
+      stateHouseRepPerSeat: 0.1,
+      stateHouseRepCap: 9999,
+      stateSenateRepPerSeat: 0.1,
+      stateSenateRepCap: 9999,
       minorStatewidePerOfficial: 1,
       minorStatewideCap: 10,
     },
@@ -64,24 +66,31 @@
       majorOrLeadingMultiplier: 2,
     },
     stateTrifecta: 5,
+    newSeatWins: {
+      stateLegChamber: 2,
+      houseSeat: 2,
+      senateSeat: 4,
+      governorship: 4,
+    },
     underdogUpset: {
-      stateLeg: 5,
-      house: 6,
-      senate: 8,
-      governor: 10,
+      stateLeg: 10,
+      house: 12,
+      senate: 16,
+      governor: 20,
     },
     tierPerformance: {
       tier0FieldingPerRace: 1,
-      tier1StateLegSeat: 1,
-      tier2StateLegChamber: 15,
-      tier34HouseSeat: 20,
-      tier34SenateSeat: 50,
-      tier34Governorship: 50,
+      tier1StateLegSeat: 0.1,
+      tier1StateLegSeatsStep: 10,
+      tier2StateLegChamber: 30,
+      tier34HouseSeat: 40,
+      tier34SenateSeat: 100,
+      tier34Governorship: 100,
       tier5OutOfPowerMidtermFlips: {
-        stateLegChamber: 1,
-        houseSeat: 2,
-        senateSeat: 3,
-        governorship: 5,
+        stateLegChamber: 2,
+        houseSeat: 4,
+        senateSeat: 6,
+        governorship: 10,
       },
     },
     activeActionPushPerTier: 5,
@@ -574,21 +583,26 @@
       ? options.minorStatewideOfficials
       : countMinorStatewideOfficials(game, pid);
 
-    const stateHouseRepPP = Math.min(rates.stateHouseRepCap, Math.max(0, Math.round(shCount)) * rates.stateHouseRepPerSeat);
-    const stateSenateRepPP = Math.min(rates.stateSenateRepCap, Math.max(0, Math.round(ssCount)) * rates.stateSenateRepPerSeat);
+    const stateHouseReps = Math.max(0, Math.round(shCount));
+    const stateSenateReps = Math.max(0, Math.round(ssCount));
+    const totalStateLegSeats = stateHouseReps + stateSenateReps;
+    const stateLegSeatsStep = Math.max(1, Number(rates.stateLegSeatsStep || 10));
+    const stateLegPer10PP = Math.floor(totalStateLegSeats / stateLegSeatsStep) * Number(rates.stateLegPer10Seats || 1);
     const minorStatewidePP = Math.min(rates.minorStatewideCap, Math.max(0, Math.round(swCount)) * rates.minorStatewidePerOfficial);
 
     return {
       partyId: pid,
       eligible: true,
       counts: {
-        stateHouseReps: Math.max(0, Math.round(shCount)),
-        stateSenateReps: Math.max(0, Math.round(ssCount)),
+        stateHouseReps,
+        stateSenateReps,
+        totalStateLegSeats,
         minorStatewideOfficials: Math.max(0, Math.round(swCount)),
       },
       ppBySource: {
-        stateHouseReps: stateHouseRepPP,
-        stateSenateReps: stateSenateRepPP,
+        stateLegSeats: stateLegPer10PP,
+        stateHouseReps: stateLegPer10PP,
+        stateSenateReps: 0,
         minorStatewideOfficials: minorStatewidePP,
       },
       caps: {
@@ -596,7 +610,7 @@
         stateSenateReps: rates.stateSenateRepCap,
         minorStatewideOfficials: rates.minorStatewideCap,
       },
-      totalPP: stateHouseRepPP + stateSenateRepPP + minorStatewidePP,
+      totalPP: stateLegPer10PP + minorStatewidePP,
     };
   }
 
@@ -999,7 +1013,8 @@
       const ssCount = countStateLegSeatsByParty(le.stateSenateSeatCounts || game?.stateSenateSeatCounts, game, pid, true);
       const seats = Number.isFinite(options.stateLegSeatsWon) ? Math.max(0, Math.round(options.stateLegSeatsWon)) : (shCount + ssCount);
       out.counts.stateLegSeats = seats;
-      out.ppBySource.tier1StateLegSeats = seats * rates.tier1StateLegSeat;
+      // Avoid double counting in computeCycleIncomeForParty; computeThirdPartyBetweenCyclePP already awards +1 PP per 10 state leg seats
+      out.ppBySource.tier1StateLegSeats = options._fromCombinedIncome ? 0 : Math.floor(seats / Math.max(1, Number(rates.tier1StateLegSeatsStep || 10)));
     } else if (tierForRules === 2) {
       const chambers = countControlledStateChambers(game, pid);
       const totalChambers = Number.isFinite(options.stateLegChambersWon)
@@ -1125,6 +1140,102 @@
   // 6. Combined End-of-Cycle Income & Breakdown Formatter (v1.0.1)
   // --------------------------------------------------------------------------
 
+  function computeNewSeatWinsPP(game, targetPid = 'player', options = {}) {
+    const pid = resolvePartyId(game, targetPid);
+    const le = game?.lastElection || {};
+    const openingHolders = game?.cycleOpeningRatings?.holders || {};
+    const rates = INCOME_RATES.newSeatWins;
+    const rewardYear = Number(options.year || le.year || game?.year || 2028);
+
+    // 1. State Leg chambers newly won (only count when prior holder snapshot exists)
+    const priorLegs = options.priorStateLegislatures || game?.priorStateLegislatures || openingHolders.stateLegislatures || {};
+    const curLegs = (le.stateLegislatures && Object.keys(le.stateLegislatures).length > 0)
+      ? { ...(game?.stateLegislatures || {}), ...le.stateLegislatures }
+      : (game?.stateLegislatures || {});
+    let legFlips = 0;
+    Object.entries(curLegs).forEach(([stId, ch]) => {
+      if (stId === 'DC' || !Array.isArray(ch)) return;
+      const prev = Array.isArray(priorLegs[stId]) ? priorLegs[stId] : [];
+      if (prev.length > 0) {
+        if (partyMatches(ch[0], pid, game) && !partyMatches(prev[0], pid, game)) legFlips += 1;
+        if (stId !== 'NE' && ch.length >= 2 && partyMatches(ch[1], pid, game) && !partyMatches(prev[1], pid, game)) legFlips += 1;
+      }
+    });
+
+    // 2. U.S. House seats newly flipped
+    const priorHouseMap = { ...(openingHolders.houseByDistrict || {}) };
+    (game?.priorSittingMembers || []).forEach((m) => {
+      if (m && m.office === 'house' && (m.districtId || m.district)) {
+        priorHouseMap[m.districtId || m.district] = m.caucus || m.party || m.partyId;
+      }
+    });
+    const curHouse = (Array.isArray(le.legislature?.districts) && le.legislature.districts.length)
+      ? le.legislature.districts
+      : (Array.isArray(le.house?.districts) && le.house.districts.length ? le.house.districts : (Array.isArray(game?.representatives) ? game.representatives : []));
+    let houseFlips = 0;
+    curHouse.forEach((d) => {
+      const distId = d?.districtId || d?.id;
+      if (!distId) return;
+      const winP = d.winner || d.partyId || d.party;
+      if (!partyMatches(winP, pid, game)) return;
+      const prevP = d.priorParty || d.incumbentParty || priorHouseMap[distId];
+      if (prevP && !partyMatches(prevP, pid, game)) houseFlips += 1;
+    });
+
+    // 3. U.S. Senate seats newly flipped
+    const activeClass = Number(le.senateClass || game?.activeSenateClass || (rewardYear === 2030 ? 2 : (rewardYear === 2032 ? 3 : 1)));
+    const priorSenMap = { ...(openingHolders.senateByState || {}) };
+    (game?.priorSittingMembers || []).forEach((m) => {
+      if (m && m.office === 'senate' && m.stateId && Number(m.senateClass || m.class || activeClass) === activeClass) {
+        priorSenMap[m.stateId] = m.caucus || m.party || m.partyId;
+      }
+    });
+    const curSen = (Array.isArray(le.senate) && le.senate.length)
+      ? le.senate
+      : (Array.isArray(game?.senateResults) ? game.senateResults : []);
+    let senFlips = 0;
+    curSen.forEach((r) => {
+      if (!r || !r.stateId) return;
+      const winP = r.winner || r.party || r.partyId;
+      if (!partyMatches(winP, pid, game)) return;
+      const prevP = r.priorParty || r.incumbentParty || priorSenMap[r.stateId];
+      if (prevP && !partyMatches(prevP, pid, game)) senFlips += 1;
+    });
+
+    // 4. Governorships newly flipped
+    const priorGovs = options.priorGovernorships || game?.priorGovernorships || openingHolders.governorships || {};
+    const curGovs = (Array.isArray(le.governors) && le.governors.length)
+      ? le.governors
+      : (Array.isArray(game?.governorResults) ? game.governorResults : []);
+    let govFlips = 0;
+    curGovs.forEach((r) => {
+      if (!r || !r.stateId || r.stateId === 'DC') return;
+      const winP = r.winner || r.party || r.partyId;
+      if (!partyMatches(winP, pid, game)) return;
+      const prevP = r.priorParty || r.incumbentParty || priorGovs[r.stateId];
+      if (prevP && !partyMatches(prevP, pid, game)) govFlips += 1;
+    });
+
+    const totalCount = legFlips + houseFlips + senFlips + govFlips;
+    const totalPP = legFlips * rates.stateLegChamber
+      + houseFlips * rates.houseSeat
+      + senFlips * rates.senateSeat
+      + govFlips * rates.governorship;
+
+    return {
+      partyId: pid,
+      count: totalCount,
+      counts: { stateLeg: legFlips, house: houseFlips, senate: senFlips, governor: govFlips },
+      ppBySource: {
+        stateLeg: legFlips * rates.stateLegChamber,
+        house: houseFlips * rates.houseSeat,
+        senate: senFlips * rates.senateSeat,
+        governor: govFlips * rates.governorship,
+      },
+      totalPP,
+    };
+  }
+
   function computeCycleIncomeForParty(game, targetPid = 'player', options = {}) {
     const pid = resolvePartyId(game, targetPid);
     const officeControl = computeCycleOfficeControlPP(game, pid, options);
@@ -1132,14 +1243,16 @@
     const priorities = computePriorityCompletionPP(game, pid, options);
     const factionLoyalty = computeFactionLoyaltyDividendPP(game, pid, options);
     const stateTrifectas = computeStateTrifectaPP(game, pid, options);
+    const newSeatWins = computeNewSeatWinsPP(game, pid, options);
     const underdogUpsets = computeUnderdogUpsetPP(game, pid, options);
-    const tierPerformance = computeTierSpecificElectionPP(game, pid, options);
+    const tierPerformance = computeTierSpecificElectionPP(game, pid, { ...options, _fromCombinedIncome: true });
 
     const totalPP = officeControl.totalPP
       + thirdParty.totalPP
       + priorities.totalPP
       + factionLoyalty.totalPP
       + stateTrifectas.totalPP
+      + newSeatWins.totalPP
       + underdogUpsets.totalPP
       + tierPerformance.totalPP;
 
@@ -1169,6 +1282,9 @@
     if (factionLoyalty.totalPP > 0) {
       addItem('factionLoyalty', 'Faction Loyalty Dividend', factionLoyalty.qualifiedCount, null, factionLoyalty.totalPP);
     }
+    if (newSeatWins.totalPP > 0) {
+      addItem('newSeatWins', 'New Seats Won / Flipped (2× Bonus)', newSeatWins.count, null, newSeatWins.totalPP);
+    }
     if (underdogUpsets.totalPP > 0) {
       addItem('underdogUpsets', 'Underdog Upsets (Safe Seats)', underdogUpsets.count, null, underdogUpsets.totalPP);
     }
@@ -1177,8 +1293,7 @@
       const tc = thirdParty.counts;
       const tp = thirdParty.ppBySource;
       const tr = INCOME_RATES.thirdPartyBetweenCycle;
-      addItem('stateHouseReps', 'State House Reps (3rd-Party)', tc.stateHouseReps, tr.stateHouseRepPerSeat, tp.stateHouseReps, tr.stateHouseRepCap);
-      addItem('stateSenateReps', 'State Senate Reps (3rd-Party)', tc.stateSenateReps, tr.stateSenateRepPerSeat, tp.stateSenateReps, tr.stateSenateRepCap);
+      addItem('stateLegSeats', 'State Leg Seats (3rd-Party · +1 PP / 10)', tc.totalStateLegSeats, 0.1, tp.stateLegSeats);
       addItem('minorStatewideOfficials', 'Minor Statewide Officials (3rd-Party)', tc.minorStatewideOfficials, tr.minorStatewidePerOfficial, tp.minorStatewideOfficials, tr.minorStatewideCap);
     }
 
@@ -1205,6 +1320,7 @@
       priorities,
       factionLoyalty,
       stateTrifectas,
+      newSeatWins,
       underdogUpsets,
       tierPerformance,
       lineItems,
@@ -1460,6 +1576,7 @@
     computePriorityCompletionPP,
     computeFactionLoyaltyDividendPP,
     computeStateTrifectaPP,
+    computeNewSeatWinsPP,
     computeUnderdogUpsetPP,
     computeTierSpecificElectionPP,
     computeCycleIncomeForParty,

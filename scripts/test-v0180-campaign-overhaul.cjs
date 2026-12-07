@@ -47,7 +47,7 @@ console.log('===================================================================
 
 // 1. Version & 1:1 Voter Scale
 let g = E.createGame({ baseTemplateId: 'people' });
-check('Version stamped as 0.18.3', g.version === '0.18.3', g.version);
+check('Version stamped as 1.2.3', g.version === '1.2.3', g.version);
 check('Native 1:1 Voter Scale: sampleVoters === representedVoters === 155,000,000',
   g.voterModel.sampleVoters === 155000000 && g.voterModel.representedVoters === 155000000,
   `sample=${g.voterModel.sampleVoters}, rep=${g.voterModel.representedVoters}`);
@@ -83,10 +83,10 @@ check('Monthly efficiency table matches exact 300/25, 200/50, 150/150, 50/200, 2
   CO.getMonthEfficiency(5).persuasion === 0.25 && CO.getMonthEfficiency(5).turnout === 3.00);
 
 g = E.startCampaignPhase(g);
-check('Campaign starts at Month 1 with 8 actions & Rival Chair Month 1 activity',
+check('Campaign starts at Month 1 with 8 actions (Rival Chair monthly screen removed in v1.2.3)',
   g.campaign.month === 1 && g.campaign.monthlyActionsLeft === 8 && g.campaign.weeklyActionsLeft === 8 &&
-  (g.campaign.rivalActivity?.tickerItems || []).length > 0,
-  `actions=${g.campaign.monthlyActionsLeft}, ticker=${g.campaign.rivalActivity?.tickerItems?.length}`);
+  CO.runRivalChairMonthlyTurn === undefined,
+  `actions=${g.campaign.monthlyActionsLeft}`);
 
 // 4. Theme of the Month + Repeat Penalty
 g = E.takeAction(g, 'select-campaign-theme', { issueId: 'inflation' });
@@ -123,14 +123,9 @@ check('Action #10 (Viral Livestream Telethon) raises cash & boosts memberships (
   g.treasury > fundsBeforeTel && g.memberships > memBeforeTel,
   `funds ${fundsBeforeTel}->${g.treasury}, mem ${memBeforeTel}->${g.memberships}`);
 
-// 6. Top-10 Surrogates (Min. 50 Fame)
-const surrogates = CO.getEligibleSurrogates(g);
-check('Eligible surrogates capped at <= 10 and all have fame >= 50',
-  surrogates.length > 0 && surrogates.length <= 10 && surrogates.every((s) => s.fame >= 50),
-  `count=${surrogates.length}, minFame=${Math.min(...surrogates.map((s) => s.fame))}`);
-g = E.takeAction(g, 'deploy-surrogate', { politicianId: surrogates[0].id || surrogates[0].name, stateId: 'PA' });
-check('Deploying surrogate applies state lift & marks surrogate used this month',
-  (g.campaign.surrogateStateEffects?.PA || 0) > 0 && g.campaign.surrogatesUsedThisMonth.length === 1);
+// 6. Monthly Field/Media Surrogate screen & deploy-surrogate removed in v1.2.3
+check('Eligible surrogates & deploySurrogate cleanly removed from CampaignOverhaul',
+  CO.getEligibleSurrogates === undefined && CO.deploySurrogate === undefined);
 
 // 7. Debates (36+ Questions) & 42 Trait Crises & Oppo Research
 check('Debate question bank has >= 30 unique questions & Crisis catalog has >= 40 unique crises',

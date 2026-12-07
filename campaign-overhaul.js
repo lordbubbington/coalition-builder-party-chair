@@ -30,15 +30,36 @@
     return Math.round((Number(v) || 0) * f) / f;
   }
 
-  function hashFloat(str) {
-    let h = 2166136261 >>> 0;
-    const s = String(str || 'seed');
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return (h % 1000000) / 1000000;
+function hashFloat(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || 'seed');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
   }
+  return (h % 1000000) / 1000000;
+}
+
+const NATIONAL_MANDATE_MONTHLY_YIELDS = {
+  0: [5, 2, 1],
+  1: [5, 2, 1],
+  2: [10, 4, 2],
+  3: [25, 10, 5],
+  4: [50, 20, 10],
+  5: [100, 40, 20],
+};
+
+function getNationalMandateRallyPP(game, usesOverride = null) {
+  const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const fallbackTier = Number(game?.partyTiers?.[pId] ?? game?.partyTiers?.player ?? (isPlayerMajorParty(game) ? 5 : 1));
+  const rawTier = global.PartyChairEngine?.getPartyInstitutionalTier
+    ? global.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
+    : fallbackTier;
+  const playerTier = clamp(Math.round(Number(rawTier || 0)), 0, 5);
+  const usesThisMonth = Math.max(0, Math.round(Number(usesOverride !== null ? usesOverride : (game?.campaign?.nationalMandateUsesThisMonth || 0))));
+  const schedule = NATIONAL_MANDATE_MONTHLY_YIELDS[playerTier] || NATIONAL_MANDATE_MONTHLY_YIELDS[1];
+  return schedule[Math.min(2, usesThisMonth)];
+}
 
   function getMonthEfficiency(month) {
     const m = clamp(Math.round(Number(month) || 1), 1, 5);
@@ -90,7 +111,6 @@
     const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
     let lift = 0;
     lift += Number(c.actionStateEffects?.[stateId] || 0);
-    lift += Number(c.surrogateStateEffects?.[stateId] || 0);
     lift += Number(c.crisisStatePolls?.[stateId] || 0);
     // [v0.18.5 CAMPAIGN-EVENTS]
     lift += Number(c.eventStatePolls?.[stateId] || 0);
@@ -169,531 +189,6 @@
 
   const KEY_BATTLEGROUNDS = ['PA', 'WI', 'MI', 'GA', 'AZ', 'NC', 'NV'];
   const DNC_FIREWALLS = ['PA', 'MI', 'WI', 'MN', 'VA', 'CO', 'NV', 'NH'];
-
-  function runRivalChairMonthlyTurn(game, month, options = {}) {
-    const states = global.PartyChairData?.STATES || [];
-    const year = Number(game?.year || 2028);
-    const seed = game?.seed || 1;
-    const eff = getMonthEfficiency(month);
-    const prevPlayerSpend = game?.campaign?.playerStateSpendLastMonth || {};
-    let saturation = { ...(game?.campaign?.stateSaturation || {}) };
-    if (!options?.alreadyDecayed && !game?.campaign?._satDecayedThisMonth) {
-      saturation = decayStateSaturation(saturation);
-    }
-    const rivalStateEffects = { ...(game?.campaign?.rivalStateEffects || {}) };
-    const rivalCandidateFunding = JSON.parse(JSON.stringify(game?.campaign?.rivalCandidateFunding || {}));
-    const spoilerMinorBoosts = JSON.parse(JSON.stringify(game?.campaign?.spoilerMinorBoosts || {}));
-    const airwavesSpendByState = { ...(game?.campaign?.airwavesSpendByState || {}) };
-    const fieldOfficesByState = { ...(game?.campaign?.fieldOfficesByState || {}) };
-    const isPresYear = (year % 4) === 0;
-    const MONTHLY_BURN_FRACS = { 1: 0.15, 2: 0.20, 3: 0.28, 4: 0.42, 5: 1.00 };
-    const SAME_WING_MAP = { people: ['green', 'socialist'], heritage: ['liberty', 'constitution'] };
-    const OPP_WING_MAP = { people: ['liberty', 'constitution'], heritage: ['green', 'socialist'] };
-    const activeSenStates = new Set(
-      (global.PartyChairEngine?.activeSenateRacesForYear ? global.PartyChairEngine.activeSenateRacesForYear(year) : (global.PartyChairData?.VERSION_01_SENATE_RACES || []))
-        .map((r) => r.state || r.stateId).filter(Boolean)
-    );
-    const activeGovStates = new Set(
-      (Array.isArray(game?.activeGubernatorialStates) && game.activeGubernatorialStates.length)
-        ? game.activeGubernatorialStates
-        : (global.PartyChairData?.VERSION_01_GUBERNATORIAL_ELECTIONS || [])
-    );
-    const houseDists = (global.PartyChairEngine?.legislativeDistricts ? global.PartyChairEngine.legislativeDistricts(game) : (global.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [])) || [];
-    const byParty = {};
-    const tickerItems = [];
-    const morningWireHeadlines = [];
-    const mapPins = [];
-
-    const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
-    const playerPartyId = global.PartyChairEngine?.getPlayerPartyId ? global.PartyChairEngine.getPlayerPartyId(game) : pId;
-
-    // Identify active rival parties from game.parties or game.rivals
-    let rivalList = [];
-    if (game?.parties && typeof game.parties === 'object' && Object.keys(game.parties).length > 0) {
-      Object.entries(game.parties).forEach(([partyKey, pState]) => {
-        if (partyKey === playerPartyId) return;
-        const matchingRival = (game.rivals || []).find((r) => r.id === partyKey);
-        rivalList.push({
-          id: partyKey,
-          name: pState.name || matchingRival?.name || partyKey,
-          isMajor: Boolean(matchingRival?.isMajor || ['people', 'heritage'].includes(partyKey)),
-          partyState: pState,
-        });
-      });
-    } else if (Array.isArray(game?.rivals)) {
-      rivalList = game.rivals.filter((r) => r && r.id && r.id !== playerPartyId);
-    }
-
-    if (!rivalList.length) {
-      const fallbackId = playerPartyId === 'people' ? 'heritage' : 'people';
-      rivalList = [{ id: fallbackId, name: fallbackId === 'heritage' ? 'Republican Party' : 'Democratic Party', isMajor: true }];
-    }
-
-    const nextRivalTreasuries = { ...(game?.campaign?.rivalTreasuries || {}) };
-
-    rivalList.forEach((rival) => {
-      if (!rival || !rival.id) return;
-      const rId = rival.id;
-      const isMajor = Boolean(rival.isMajor || ['people', 'heritage'].includes(rId));
-      const profile = getPartyStrategyProfile(rId, game);
-
-      if (nextRivalTreasuries[rId] === undefined) {
-        nextRivalTreasuries[rId] = Number.isFinite(Number(rival.treasury || rival.partyState?.treasury))
-          ? Number(rival.treasury || rival.partyState?.treasury)
-          : (isMajor ? 65.0 : 10.0);
-      }
-      let avail = Math.max(0, Number(nextRivalTreasuries[rId] || 0));
-
-      const pCampaign = rival.partyState?.campaign || {};
-      const usedThemes = (month === 1) ? [] : (Array.isArray(pCampaign.usedThemes) ? [...pCampaign.usedThemes] : []);
-      const oppoDossiers = Array.isArray(pCampaign.oppoDossiers) ? [...pCampaign.oppoDossiers] : [];
-      const crisisResolutions = { ...(pCampaign.crisisResolutions || {}) };
-      const partyAirwaves = { ...(pCampaign.airwavesSpendByState || {}) };
-      const partyField = { ...(pCampaign.fieldOfficesByState || {}) };
-      const actionsTaken = [];
-      let actionsRemaining = 5;
-
-      // ----------------------------------------------------------------------
-      // 1. THEME OF THE MONTH (REQ-303)
-      // ----------------------------------------------------------------------
-      const themeCatalog = CANONICAL_PARTY_CAMPAIGN_THEMES[rId] || ['cost-of-living', 'taxes-spending', 'health-coverage', 'jobs', 'border-enforcement'];
-      const unusedThemes = themeCatalog.filter((t) => !usedThemes.includes(t));
-      const candidateThemes = unusedThemes.length ? unusedThemes : themeCatalog;
-      const msSal = global.MediaShocksSystem;
-      const chosenTheme = candidateThemes
-        .slice()
-        .sort((a, b) => {
-          const sa = msSal?.getIssueSalienceMultiplier ? Number(msSal.getIssueSalienceMultiplier(game, a) || 1) : 1;
-          const sb = msSal?.getIssueSalienceMultiplier ? Number(msSal.getIssueSalienceMultiplier(game, b) || 1) : 1;
-          return sb - sa;
-        })[0] || 'cost-of-living';
-      const prevTheme = usedThemes.length ? usedThemes[usedThemes.length - 1] : null;
-      const repeatCount = usedThemes.filter((t) => t === chosenTheme).length;
-      const isConsecutiveRepeat = prevTheme === chosenTheme;
-
-      let baseLift = 1.2;
-      let staleNote = '';
-      if (repeatCount > 0) {
-        const mult = isConsecutiveRepeat ? 0.25 : 0.5;
-        baseLift = round(baseLift * mult, 2);
-        staleNote = isConsecutiveRepeat ? ' (Consecutive Repeat Penalty)' : ' (Stale Theme Penalty)';
-      }
-      const themeLift = round(baseLift * eff.persuasion * 0.35, 2);
-      usedThemes.push(chosenTheme);
-      const themeIsRepeat = repeatCount > 0;
-
-      // ----------------------------------------------------------------------
-      // 2. OPPO RESEARCH COMMISSION & OCTOBER SURPRISE DETONATION (REQ-304)
-      // ----------------------------------------------------------------------
-      if (month <= 3 && avail >= 1.5 && actionsRemaining >= 1 && oppoDossiers.length === 0 && (profile.ruthlessness >= 0.4 || isMajor)) {
-        const targetPol = (game.presidentialTicket?.playerNominee)
-          || (game.sittingMembers || []).find((m) => m && (m.party === playerPartyId || m.partyId === playerPartyId) && Number(m.fame || 0) >= 50)
-          || { name: game.presidentialTicket?.[playerPartyId] || 'Opponent Nominee', traits: ['Undisciplined'], stateId: 'PA' };
-
-        const traits = Array.isArray(targetPol.traits) ? targetPol.traits : [];
-        let hitRate = 0.45;
-        if (traits.includes('Corrupt')) hitRate = 0.85;
-        else if (traits.includes('Undisciplined')) hitRate = 0.70;
-        else if (traits.includes('Squeaky Clean')) hitRate = 0.15;
-
-        const roll = hashFloat(`${seed}:${year}:oppo:ai:${rId}:${month}:${targetPol.name}`);
-        const found = roll < hitRate;
-        avail = round(avail - 1.5, 2);
-        actionsRemaining--;
-        if (found) {
-          const dossier = {
-            id: `oppo_${rId}_${year}_${month}`,
-            investigatorPartyId: rId,
-            targetPartyId: playerPartyId,
-            targetName: targetPol.name,
-            targetCandidateId: targetPol.id || targetPol.name,
-            stateId: targetPol.stateId || 'PA',
-            severity: traits.includes('Corrupt') ? 'high' : 'medium',
-            detonated: false,
-            monthDiscovered: month,
-          };
-          oppoDossiers.push(dossier);
-          actionsTaken.push({ action: 'INVESTIGATE_OPPO', target: targetPol.name, hit: true, severity: dossier.severity });
-          morningWireHeadlines.push(`${rival.name} operatives complete deep-dive background investigation on ${targetPol.name}.`);
-        } else {
-          actionsTaken.push({ action: 'INVESTIGATE_OPPO', target: targetPol.name, hit: false });
-        }
-      }
-
-      // Detonation in Month 5 (October Surprise for GOP; Late Detonation for DNC)
-      if (month === 5 && oppoDossiers.length > 0 && actionsRemaining >= 1) {
-        const undetonated = oppoDossiers.find((d) => !d.detonated);
-        if (undetonated) {
-          // [v0.18.4 MEDIA-SHOCKS]
-          const _msOctMult = global.MediaShocksSystem?.getOctoberSurpriseMultiplier ? global.MediaShocksSystem.getOctoberSurpriseMultiplier(game, rId, playerPartyId) : 1.0;
-          const shock = round((undetonated.severity === 'high' ? 5.0 : 3.5) * _msOctMult, 2);
-          undetonated.detonated = true;
-          undetonated.detonatedMonth = 5;
-          actionsRemaining--;
-          actionsTaken.push({ action: 'DETONATE_OPPO_DOSSIER', target: undetonated.targetName, shock, stateId: undetonated.stateId });
-
-          const st = undetonated.stateId || 'PA';
-          rivalStateEffects[st] = rivalStateEffects[st] || {};
-          rivalStateEffects[st][rId] = round((rivalStateEffects[st][rId] || 0) + shock, 2);
-
-          if (rId === 'heritage') {
-            morningWireHeadlines.push(`OCTOBER SURPRISE: Heritage Foundation PAC Floods Airwaves with Unsealed Ethics Dossier on ${undetonated.targetName} (${st})!`);
-            tickerItems.push(`RNC Chair detonated High-Severity October Surprise dossier on ${undetonated.targetName} (-${shock.toFixed(1)}% poll shock in ${st}).`);
-          } else {
-            morningWireHeadlines.push(`DNC Releases Late Opposition Dossier on ${undetonated.targetName} in ${st} (-${shock.toFixed(1)}% drag).`);
-            tickerItems.push(`DNC Chair detonates late opposition dossier on ${undetonated.targetName} in ${st}.`);
-          }
-        }
-      }
-
-      // ----------------------------------------------------------------------
-      // 3. 42 TRAIT-DRIVEN CRISES DECISION MATRIX (REQ-304)
-      // ----------------------------------------------------------------------
-      if (month >= 2 && actionsRemaining >= 1 && Object.keys(crisisResolutions).length < (month - 1)) {
-        const matchingPols = [...(game.sittingMembers || []), ...(game.politicians || [])]
-          .filter((p) => p && !p.retired && (p.party === rId || p.partyId === rId) && Array.isArray(p.traits) && p.traits.length > 0);
-        const cand = matchingPols.length ? matchingPols[Math.floor(hashFloat(`${seed}:${year}:crpol:${rId}:${month}`) * matchingPols.length)] : null;
-        const trait = cand?.traits?.[0] || (rId === 'heritage' ? 'Undisciplined' : rId === 'people' ? 'Corrupt' : 'Rough');
-        const crisis = CAMPAIGN_CRISIS_CATALOG.find((c) => c.trait === trait) || CAMPAIGN_CRISIS_CATALOG[0];
-
-        if (crisis && !crisisResolutions[crisis.id]) {
-          let choiceId = 'defend_rally';
-          let candName = cand?.name || `${rival.name} Nominee`;
-          let stId = cand?.stateId || 'PA';
-          if (rId === 'heritage') {
-            choiceId = 'attack_media_double_down';
-            crisisResolutions[crisis.id] = choiceId;
-            rivalStateEffects[stId] = rivalStateEffects[stId] || {};
-            rivalStateEffects[stId][rId] = round((rivalStateEffects[stId][rId] || 0) - 1.5, 2);
-            morningWireHeadlines.push(`${candName} (GOP) Attacks Media as Biased & Doubles Down Following ${crisis.title}!`);
-            tickerItems.push(`${candName} (GOP) attacks the media and doubles down over ${crisis.title}.`);
-          } else if (rId === 'people') {
-            choiceId = 'panel_apologize';
-            crisisResolutions[crisis.id] = choiceId;
-            rivalStateEffects[stId] = rivalStateEffects[stId] || {};
-            rivalStateEffects[stId][rId] = round((rivalStateEffects[stId][rId] || 0) - 3.2, 2);
-            morningWireHeadlines.push(`${candName} (DEM) Apologizes and Appoints Ethics Panel Following ${crisis.title} (-3.2% national drag).`);
-            tickerItems.push(`${candName} (DEM) apologizes and forms ethics panel over ${crisis.title}.`);
-          } else if (rId === 'liberty') {
-            choiceId = 'defend_moral_stand';
-            crisisResolutions[crisis.id] = choiceId;
-            morningWireHeadlines.push(`Libertarian Chair Rebuffs Calls to Censor ${candName}: 'Moral Stand Against State Extortion'`);
-            tickerItems.push(`Libertarian Chair defends ${candName} as moral stand against extortion.`);
-          } else {
-            choiceId = 'purge_from_ticket';
-            crisisResolutions[crisis.id] = choiceId;
-            rivalStateEffects[stId] = rivalStateEffects[stId] || {};
-            rivalStateEffects[stId][rId] = round((rivalStateEffects[stId][rId] || 0) - 4.0, 2);
-            morningWireHeadlines.push(`${rival.name} Steering Committee Purges ${candName} Over Platform Litmus Breach!`);
-            tickerItems.push(`${rival.name} purges ${candName} from general ticket over platform breach.`);
-          }
-          const stObjCr = states.find((s) => s.id === stId);
-          const baseLeanCr = Number(stObjCr?.leanPercent ?? (-Number(stObjCr?.lean || 0) * 100));
-          const liveMarginCr = baseLeanCr + Number(game.nationalEnvironment || 0) + getCampaignMajorNetShift(game, stId);
-          if (Math.abs(liveMarginCr) <= 8.5 && avail >= 2.5 && rivalStateEffects[stId]?.[rId] < 0) {
-            avail = round(avail - 2.5, 2);
-            rivalStateEffects[stId][rId] = round(rivalStateEffects[stId][rId] * 0.4, 2);
-          }
-          actionsRemaining--;
-          actionsTaken.push({ action: 'RESOLVE_CRISIS_DECISION', crisisId: crisis.id, choice: choiceId });
-        }
-      }
-
-      // ----------------------------------------------------------------------
-      // 4. CAMPAIGN AD BLITZES, FIELD OFFICES & FINAL BLITZ (REQ-303, REQ-304)
-      // ----------------------------------------------------------------------
-      const allocations = {};
-      let totalSpent = 0;
-
-      const reserveFloor = isMajor ? (month >= 5 ? 15.0 : 40.0) : (month >= 5 ? 0.5 : 1.5);
-      const deployable = Math.max(0, avail - reserveFloor);
-      const burnFrac = MONTHLY_BURN_FRACS[clamp(month, 1, 5)] || 0.25;
-      let monthlyBudget = round(deployable * burnFrac, 2);
-
-      // Score every non-DC state dynamically
-      const natEnv = Number(game.nationalEnvironment || 0);
-      const sigma = rId === 'heritage' ? 5.8 : 6.8;
-      const dominoInfo = (!isMajor && global.PartyChairEngine?.getMinorPartyDominoState)
-        ? global.PartyChairEngine.getMinorPartyDominoState(game, rId)
-        : null;
-
-      const scoredStates = states
-        .filter((s) => s && s.id && s.id !== 'DC')
-        .map((st) => {
-          const stId = st.id;
-          const ev = Math.max(3, Number(st.ev || 3));
-          const baseLean = Number(st.leanPercent ?? (-Number(st.lean || 0) * 100));
-          const netRivalLift = getCampaignMajorNetShift(game, stId);
-          const liveMargin = baseLean + natEnv + netRivalLift;
-          const comp = Math.exp(-0.5 * Math.pow(Math.abs(liveMargin) / sigma, 2));
-          const closeSen = activeSenStates.has(stId) && Math.abs(liveMargin) <= 10;
-          const closeGov = activeGovStates.has(stId) && Math.abs(liveMargin) <= 10;
-          const closeHouse = houseDists.filter((d) => d.stateId === stId && Math.abs(Number(d.lean || 0) + natEnv) <= 8.5).length;
-          const electoralVal = (isPresYear ? ev * 1.4 : ev * 0.25) + (closeSen ? 14 : 0) + (closeGov ? 8 : 0) + closeHouse * 3.2;
-          const satTier = getSaturationTier(saturation, stId);
-          const counterMult = prevPlayerSpend[stId] ? 1.22 : 1.0;
-          const firewallMult = (rId === 'people' && DNC_FIREWALLS.includes(stId)) ? 1.15 : 1.0;
-          const ownSpent = Number(partyAirwaves[stId] || 0);
-          const breadthFactor = 1 / (1 + ownSpent / 85);
-          let score = (electoralVal * comp * satTier.effMult * counterMult * firewallMult * breadthFactor) / Math.pow(ev, 0.35);
-
-          if (!isMajor) {
-            const hasBa = Boolean(game.ballotAccess?.[rId]?.presidential?.[stId] || game.ballotAccess?.[rId]?.senate?.[stId]);
-            const chCnt = Number(game.stateOrganizations?.[stId]?.[rId]?.chapters || 0);
-            const isCore = dominoInfo ? dominoInfo.coreAnchors.includes(stId) : (CANONICAL_PARTY_BASTIONS[rId] || []).includes(stId);
-            const isRing = dominoInfo ? dominoInfo.dominoRing.includes(stId) : false;
-            const dominoMult = isCore ? 2.8 : (isRing ? 1.6 : 0.35);
-            if (!hasBa && chCnt === 0 && !isCore) score *= 0.1;
-            score *= dominoMult;
-          }
-          return { st, stId, ev, liveMargin, satTier, score };
-        })
-        .sort((a, b) => b.score - a.score);
-
-      const targetStateIds = scoredStates.slice(0, 8).map((x) => x.stId);
-
-      // Major-Party Suppression: PR Threshold Crush & Plurality Squeeze vs. Opposing-Wing Spoiler Wedge
-      if (isMajor && monthlyBudget > 0 && typeof global.PartyChairEngine?.computeMinorPartyThreatScore === 'function') {
-        const sameWingMinors = SAME_WING_MAP[rId] || [];
-        let hasPrEmergency = false;
-        const threats = sameWingMinors.map((mid) => {
-          const t = global.PartyChairEngine.computeMinorPartyThreatScore(game, rId, mid);
-          if (t && t.prDangerStates && t.prDangerStates.length > 0) hasPrEmergency = true;
-          return { minorId: mid, ...t };
-        });
-        let supBudget = round(deployable * (hasPrEmergency ? 0.20 : 0.10), 2);
-        supBudget = Math.min(supBudget, avail);
-
-        // PR Threshold Crush (overrides safe-state filtering)
-        threats.forEach((th) => {
-          (th.prDangerStates || []).forEach((prSt) => {
-            if (supBudget < 12.0 || avail < 12.0) return;
-            const crushSpend = round(Math.min(supBudget, avail, Math.max(12.0, Math.min(28.0, 12.0 + (prSt.seatsAtRisk || 1) * 2.5))), 1);
-            avail = round(avail - crushSpend, 2);
-            supBudget = round(supBudget - crushSpend, 2);
-            monthlyBudget = round(Math.max(0, monthlyBudget - crushSpend), 2);
-            totalSpent = round(totalSpent + crushSpend, 1);
-            allocations[prSt.stateId] = round((allocations[prSt.stateId] || 0) + crushSpend, 1);
-            const dragAmt = round(clamp(3.5 + (crushSpend - 12.0) / 16.0, 3.5, 4.5), 2);
-            rivalStateEffects[prSt.stateId] = rivalStateEffects[prSt.stateId] || {};
-            rivalStateEffects[prSt.stateId][th.minorId] = round((rivalStateEffects[prSt.stateId][th.minorId] || 0) - dragAmt, 2);
-          });
-        });
-
-        // Plurality Same-Wing Squeeze
-        threats.filter((th) => th.score >= 40).forEach((th) => {
-          scoredStates.filter((x) => Math.abs(x.liveMargin) <= 7).slice(0, 3).forEach((x) => {
-            if (supBudget < 4.0 || avail < 4.0) return;
-            const vmSt = (game.voterModel?.states || []).find((s) => (s.stateId || s.id) === x.stId);
-            const totV = vmSt?.affiliations ? Object.values(vmSt.affiliations).reduce((s, v) => s + Math.max(0, Number(v || 0)), 0) : 0;
-            const minorPct = totV > 0 ? ((Number(vmSt.affiliations[th.minorId] || 0) / totV) * 100) : 0;
-            if (minorPct < 4.0) return;
-            const sqSpend = round(Math.min(supBudget, avail, 8.0), 1);
-            avail = round(avail - sqSpend, 2);
-            supBudget = round(supBudget - sqSpend, 2);
-            monthlyBudget = round(Math.max(0, monthlyBudget - sqSpend), 2);
-            totalSpent = round(totalSpent + sqSpend, 1);
-            allocations[x.stId] = round((allocations[x.stId] || 0) + sqSpend, 1);
-            const dragAmt = round(clamp(1.2 + (sqSpend - 4.0) * 0.16, 1.2, 2.2), 2);
-            rivalStateEffects[x.stId] = rivalStateEffects[x.stId] || {};
-            rivalStateEffects[x.stId][th.minorId] = round((rivalStateEffects[x.stId][th.minorId] || 0) - dragAmt, 2);
-          });
-        });
-
-        // Opposing-Wing Spoiler Wedge
-        if (profile.ruthlessness >= 0.65 && actionsRemaining >= 1 && avail >= 3.0) {
-          const wedgeSt = scoredStates.find((x) => Math.abs(x.liveMargin) <= 5);
-          const oppMinors = OPP_WING_MAP[rId] || [];
-          const oppMinorId = oppMinors[0];
-          if (wedgeSt && oppMinorId) {
-            avail = round(avail - 3.0, 2);
-            monthlyBudget = round(Math.max(0, monthlyBudget - 3.0), 2);
-            totalSpent = round(totalSpent + 3.0, 1);
-            spoilerMinorBoosts[wedgeSt.stId] = spoilerMinorBoosts[wedgeSt.stId] || {};
-            spoilerMinorBoosts[wedgeSt.stId][oppMinorId] = round((spoilerMinorBoosts[wedgeSt.stId][oppMinorId] || 0) + 1.5, 2);
-            actionsTaken.push({ action: 'issue_attack', stateId: wedgeSt.stId, spend: 3.0 });
-            actionsRemaining--;
-          }
-        }
-      }
-
-      // Major-Party 45% Close-District & Candidate Funding Pool (up to 45 top-scoring races)
-      let statewideBudget = isMajor ? round(monthlyBudget * 0.55, 2) : monthlyBudget;
-      if (isMajor && monthlyBudget > 0) {
-        let candPool = round(Math.min(avail, monthlyBudget * 0.45), 2);
-        const compRaces = [];
-        houseDists.forEach((d) => {
-          const projM = Number(d.lean || 0) + natEnv;
-          if (Math.abs(projM) <= 8.5) {
-            compRaces.push({ raceKey: `house:${d.id}`, score: 10 - Math.abs(projM) });
-          }
-        });
-        scoredStates.forEach((x) => {
-          if (activeSenStates.has(x.stId) && Math.abs(x.liveMargin) <= 10) {
-            compRaces.push({ raceKey: `senate:${x.stId}`, score: 16 - Math.abs(x.liveMargin) });
-          }
-          if (activeGovStates.has(x.stId) && Math.abs(x.liveMargin) <= 10) {
-            compRaces.push({ raceKey: `governor:${x.stId}`, score: 13 - Math.abs(x.liveMargin) });
-          }
-        });
-        compRaces.sort((a, b) => b.score - a.score);
-        const topRaces = compRaces.slice(0, 45);
-        if (topRaces.length > 0 && candPool >= 0.5) {
-          const perRace = round(Math.min(3.0, candPool / topRaces.length), 2);
-          if (perRace >= 0.1) {
-            topRaces.forEach((rc) => {
-              if (candPool < perRace || avail < perRace) return;
-              rivalCandidateFunding[rc.raceKey] = rivalCandidateFunding[rc.raceKey] || {};
-              rivalCandidateFunding[rc.raceKey][rId] = round((rivalCandidateFunding[rc.raceKey][rId] || 0) + perRace, 2);
-              candPool = round(candPool - perRace, 2);
-              avail = round(avail - perRace, 2);
-              totalSpent = round(totalSpent + perRace, 1);
-            });
-          }
-        }
-      }
-
-      // 55% Statewide Airwaves / GOTV / Final Blitz
-      const perActionBudget = actionsRemaining > 0 ? round(statewideBudget / actionsRemaining, 2) : 0;
-      while (actionsRemaining > 0 && avail >= 0.5) {
-        const campActIdx = actionsTaken.filter((a) => !['INVESTIGATE_OPPO', 'DETONATE_OPPO_DOSSIER', 'RESOLVE_CRISIS_DECISION'].includes(a.action)).length;
-        const pickedEntry = scoredStates[campActIdx % Math.max(1, Math.min(6, scoredStates.length))];
-        const targetStateId = pickedEntry?.stId || targetStateIds[campActIdx % Math.max(1, targetStateIds.length)] || 'PA';
-        const stateObj = pickedEntry?.st || states.find((s) => s.id === targetStateId) || { id: targetStateId, ev: 10 };
-        const satTier = getSaturationTier(saturation, targetStateId);
-
-        let actType = 'ad_blitz';
-        if (rId === 'heritage') {
-          if (month <= 2) actType = (campActIdx < 3) ? 'issue_attack' : 'ad_blitz';
-          else if (month === 3) actType = (campActIdx === 0) ? 'surrogate_drop' : (campActIdx === 1 ? 'rally_tour' : 'ad_blitz');
-          else if (month === 4) actType = 'gotv_drive';
-          else actType = !actionsTaken.some((a) => a.action === 'final_72h_blitz') ? 'final_72h_blitz' : 'gotv_drive';
-        } else if (rId === 'people') {
-          if (month <= 3) actType = 'ad_blitz';
-          else if (month === 4) actType = 'gotv_drive';
-          else actType = !actionsTaken.some((a) => a.action === 'final_72h_blitz') ? 'final_72h_blitz' : ((campActIdx === 1) ? 'issue_attack' : 'gotv_drive');
-        } else {
-          actType = (campActIdx === 0) ? 'viral_telethon' : ((campActIdx === 1) ? 'rally_tour' : 'ad_blitz');
-        }
-
-        let spend = 0;
-        if (actType === 'viral_telethon') {
-          spend = 0;
-          avail = round(avail + 2.5, 2);
-        } else {
-          const targetSpend = perActionBudget > 0 ? perActionBudget : (isMajor ? 4.0 : 1.2);
-          spend = round(Math.min(avail, Math.max(isMajor ? 2.0 : 0.5, targetSpend)), 1);
-        }
-
-        avail = round(Math.max(0, avail - spend), 2);
-        totalSpent = round(totalSpent + spend, 1);
-        allocations[targetStateId] = round((allocations[targetStateId] || 0) + spend, 1);
-
-        if (spend > 0) {
-          airwavesSpendByState[targetStateId] = airwavesSpendByState[targetStateId] || {};
-          airwavesSpendByState[targetStateId][rId] = round((airwavesSpendByState[targetStateId][rId] || 0) + spend, 1);
-          partyAirwaves[targetStateId] = round((partyAirwaves[targetStateId] || 0) + spend, 1);
-        }
-
-        const effSpend = Math.log1p(spend / 4.0) * 4.0 * satTier.effMult;
-        if (actType === 'issue_attack' || actType === 'ad_blitz') {
-          const satInput = Math.min(16, Math.max(4.0, effSpend * 1.65));
-          saturation = addStateSaturation(saturation, targetStateId, satInput, stateObj.ev, 0.85);
-          const lift = round(Math.min(2.4, effSpend * 0.22 * eff.persuasion), 2);
-          rivalStateEffects[targetStateId] = rivalStateEffects[targetStateId] || {};
-          rivalStateEffects[targetStateId][rId] = round((rivalStateEffects[targetStateId][rId] || 0) + lift, 2);
-        } else if (actType === 'gotv_drive') {
-          fieldOfficesByState[targetStateId] = fieldOfficesByState[targetStateId] || {};
-          fieldOfficesByState[targetStateId][rId] = (fieldOfficesByState[targetStateId][rId] || 0) + 3;
-          partyField[targetStateId] = (partyField[targetStateId] || 0) + 3;
-          const lift = round(Math.min(2.6, effSpend * 0.24 * eff.turnout), 2);
-          rivalStateEffects[targetStateId] = rivalStateEffects[targetStateId] || {};
-          rivalStateEffects[targetStateId][rId] = round((rivalStateEffects[targetStateId][rId] || 0) + lift, 2);
-        } else if (actType === 'final_72h_blitz') {
-          const lift = round(Math.min(3.2, Math.max(1.8, effSpend * 0.30)), 2);
-          rivalStateEffects[targetStateId] = rivalStateEffects[targetStateId] || {};
-          rivalStateEffects[targetStateId][rId] = round((rivalStateEffects[targetStateId][rId] || 0) + lift, 2);
-        }
-
-        mapPins.push({
-          stateId: targetStateId,
-          partyId: rId,
-          partyName: rival.name || rId,
-          action: actType,
-          spend,
-          isCounter: Boolean(prevPlayerSpend[targetStateId]),
-        });
-
-        actionsTaken.push({ action: actType, stateId: targetStateId, spend });
-        actionsRemaining--;
-      }
-
-      while (actionsRemaining > 0) {
-        actionsTaken.push({ action: 'FIELD_MAINTENANCE', stateId: targetStateIds[0] });
-        actionsRemaining--;
-      }
-
-      nextRivalTreasuries[rId] = avail;
-
-      byParty[rId] = {
-        partyId: rId,
-        partyName: rival.name || rId,
-        month,
-        monthlyTheme: chosenTheme,
-        themeLift,
-        themeIsRepeat,
-        usedThemes,
-        totalSpend: totalSpent,
-        treasuryRemaining: avail,
-        allocations,
-        actionsTaken,
-        oppoDossiers,
-        crisisResolutions,
-        airwavesSpendByState: partyAirwaves,
-        fieldOfficesByState: partyField,
-      };
-
-      const topTargetStates = Object.keys(allocations).slice(0, 2).join(' & ') || targetStateIds.slice(0, 2).join(' & ');
-      const primaryAct = actionsTaken.find((a) => a.action !== 'SET_MONTHLY_THEME')?.action || 'ad_blitz';
-      const verbMap = {
-        ad_blitz: 'poured positive bio ads worth',
-        issue_attack: 'launched aggressive issue attack ads worth',
-        rally_tour: 'staged a battleground rally tour spending',
-        surrogate_drop: 'dispatched high-profile surrogates spending',
-        gotv_drive: 'mobilized GOTV field operations spending',
-        final_72h_blitz: 'launched election eve Final 72 Hours Blitz investing',
-        viral_telethon: 'hosted viral livestream telethon raising',
-      };
-      tickerItems.push(`${rival.name} Chair ${verbMap[primaryAct] || 'invested'} $${totalSpent.toFixed(1)}M into ${topTargetStates}.`);
-    });
-
-    if (month <= 2) {
-      morningWireHeadlines.push(`RNC Chair Launches Multi-State Airwaves Assault Across Pennsylvania & Wisconsin.`);
-      morningWireHeadlines.push(`DNC Dithers on Focus Priorities as Blue Dogs and Left Clash on Energy Stance.`);
-    }
-    if (rivalList.some((r) => r.id === 'liberty')) {
-      morningWireHeadlines.push(`Libertarian National Committee Rebuffs Primary Endorsement Petitions: 'The Convention Floor Belongs to the Grassroots.'`);
-    }
-    if (month === 5) {
-      morningWireHeadlines.push(`Rival Chairs Launch 72-Hour Battleground Blitz Across Rust Belt Firewalls.`);
-    }
-
-    return {
-      month,
-      monthName: MONTH_NAMES[clamp(month, 1, 5) - 1],
-      byParty,
-      tickerItems: tickerItems.slice(0, 8),
-      morningWireHeadlines: morningWireHeadlines.slice(0, 6),
-      mapPins,
-      stateSaturation: saturation,
-      rivalStateEffects,
-      rivalCandidateFunding,
-      spoilerMinorBoosts,
-      rivalTreasuries: nextRivalTreasuries,
-      airwavesSpendByState,
-      fieldOfficesByState,
-    };
-  }
 
   // ==========================================================================
   // 3. MONTHLY NARRATIVE FRAMING ("THEME OF THE MONTH")
@@ -1239,89 +734,6 @@
   }
 
   // ==========================================================================
-  // 7. DEPLOYABLE SURROGATES (TOP 10 MOST FAMOUS POLITICIANS, MIN FAME 50)
-  // ==========================================================================
-  function getEligibleSurrogates(game) {
-    const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
-    const altIds = new Set([pId, game?.player?.id, game?.player?.custom ? 'player' : null].filter(Boolean));
-    const seen = new Map();
-    [...(game?.sittingMembers || []), ...(game?.politicians || [])].forEach((p) => {
-      if (!p || p.retired) return;
-      if (!altIds.has(p.party) && !altIds.has(p.partyId)) return;
-      const fame = Number(p.fame || 0);
-      if (fame < 50) return;
-      const key = p.id || p.name;
-      if (!seen.has(key) || fame > Number(seen.get(key).fame || 0)) {
-        seen.set(key, p);
-      }
-    });
-    return Array.from(seen.values())
-      .sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0))
-      .slice(0, 10);
-  }
-
-  function deploySurrogate(game, politicianId, stateId) {
-    const c = game?.campaign;
-    if (!c || !politicianId || !stateId) return game;
-    if ((c.monthlyActionsLeft ?? 0) < 1) return { ...game, lastNote: 'No campaign actions remaining this month.' };
-    const usedThisMonth = Array.isArray(c.surrogatesUsedThisMonth) ? c.surrogatesUsedThisMonth : [];
-    if (usedThisMonth.includes(politicianId)) {
-      return { ...game, lastNote: 'That surrogate has already been deployed this month.' };
-    }
-    const eligible = getEligibleSurrogates(game);
-    const sur = eligible.find((p) => p.id === politicianId || p.name === politicianId);
-    if (!sur) return { ...game, lastNote: 'Surrogate must be among your top 10 most famous politicians (min. 50 fame).' };
-    const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
-    if (!isPlayerMajorParty(game)) {
-      const ba = game?.ballotAccess?.[pId] || game?.statutoryBallotAccess?.[pId];
-      const hasAccess = !ba || Boolean(ba[stateId] || ba?.presidential?.[stateId] || ba?.senate?.[stateId] || ba?.governor?.[stateId]);
-      if (!hasAccess) {
-        return { ...game, lastNote: `Cannot deploy surrogate ${sur.name} to ${stateId}: your party does not have ballot access in ${stateId}.` };
-      }
-    }
-
-    const month = clamp(Number(c.month || 1), 1, 5);
-    const eff = getMonthEfficiency(month);
-    const validStSet = new Set([...(global.PartyChairData?.STATES || []).map((s) => s.id), 'DC']);
-    if (!validStSet.has(stateId)) {
-      return { ...game, lastNote: `Invalid state code "${stateId}" for surrogate deployment.` };
-    }
-    const stObj = (global.PartyChairData?.STATES || []).find((s) => s.id === stateId);
-    const homeMatch = sur.stateId === stateId || (Array.isArray(sur.regions) && stObj && sur.regions.includes(stObj.region));
-    const synergyMult = homeMatch ? 1.5 : 1.0;
-    const turnoutGain = round(0.9 * synergyMult * eff.turnout * 0.5, 2);
-    const persGain = round(0.6 * synergyMult * eff.persuasion * 0.4, 2);
-
-    // Primary unity healing if surrogate was a losing primary rival
-    const nextFC = { ...(game.factionConfidence || {}) };
-    const nextFH = { ...(game.factionHappiness || {}) };
-    let unityNote = '';
-    const simYear = game.simulatedPrimaries?.[game.year]?.[game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people')];
-    const wasPrimaryRival = simYear && (simYear.candidates || []).some((cand) => cand.name === sur.name && cand.id !== simYear.nomineeId);
-    if (wasPrimaryRival && sur.factionId && (nextFH[sur.factionId] ?? 50) >= 40) {
-      nextFC[sur.factionId] = clamp(round((nextFC[sur.factionId] ?? 50) + 2, 1), 0, 100);
-      nextFH[sur.factionId] = clamp(round((nextFH[sur.factionId] ?? 50) + 3, 1), 0, 100);
-      unityNote = ' Primary unity healed (+2 confidence, +3 happiness)!';
-    }
-
-    const nextSurEffects = { ...(c.surrogateStateEffects || {}) };
-    nextSurEffects[stateId] = round((nextSurEffects[stateId] || 0) + turnoutGain + persGain, 2);
-    return {
-      ...game,
-      factionConfidence: nextFC,
-      factionHappiness: nextFH,
-      campaign: {
-        ...c,
-        monthlyActionsLeft: Math.max(0, (c.monthlyActionsLeft ?? 1) - 1),
-        weeklyActionsLeft: Math.max(0, (c.monthlyActionsLeft ?? 1) - 1),
-        surrogatesUsedThisMonth: [...usedThisMonth, sur.id || sur.name],
-        surrogateStateEffects: nextSurEffects,
-      },
-      lastNote: `Deployed surrogate ${sur.name} (Fame ${sur.fame}) to ${stateId}: +${round(turnoutGain + persGain, 2)}% lift${homeMatch ? ' (Regional Synergy +50%)' : ''}.${unityNote}`,
-    };
-  }
-
-  // ==========================================================================
   // 8. FACTION TRAIL ULTIMATUMS & TOSS-UP WATCH
   // ==========================================================================
   function checkFactionTrailUltimatum(game, month) {
@@ -1855,7 +1267,8 @@
       };
     }
 
-    // 7. National Mandate Rally ($0M, 1 action -> +5 * max(1, tier) PP)
+    // 7. National Mandate Rally ($0M, 1 action -> monthly diminishing returns by Tier)
+    // Month uses: 1st / 2nd / 3rd+ -> T1: 5/2/1, T2: 10/4/2, T3: 25/10/5, T4: 50/20/10, T5: 100/40/20
     if (actionId === 'campaign-national-mandate-rally') {
       const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
       const fallbackTier = Number(game.partyTiers?.[pId] ?? game.partyTiers?.player ?? (isPlayerMajorParty(game) ? 5 : 1));
@@ -1863,7 +1276,9 @@
         ? global.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
         : fallbackTier;
       const playerTier = clamp(Math.round(Number(rawTier || 0)), 0, 5);
-      const ppGain = 5 * Math.max(1, playerTier);
+      const usesThisMonth = Math.max(0, Math.round(Number(c.nationalMandateUsesThisMonth || 0)));
+      const schedule = NATIONAL_MANDATE_MONTHLY_YIELDS[playerTier] || NATIONAL_MANDATE_MONTHLY_YIELDS[1];
+      const ppGain = schedule[Math.min(2, usesThisMonth)];
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
       let nextGame = {
         ...game,
@@ -1871,6 +1286,7 @@
           ...c,
           monthlyActionsLeft: remAct,
           weeklyActionsLeft: remAct,
+          nationalMandateUsesThisMonth: usesThisMonth + 1,
         },
       };
       if (global.PartyChairEngine?.addPoliticalPower) {
@@ -1885,7 +1301,8 @@
           if (nextGame.parties.player) nextGame.parties.player = { ...nextGame.parties.player, politicalPower: nextPp };
         }
       }
-      nextGame.lastNote = `National Mandate Rally energized Tier ${playerTier} supporters nationwide (+${ppGain} Political Power).`;
+      const nextUseGain = schedule[Math.min(2, usesThisMonth + 1)];
+      nextGame.lastNote = `National Mandate Rally #${usesThisMonth + 1} this month energized Tier ${playerTier} supporters nationwide (+${ppGain} PP · next this month: +${nextUseGain} PP).`;
       return nextGame;
     }
 
@@ -1992,7 +1409,6 @@
     getSaturationTier,
     addStateSaturation,
     decayStateSaturation,
-    runRivalChairMonthlyTurn,
     selectCampaignTheme,
     buildDebateEvent,
     resolveDebate,
@@ -2000,8 +1416,6 @@
     resolveCampaignCrisis,
     commissionOppoResearch,
     releaseOppoDossier,
-    getEligibleSurrogates,
-    deploySurrogate,
     checkFactionTrailUltimatum,
     resolveTrailUltimatum,
     getTossUpWatchRaces,
@@ -2055,6 +1469,8 @@
     getCampaignMajorNetShift,
     getRivalCandidateFundingLift,
     computeRivalDebatePerformance,
+    NATIONAL_MANDATE_MONTHLY_YIELDS,
+    getNationalMandateRallyPP,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = global.CampaignOverhaul;

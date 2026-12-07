@@ -1404,7 +1404,10 @@
       );
       const incQuality = Number(incumbent?.quality ?? 6.8);
       const challengerQuality = 6.5;
-      const incSign = prevParty === 'people' ? 1 : -1;
+      const incSign = prevParty === 'people' ? 1 : (prevParty === 'heritage' ? -1 : 0);
+      const qualityIncumbencyMap = { 1: -2, 2: -1, 3: 0, 4: 1, 5: 3, 6: 5, 7: 6, 8: 7, 9: 8, 10: 10 };
+      const qIncClamp = Math.max(1, Math.min(10, Math.round(incQuality)));
+      const qualityIncumbencyMod = incSign * (qualityIncumbencyMap[qIncClamp] ?? 3);
       const qualityDelta = incSign * ((incQuality - challengerQuality) * 3.2 + 0.6); // v0.16.7.2: 4x candidate quality weight
 
       // Candidate funding lift ($1M diminishing returns curve, capped at +5.0%)
@@ -1429,11 +1432,32 @@
       const playerSignSeo = (game.player?.baseTemplateId === 'heritage') ? -1 : 1;
       const pollErrSeo = Number(game.pollingMissReport?.stateErrors?.[office.stateId] ?? game.lastElection?.pollingMissReport?.stateErrors?.[office.stateId] ?? 0);
       const downballotSeo = Number(game.campaign?.debateDownballotBoost || 0) * playerSignSeo;
-      const margin = Number((stateLean + dampedCoattail + qualityDelta + treasuryLift + (nonGenCoLift * 0.55 * playerSignSeo) + (genPersSeo * playerSignSeo) + downballotSeo + pollErrSeo + noise).toFixed(2));
+      const margin = Number((stateLean + dampedCoattail + qualityDelta + qualityIncumbencyMod + treasuryLift + (nonGenCoLift * 0.55 * playerSignSeo) + (genPersSeo * playerSignSeo) + downballotSeo + pollErrSeo + noise).toFixed(2));
       let peopleShare = Number(Math.max(5, Math.min(95, 50 + margin / 2)).toFixed(2));
       let heritageShare = Number((100 - peopleShare).toFixed(2));
       const shares = { people: peopleShare, heritage: heritageShare };
       let winner = margin >= 0 ? 'people' : 'heritage';
+
+      // v1.2.3: Independent candidates in statewide offices
+      const vmStInd = (game.voterModel?.states || []).find((x) => (x.stateId || x.id) === office.stateId);
+      const totVInd = Math.max(1, Number(vmStInd?.representedVoters || 1));
+      const _indScale = (game.voterModel?.voterScale === '1:1' || Number(game.voterModel?.sampleVoters || 0) >= 10_000_000) ? 1 : 100;
+      const indAffShare = (Number(vmStInd?.affiliations?.independent || 0) * _indScale / totVInd) * 100;
+      const isIndIncumbent = prevParty === 'independent';
+      const indRoll = fnv1aUnit(`seo-ind:${game.seed || 2028}:${targetYear}:${office.id}`);
+      const hasIndependentCand = isIndIncumbent || (indAffShare >= 8 && indRoll < 0.28);
+      if (hasIndependentCand) {
+        const indQualBonus = isIndIncumbent ? (qualityIncumbencyMap[qIncClamp] ?? 3) + 28 : Math.min(18, indAffShare * 0.35);
+        const indShare = Number(Math.max(1.0, Math.min(68, indQualBonus)).toFixed(2));
+        const remInd = Math.max(20, 100 - indShare);
+        peopleShare = Number(((peopleShare / 100) * remInd).toFixed(2));
+        heritageShare = Number((100 - indShare - peopleShare).toFixed(2));
+        shares.people = peopleShare;
+        shares.heritage = heritageShare;
+        shares.independent = indShare;
+        const rankedInd = Object.entries(shares).sort((a, b) => b[1] - a[1]);
+        winner = rankedInd[0][0];
+      }
 
       // v0.16.7 (Issue #2): Third parties & custom parties can compete for and win statewide offices
       const playerContested = isThirdPartyPlayer && Boolean(

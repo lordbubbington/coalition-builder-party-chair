@@ -36,10 +36,10 @@ function runAllTests() {
     sittingMembers: makeSittingMembers({ demHouse: 215, repHouse: 220, demSenate: 54, repSenate: 46 }),
   };
   assert.strictEqual(Trifecta.hasNationwideTrifecta(noHouseGame, 'people'), false, 'Missing House majority must block trifecta');
-  const blockedRes = Trifecta.applyTrifectaReform(noHouseGame, 'ban_super_pacs', 'people');
+  const blockedRes = Trifecta.applyTrifectaReform(noHouseGame, 'national_popular_vote', 'people');
   assert.strictEqual(blockedRes.ok, false);
   assert.strictEqual(blockedRes.enacted, false);
-  assert.strictEqual(Trifecta.isSuperPacsDisabled(noHouseGame), false, 'Blocked reform must not mutate federalReforms');
+  assert.strictEqual(Boolean(noHouseGame.federalReforms?.nationalPopularVote), false, 'Blocked reform must not mutate federalReforms');
 
   const noSenateGame = {
     year: 2029,
@@ -189,18 +189,10 @@ function runAllTests() {
   const fracLifted = Trifecta.applyCompulsoryVotingTurnout(0.52, trifectaGame);
   assert(fracLifted >= 0.88 && fracLifted <= 0.92, `Fractional turnout must lift into [0.88, 0.92], got ${fracLifted}`);
 
-  const pacBanRes = Trifecta.applyTrifectaReform(trifectaGame, 'ban_super_pacs', 'people');
-  assert.strictEqual(pacBanRes.ok, true);
-  assert.strictEqual(Trifecta.isSuperPacsDisabled(trifectaGame), true, 'Super-PACs must be disabled after ban');
-  assert.strictEqual(trifectaGame.superPacs[0].activeDemand, null, 'Pending Super-PAC demand must clear on ban');
+  assert.strictEqual(Trifecta.isSuperPacsDisabled, undefined, 'Super PAC trifecta helpers removed in v1.2.3');
+  assert.strictEqual(Trifecta.TRIFECTA_REFORM_CATALOG.some((r) => r.id === 'ban_super_pacs'), false, 'ban_super_pacs removed from catalog');
 
-  const pacRepealRes = Trifecta.applyTrifectaReform(trifectaGame, 'repeal_super_pac_ban', 'people');
-  assert.strictEqual(pacRepealRes.ok, true);
-  assert.strictEqual(Trifecta.isSuperPacsDisabled(trifectaGame), false, 'Super-PACs must be cleanly re-enabled after repeal');
-  assert.strictEqual(trifectaGame.superPacs[0].banned, false);
-  assert.strictEqual(trifectaGame.superPacs[0].pool, 15, 'Paused Super-PAC state cleanly restored on repeal');
-
-  console.log('PASS [Test 5] Compulsory voting (88%-92%) & reversible Ban Super-PACs verified.');
+  console.log('PASS [Test 5] Compulsory voting (88%-92%) & Super-PAC reform removal verified.');
   console.log('ALL TRIFECTA REFORMS TESTS PASSED!');
 }
 

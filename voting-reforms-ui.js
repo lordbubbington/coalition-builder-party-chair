@@ -388,37 +388,10 @@
                   ${(fed.compulsoryVoting ? 'Repeal Compulsory Voting' : 'Enact Compulsory Voting') + reformCostSuffix}
                 </button>
               </div>
-
-              <div class="vr-proposal-item ${fed.superPacsBanned ? 'enacted' : ''}">
-                <div class="vr-proposal-top">
-                  <b>Super-PAC Ban &amp; Clean Elections</b>
-                  <span class="vr-preview-chip">${fed.superPacsBanned ? 'Super-PACs Banned' : 'Super-PACs Legal'}</span>
-                </div>
-                <div class="vr-proposal-desc">Outlaws unlimited outside Super-PAC expenditures nationwide, shifting campaigns to small-dollar and party committees.</div>
-                <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${fed.superPacsBanned ? 'reenable_super_pacs' : 'ban_super_pacs'}" ${disabledAttr}>
-                  ${(fed.superPacsBanned ? 'Re-Enable Super-PACs' : 'Ban Super-PACs') + reformCostSuffix}
-                </button>
-              </div>
             </div>
           </div>
         </div>
       </section>`;
-  }
-
-  // --------------------------------------------------------------------------
-  // 3. Super-PAC Banned Notice
-  // --------------------------------------------------------------------------
-  function renderSuperPacsBannedNotice(game, safe) {
-    if (!game?.federalReforms?.superPacsBanned) return '';
-    const esc = typeof safe === 'function' ? safe : defaultSafe;
-    return `
-      <div class="vr-superpac-banned-card" data-vr-superpac-banned>
-        <div>
-          <b>Super-PACs Banned Nationwide (Federal Clean Elections Act)</b>
-          <p>${esc('Independent dark-money Super-PAC expenditures are currently prohibited across all federal races. Repeal via Nationwide Trifecta Reforms to restore outside PAC spending.')}</p>
-        </div>
-        <span class="vr-preview-chip">Outside PACs: $0M</span>
-      </div>`;
   }
 
   // --------------------------------------------------------------------------
@@ -476,7 +449,6 @@
     computeTrifectaStatus,
     renderElectoralSystemsVisualMap,
     renderTrifectaReformsPanel,
-    renderSuperPacsBannedNotice,
     bindVotingReformsEvents
   };
 });

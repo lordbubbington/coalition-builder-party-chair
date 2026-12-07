@@ -96,9 +96,9 @@ function createHarness() {
   // 1. Version 1.2.2 checks
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.2', 'package.json version must be 1.2.2');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.2', 'Engine SAVE_KEY must be v1.2.2');
-  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.2', 'PersistenceCore SAVE_KEY must match v1.2.2');
+  assert.strictEqual(pkg.version, '1.2.3', 'package.json version must be 1.2.3');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.3', 'Engine SAVE_KEY must be v1.2.3');
+  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.3', 'PersistenceCore SAVE_KEY must match v1.2.3');
   assert.ok(!html.includes('0.19.6.4'), 'index.html must not contain stale 0.19.6.4 cache tags');
   console.log('  PASS: Version 1.2.2 & SAVE_KEY synced across package.json, index.html, engine.js, persistence-core.js');
 
@@ -109,7 +109,7 @@ function createHarness() {
   assert.strictEqual(Engine.getStartingPoliticalPowerForTier(0), 5);
 
   const gDem = Engine.createGame('people', { seed: 101 });
-  assert.strictEqual(gDem.version, '1.2.2');
+  assert.strictEqual(gDem.version, '1.2.3');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'player'), 500, 'Tier 5 people starts at 500 PP');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'heritage'), 500, 'Tier 5 heritage starts at 500 PP');
   assert.strictEqual(Engine.getPoliticalPower(gDem, 'liberty'), 50, 'Tier 1 liberty starts at 50 PP');
@@ -160,7 +160,7 @@ function createHarness() {
   lsMap.set('partyChairGame.save.v19.3', JSON.stringify(legacySave));
   const migrated = Engine.loadGame();
   assert.ok(migrated, 'Legacy v19.3 save without politicalPower loads cleanly');
-  assert.strictEqual(migrated.version, '1.2.2');
+  assert.strictEqual(migrated.version, '1.2.3');
   assert.strictEqual(Engine.getPoliticalPower(migrated, 'player'), 500, 'Migrated Tier 5 save defaults safely to 500 PP');
   console.log('  PASS: Save/load persistence and older save migration defaults verified');
 

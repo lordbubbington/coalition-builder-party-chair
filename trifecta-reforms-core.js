@@ -178,28 +178,6 @@
       effectsSummary: 'Restores baseline voluntary voter turnout',
     },
     {
-      id: 'ban_super_pacs',
-      category: 'statutory',
-      name: 'Overturn Citizens United: Federal Super-PAC Ban',
-      shortLabel: 'Ban Super-PACs',
-      constitutional: true,
-      reversible: true,
-      repealId: 'repeal_super_pac_ban',
-      summary: 'Prohibits independent-expenditure Super-PACs nationwide, completely disabling Super-PAC demands, fundraising pools, and attack spending.',
-      effectsSummary: 'Completely disables Super-PACs, demands, and dark-money spend',
-    },
-    {
-      id: 'repeal_super_pac_ban',
-      category: 'repeal',
-      name: 'Repeal Federal Super-PAC Ban (Re-Enable Super-PACs)',
-      shortLabel: 'Re-Enable Super-PACs',
-      constitutional: true,
-      reversible: true,
-      reverses: 'ban_super_pacs',
-      summary: 'Lifts the federal prohibition on independent-expenditure Super-PACs and cleanly restores Super-PAC activity on subsequent turns.',
-      effectsSummary: 'Re-enables Super-PACs, pools, demands, and UI panels',
-    },
-    {
       id: 'repeal_sabato_senate_136',
       category: 'repeal',
       name: 'Restore 100-Seat U.S. Senate',
@@ -303,7 +281,6 @@
       publicCongressionalFinancing: false,
       campaignBurnMultiplier: 1.0,
       compulsoryVoting: false,
-      superPacsBanned: false,
       nationalSenators: [],
       apportionedHouseSeats: null,
       senateSeatsByState: null,
@@ -667,12 +644,6 @@
     return isFractional ? round(out / 100, 4) : out;
   }
 
-  function isSuperPacsDisabled(game) {
-    if (game?.federalReforms?.superPacsBanned) return true;
-    if (game?.partySystems?.currentEraId === 'era_26_post_citizens_united') return true;
-    return false;
-  }
-
   // --------------------------------------------------------------------------
   // 9. Strict Nationwide Trifecta Control Gate
   // --------------------------------------------------------------------------
@@ -913,30 +884,6 @@
         reforms.compulsoryVoting = false;
         break;
 
-      case 'ban_super_pacs':
-        reforms.superPacsBanned = true;
-        if (Array.isArray(game.superPacs)) {
-          reforms._pausedSuperPacs = JSON.parse(JSON.stringify(game.superPacs));
-          game.superPacs = game.superPacs.map((pac) => ({
-            ...pac,
-            activeDemand: null,
-            banned: true,
-          }));
-        }
-        break;
-      case 'repeal_super_pac_ban':
-        reforms.superPacsBanned = false;
-        if (Array.isArray(reforms._pausedSuperPacs) && reforms._pausedSuperPacs.length > 0) {
-          game.superPacs = reforms._pausedSuperPacs.map((pac) => ({
-            ...pac,
-            banned: false,
-          }));
-          delete reforms._pausedSuperPacs;
-        } else if (Array.isArray(game.superPacs)) {
-          game.superPacs = game.superPacs.map((pac) => ({ ...pac, banned: false }));
-        }
-        break;
-
       default:
         break;
     }
@@ -1010,7 +957,6 @@
     getHonoraryNationalSenators,
     getRegionalPrimarySchedule,
     applyCompulsoryVotingTurnout,
-    isSuperPacsDisabled,
     isNonpartisanRedistrictingMandated,
     getCampaignBurnMultiplier,
     getPresidentialTermYears,

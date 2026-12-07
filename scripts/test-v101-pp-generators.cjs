@@ -113,7 +113,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   assert.strictEqual(PPIncome.MAX_POLITICAL_POWER, 9999);
 
   let g = Engine.createGame('people', { seed: 7001 });
-  assert.strictEqual(g.version, '1.2.2');
+  assert.strictEqual(g.version, '1.2.3');
   assert.strictEqual(g.ppPurchasesThisCycle, 0);
   assert.ok(g.cycleOpeningRatings && g.cycleOpeningRatings.year === 2028, 'createGame must snapshot cycleOpeningRatings');
   assert.strictEqual(g.pendingMilestonePopups.length, 0, 'createGame major party must not queue Turn-1 milestone popups');
@@ -130,7 +130,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   delete v100Save.ppMilestonesAchieved;
   delete v100Save.pendingMilestonePopups;
   const migrated = Engine.normalizeGame(v100Save);
-  assert.strictEqual(migrated.version, '1.2.2');
+  assert.strictEqual(migrated.version, '1.2.3');
   assert.strictEqual(Engine.getPoliticalPower(migrated, 'player'), 2500, 'normalizeGame must preserve 2500 PP up to 9999');
   assert.strictEqual(migrated.ppPurchasesThisCycle, 0);
   assert.strictEqual(migrated.pendingMilestonePopups.length, 0);
@@ -222,8 +222,10 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
 
 // 5. National Mandate Rally (Campaign) & Grassroots Clout Summit (Off-Cycle)
 {
-  const expectedByTier = [5, 5, 10, 15, 20, 25];
-  expectedByTier.forEach((expectedGain, tier) => {
+  const expectedCampByTier = [5, 5, 10, 25, 50, 100];
+  const expectedOcByTier = [5, 5, 10, 15, 20, 25];
+  expectedOcByTier.forEach((expectedOcGain, tier) => {
+    const expectedCampGain = expectedCampByTier[tier];
     const campGame = Engine.setPoliticalPower({
       year: 2028,
       phase: 'general-campaign',
@@ -237,7 +239,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
     const afterCamp = Engine.takeAction(campGame, 'campaign-national-mandate-rally', {});
     assert.strictEqual(afterCamp.treasury, 10, 'National Mandate Rally costs $0M');
     assert.strictEqual(afterCamp.campaign.monthlyActionsLeft, 2, 'National Mandate Rally consumes 1 action');
-    assert.strictEqual(Engine.getPoliticalPower(afterCamp, 'player'), 10 + expectedGain, `Campaign Tier ${tier} must grant +${expectedGain} PP`);
+    assert.strictEqual(Engine.getPoliticalPower(afterCamp, 'player'), 10 + expectedCampGain, `Campaign Tier ${tier} must grant +${expectedCampGain} PP`);
 
     const ocGame = Engine.setPoliticalPower({
       year: 2028,
@@ -252,10 +254,10 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
     const afterOc = Engine.takeAction(ocGame, 'oc-power-push', {});
     assert.strictEqual(afterOc.treasury, 10, 'Grassroots Clout Summit costs $0M');
     assert.strictEqual(afterOc.offCycle.actionsRemaining, 3, 'Grassroots Clout Summit consumes 1 off-cycle action');
-    assert.strictEqual(Engine.getPoliticalPower(afterOc, 'player'), 10 + expectedGain, `Off-Cycle Tier ${tier} must grant +${expectedGain} PP`);
+    assert.strictEqual(Engine.getPoliticalPower(afterOc, 'player'), 10 + expectedOcGain, `Off-Cycle Tier ${tier} must grant +${expectedOcGain} PP`);
 
     const afterOcAlias = OCI.handleAction(ocGame, 'off-cycle-power-push', {});
-    assert.strictEqual(Engine.getPoliticalPower(afterOcAlias, 'player'), 10 + expectedGain, 'Alias off-cycle-power-push must work identically');
+    assert.strictEqual(Engine.getPoliticalPower(afterOcAlias, 'player'), 10 + expectedOcGain, 'Alias off-cycle-power-push must work identically');
   });
   const ocHtmlCheck = OCI.renderScreen(Engine.setPoliticalPower({
     year: 2028,
@@ -401,9 +403,9 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   assert.strictEqual(upRes.counts.house, 1);
   assert.strictEqual(upRes.counts.senate, 1);
   assert.strictEqual(upRes.counts.governor, 1);
-  assert.strictEqual(upRes.totalPP, 2 * 5 + 6 + 8 + 10);
-  assert.strictEqual(upRes.totalPP, 34);
-  console.log('  PASS [8]: Underdog Upset bonus (Safe/Solid opponent only: +5/+6/+8/+10) verified.');
+  assert.strictEqual(upRes.totalPP, 2 * 10 + 12 + 16 + 20);
+  assert.strictEqual(upRes.totalPP, 68);
+  console.log('  PASS [8]: Underdog Upset bonus (doubled Safe/Solid opponent: +10/+12/+16/+20) verified.');
 }
 
 // 9. Tier-Specific & Out-of-Power Midterm Flip Bonuses
@@ -424,7 +426,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   assert.strictEqual(t0.counts.fieldedRaces, 4);
   assert.strictEqual(t0.totalPP, 4);
 
-  // Tier 2: +15 PP / State Leg chamber won
+  // Tier 2: doubled +30 PP / State Leg chamber won
   const t2 = PPIncome.computeTierSpecificElectionPP({
     year: 2030,
     player: { custom: false, baseTemplateId: 'liberty' },
@@ -433,9 +435,9 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
     stateLegislatures: { NH: ['liberty', 'liberty'], ME: ['liberty', 'people'], NE: ['liberty', 'liberty'] },
   }, 'liberty');
   assert.strictEqual(t2.counts.stateLegChambers, 4); // NH(2) + ME(1) + NE unicameral(1)
-  assert.strictEqual(t2.totalPP, 60);
+  assert.strictEqual(t2.totalPP, 120);
 
-  // Tier 3-4: +20 House, +50 Senate, +50 Gov
+  // Tier 3-4: doubled +40 House, +100 Senate, +100 Gov
   const t3 = PPIncome.computeTierSpecificElectionPP({
     year: 2030,
     player: { custom: false, baseTemplateId: 'green' },
@@ -451,10 +453,10 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
       governors: [{ stateId: 'ME', winner: 'green' }],
     },
   }, 'green');
-  assert.strictEqual(t3.totalPP, 2 * 20 + 50 + 50);
-  assert.strictEqual(t3.totalPP, 140);
+  assert.strictEqual(t3.totalPP, 2 * 40 + 100 + 100);
+  assert.strictEqual(t3.totalPP, 280);
 
-  // Tier 5 Out-of-Power Midterm (2030, governingParty='heritage', pid='people')
+  // Tier 5 Out-of-Power Midterm (2030, governingParty='heritage', pid='people') — doubled flip bonuses
   const t5OutMid = PPIncome.computeTierSpecificElectionPP({
     year: 2030,
     governingParty: 'heritage',
@@ -485,8 +487,8 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
   assert.strictEqual(t5OutMid.counts.midtermHouseFlips, 2);
   assert.strictEqual(t5OutMid.counts.midtermSenateFlips, 2);
   assert.strictEqual(t5OutMid.counts.midtermGovFlips, 1);
-  assert.strictEqual(t5OutMid.totalPP, 3 * 1 + 2 * 2 + 2 * 3 + 1 * 5);
-  assert.strictEqual(t5OutMid.totalPP, 18);
+  assert.strictEqual(t5OutMid.totalPP, 3 * 2 + 2 * 4 + 2 * 6 + 1 * 10);
+  assert.strictEqual(t5OutMid.totalPP, 36);
 
   // Tier 5 IN-power during Midterm -> 0 bonus; Presidential year -> 0 bonus
   const t5InPower = PPIncome.computeTierSpecificElectionPP({
@@ -528,35 +530,35 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
     assert.strictEqual(spec.yield, yld, `Tier ${tier} outreach voter yield must be ${yld}`);
   });
 
-  // Verify live action works at $0 treasury, spends 2*tier PP, and respects 100,000 per-state per-cycle limit
+  // Verify live action works at $0 treasury, spends 2*tier PP, and respects EV-scaled 10,000 * EV (PA = 190,000) state/cycle limit
   let gReg = Engine.createGame('people', { seed: 7009 });
-  gReg = Engine.setPoliticalPower({ ...gReg, treasury: 0 }, 200, 'player');
+  gReg = Engine.setPoliticalPower({ ...gReg, treasury: 0 }, 300, 'player');
   const paBefore = gReg.voterModel.states.find((s) => (s.stateId || s.id) === 'PA').affiliations.people;
   gReg = Engine.takeAction(gReg, 'voter-registration-drive', { stateId: 'PA' });
   const paAfter1 = gReg.voterModel.states.find((s) => (s.stateId || s.id) === 'PA').affiliations.people;
   assert.strictEqual(gReg.treasury, 0, 'Outreach drive succeeds with $0 treasury and keeps treasury at $0');
-  assert.strictEqual(Engine.getPoliticalPower(gReg, 'player'), 190, 'Tier 5 outreach deducts 10 PP');
+  assert.strictEqual(Engine.getPoliticalPower(gReg, 'player'), 290, 'Tier 5 outreach deducts 10 PP');
   assert.strictEqual(paAfter1 - paBefore, 10000, 'Tier 5 outreach adds 10,000 voters in PA');
   assert.strictEqual(gReg.stateOutreachVotersThisCycle.PA, 10000);
 
-  // Reach 100,000 limit in PA (9 more runs = +90,000 -> 100,000; 11th run blocked without charging PP)
-  for (let i = 0; i < 9; i++) {
+  // Reach 190,000 limit in PA (EV=19 * 10,000; 18 more runs = +180,000 -> 190,000; 20th run blocked without charging PP)
+  for (let i = 0; i < 18; i++) {
     gReg = Engine.takeAction(gReg, 'voter-registration-drive', { stateId: 'PA' });
   }
-  assert.strictEqual(gReg.stateOutreachVotersThisCycle.PA, 100000);
+  assert.strictEqual(gReg.stateOutreachVotersThisCycle.PA, 190000);
   const ppAtCap = Engine.getPoliticalPower(gReg, 'player');
-  assert.strictEqual(ppAtCap, 100);
+  assert.strictEqual(ppAtCap, 110);
   const paAtCap = gReg.voterModel.states.find((s) => (s.stateId || s.id) === 'PA').affiliations.people;
 
   const blocked = Engine.takeAction(gReg, 'voter-registration-drive', { stateId: 'PA' });
-  assert.strictEqual(Engine.getPoliticalPower(blocked, 'player'), 100, 'Blocked at 100k state limit must not deduct PP');
+  assert.strictEqual(Engine.getPoliticalPower(blocked, 'player'), 110, 'Blocked at 190k EV-scaled limit must not deduct PP');
   assert.strictEqual(blocked.voterModel.states.find((s) => (s.stateId || s.id) === 'PA').affiliations.people, paAtCap, 'Blocked drive must add 0 voters');
-  assert.ok(/100,000/.test(blocked.lastNote), 'Blocked drive explains 100,000 state cycle cap');
+  assert.ok(/190,000/.test(blocked.lastNote), 'Blocked drive explains 190,000 EV-scaled state cycle cap');
 
   // Another state (OH) still works independently in the same cycle
   const gOh = Engine.takeAction(blocked, 'voter-registration-drive', { stateId: 'OH' });
   assert.strictEqual(gOh.stateOutreachVotersThisCycle.OH, 10000);
-  assert.strictEqual(Engine.getPoliticalPower(gOh, 'player'), 90);
+  assert.strictEqual(Engine.getPoliticalPower(gOh, 'player'), 100);
 
   // Next cycle resets stateOutreachVotersThisCycle
   const nextCyc = Engine.startNextCycle({
@@ -565,7 +567,7 @@ const { Engine, PPIncome, CO, OCI, SaveMig } = createHarness();
     lastElection: { year: 2028, type: 'presidential', nationalVote: { people: 50, heritage: 49, liberty: 1 } },
   });
   assert.strictEqual(Object.keys(nextCyc.stateOutreachVotersThisCycle || {}).length, 0, 'startNextCycle resets per-state outreach limits');
-  console.log('  PASS [10]: v1.0.2 Statewide Voter Outreach ($0M, 2*tier PP, 250-10K yields, 100k state/cycle cap) verified.');
+  console.log('  PASS [10]: Statewide Voter Outreach ($0M, 2*tier PP, 250-10K yields, 10k*EV state/cycle cap) verified.');
 }
 
 console.log('ALL v1.0.2 POLITICAL POWER & OUTREACH TESTS PASSED!');

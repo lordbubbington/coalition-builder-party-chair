@@ -3206,6 +3206,31 @@
       }
     });
 
+    const govStates = Array.isArray(game?.activeGubernatorialStates) ? game.activeGubernatorialStates : [];
+    govStates.forEach((govEntry, idx) => {
+      const stId = typeof govEntry === 'string' ? govEntry : (govEntry?.stateId || govEntry?.state || govEntry?.id);
+      if (!stId) return;
+      const stObj = (chair.STATES || []).find((s) => s.id === stId);
+      const leanAbs = Math.abs(Number(stObj?.leanPercent ?? (stObj?.lean || 0) * 100));
+      const threshold = leanAbs >= 10 ? 0.58 : 0.38;
+      const roll = fnvHash(`era5-ind-gov:${seed}:${year}:${stId}:${idx}`);
+      if (roll < threshold) {
+        const name = names[Math.floor(fnvHash(`era5-gov-name:${stId}:${year}`) * names.length) % names.length];
+        const arch = archetypes[Math.floor(fnvHash(`era5-gov-arch:${stId}:${year}`) * archetypes.length) % archetypes.length];
+        const openingShare = round(14 + fnvHash(`era5-gov-share:${stId}:${year}`) * 22, 1);
+        result[`governor:${stId}`] = {
+          raceId: `governor:${stId}`,
+          kind: 'governor',
+          stateId: stId,
+          name,
+          archetypeId: arch.id,
+          archetypeLabel: arch.label,
+          projectedShare: openingShare,
+          safeDistrictTarget: leanAbs >= 10,
+        };
+      }
+    });
+
     return result;
   }
 
@@ -3682,35 +3707,6 @@
             if (vm.affiliations.thirdParty.byParty) vm.affiliations.thirdParty.byParty.green = totGrn;
           }
         }
-
-        // Rebalance Super PAC pools so Clean-Tech out-funds Fossil 2:1 immediately
-        if (Array.isArray(game.superPacs) && game.superPacs.length) {
-          const psd = getPSData();
-          const cleanIds = new Set(psd?.CLEAN_TECH_PAC_IDS || ['green-future-action']);
-          const fossilIds = new Set(psd?.FOSSIL_PAC_IDS || ['energy-independence-pac']);
-          game.superPacs = game.superPacs.map((pac) => {
-            if (cleanIds.has(pac.id)) {
-              return { ...pac, pool: clamp(round((pac.pool || 15) * 1.6, 1), 10, 60), weeklyIncome: round((pac.weeklyIncome || 1.6) * 2.0, 2) };
-            }
-            if (fossilIds.has(pac.id)) {
-              return { ...pac, pool: Math.max(2, round((pac.pool || 14) * 0.8, 1)), weeklyIncome: round((pac.weeklyIncome || 1.5) * 1.0, 2) };
-            }
-            return pac;
-          });
-        }
-      },
-      getSuperPacFundingMultiplier(game, pac) {
-        if (!pac) return 1.0;
-        const psd = getPSData();
-        const cleanIds = new Set(psd?.CLEAN_TECH_PAC_IDS || ['green-future-action']);
-        const fossilIds = new Set(psd?.FOSSIL_PAC_IDS || ['energy-independence-pac']);
-        if (cleanIds.has(pac.id) || (pac.axis === 'climate' && Array.isArray(pac.idealRange) && pac.idealRange[0] <= 3)) {
-          return 2.0; // 2:1 clean-tech advantage
-        }
-        if (fossilIds.has(pac.id) || (pac.axis === 'climate' && Array.isArray(pac.idealRange) && pac.idealRange[0] >= 7)) {
-          return 1.0;
-        }
-        return 1.0;
       },
     });
 
@@ -3879,9 +3875,7 @@
     registerEraPlugin({
       id: 'era_26_post_citizens_united',
       onEraEnter(game) {
-        const es = ensureEraState(game);
-        es.superPacsOutlawed = true;
-        game.superPacs = []; // Dissolve all Super PACs nationwide
+        ensureEraState(game);
         game.partySystems.postCitizensUnited = {
           active: true,
           pacsDissolved: true,
@@ -3889,10 +3883,7 @@
           publicMatchBonus: 0.25,
         };
       },
-      onCycleStart(game) {
-        // Keep Super PACs dissolved while Era #26 is active
-        game.superPacs = [];
-      },
+      onCycleStart() {},
       getFundraisingModifier(game, source, ctx = {}) {
         if (source === 'high-dollar' || source === 'joint-fundraising') return 0.25; // High-dollar yields cut by 75%
         if (source === 'small-dollar') {
@@ -5343,10 +5334,6 @@
     return Number(dispatchEraHook(game, 'getVolunteerDriveMultiplier', ctx) ?? 1.0);
   }
 
-  function getSuperPacFundingMultiplier(game, pac) {
-    return Number(dispatchEraHook(game, 'getSuperPacFundingMultiplier', pac) ?? 1.0);
-  }
-
   function getChapterCostModifier(game, partyId = null) {
     const pid = partyId || resolvePlayerPartyKey(game);
     return Number(dispatchEraHook(game, 'getChapterCostModifier', pid) ?? 1.0);
@@ -5392,11 +5379,6 @@
     const map = game?.partySystems?.eraState?.independentDownballotRaces || {};
     if (raceId) return map[raceId] || null;
     return map;
-  }
-
-  function isSuperPacOutlawed(game) {
-    const eraId = game?.partySystems?.currentEraId;
-    return eraId === 'era_26_post_citizens_united' || Boolean(game?.partySystems?.postCitizensUnited?.pacsDissolved && eraId === 'era_26_post_citizens_united');
   }
 
   function getActiveEraAdvisory(game) {
@@ -6656,12 +6638,11 @@
     getIndependentDefectionBonus,
     getCandidateMarginModifier,
     getVolunteerDriveMultiplier,
-    getSuperPacFundingMultiplier,
     getBillSignoffRequirement,
     getPillarWeightModifiers,
     getIssueSalienceModifiers,
+    generateDownballotIndependents,
     getDownballotIndependentField,
-    isSuperPacOutlawed,
     getActiveEraAdvisory,
     // Phase 3 Party-Spawning, Switching, Merger & Group E Helpers
     reconcileVoterModelTotals,

@@ -185,6 +185,16 @@
         if (updatedGame.factionStandings) updatedGame.factionStandings[f.id] = recoveredH;
       }
 
+      if (f.frictionIndex > 0 && curH > 0) {
+        const frictionHapDrain = f.frictionIndex >= 60 ? -8 : (f.frictionIndex >= 35 ? -4 : (f.frictionIndex >= 15 ? -2 : 0));
+        if (frictionHapDrain < 0) {
+          const nextDrainedH = clamp(round(curH + frictionHapDrain, 1), 0, 100);
+          f.happiness = nextDrainedH;
+          if (updatedGame.factionHappiness) updatedGame.factionHappiness[f.id] = nextDrainedH;
+          if (updatedGame.factionStandings) updatedGame.factionStandings[f.id] = nextDrainedH;
+        }
+      }
+
       if (f.ultimatumTurnsRemaining !== null && f.ultimatumTurnsRemaining !== undefined) {
         if (curH >= 60) {
           f.ultimatumTurnsRemaining = null;
@@ -199,6 +209,9 @@
             };
             updatedGame.factionBoltThreats = (updatedGame.factionBoltThreats || []).filter((t) => t.factionId !== f.id);
           }
+          if (Array.isArray(updatedGame.pendingFactionUltimatums)) {
+            updatedGame.pendingFactionUltimatums = updatedGame.pendingFactionUltimatums.filter((u) => u.factionId !== f.id);
+          }
           const note = `Ultimatum averted with ${f.name}: Happiness restored to ${curH}/100, Friction Index lowered to ${f.frictionIndex}.`;
           updatedGame.yearLog = [...(updatedGame.yearLog || []), { year: updatedGame.year, turn: (updatedGame.chairTurn || 0) + 1, action: note }].slice(-80);
         } else {
@@ -210,24 +223,50 @@
               continue;
             }
           }
-          f.ultimatumTurnsRemaining -= 1;
-          if (f.isPuristBoltThreat && updatedGame.identityCrisis) {
-            updatedGame.identityCrisis = {
-              ...updatedGame.identityCrisis,
-              puristRevoltTurnsRemaining: Math.max(0, f.ultimatumTurnsRemaining),
-            };
-          }
-          if (f.ultimatumTurnsRemaining <= 0) {
-            updatedGame = boltFactionFn ? boltFactionFn(updatedGame, f.id) : boltFaction(updatedGame, f.id, deps);
+          if (isPlayerFaction) {
+            updatedGame.pendingFactionUltimatums = Array.isArray(updatedGame.pendingFactionUltimatums) ? [...updatedGame.pendingFactionUltimatums] : [];
+            if (!updatedGame.pendingFactionUltimatums.some((u) => u && u.factionId === f.id)) {
+              updatedGame.pendingFactionUltimatums.push({
+                id: `ult_${updatedGame.year || 2028}_${f.id}`,
+                factionId: f.id,
+                factionName: f.name,
+                partyId: f.partyId,
+                frictionIndex: f.frictionIndex,
+                happiness: curH,
+                year: updatedGame.year || 2028,
+                costM: 2.0,
+                demandSummary: `The ${f.name} refuses to remain silent after severe coalition friction (${f.frictionIndex}/100). Accept their demands ($2.0M & coalition concessions) or reject them to watch them bolt immediately as a free agent.`,
+              });
+            }
+          } else {
+            f.ultimatumTurnsRemaining -= 1;
+            if (f.ultimatumTurnsRemaining <= 0) {
+              updatedGame = boltFactionFn ? boltFactionFn(updatedGame, f.id) : boltFaction(updatedGame, f.id, deps);
+            }
           }
         }
       } else if (f.frictionIndex >= 75) {
-        f.ultimatumTurnsRemaining = 2;
-        const note = isPlayerFaction
-          ? `CRISIS: The ${f.name} has issued an official ULTIMATUM! Address core grievances within 2 turns or the faction will formally withdraw from the party.`
-          : `NATIONAL CRISIS: The ${f.name} has issued a secession ULTIMATUM to its parent party (${f.partyId})!`;
-        updatedGame.yearLog = [...(updatedGame.yearLog || []), { year: updatedGame.year, turn: (updatedGame.chairTurn || 0) + 1, action: note }].slice(-80);
-        if (isPlayerFaction) updatedGame.lastNote = note;
+        if (isPlayerFaction) {
+          f.ultimatumTurnsRemaining = null;
+          updatedGame.pendingFactionUltimatums = Array.isArray(updatedGame.pendingFactionUltimatums) ? [...updatedGame.pendingFactionUltimatums] : [];
+          if (!updatedGame.pendingFactionUltimatums.some((u) => u && u.factionId === f.id)) {
+            updatedGame.pendingFactionUltimatums.push({
+              id: `ult_${updatedGame.year || 2028}_${f.id}`,
+              factionId: f.id,
+              factionName: f.name,
+              partyId: f.partyId,
+              frictionIndex: f.frictionIndex,
+              happiness: curH,
+              year: updatedGame.year || 2028,
+              costM: 2.0,
+              demandSummary: `The ${f.name} has reached critical friction (${f.frictionIndex}/100) and demands immediate coalition concessions, or it will depart immediately as an unaffiliated free agent.`,
+            });
+          }
+        } else {
+          f.ultimatumTurnsRemaining = 2;
+          const note = `NATIONAL CRISIS: The ${f.name} has issued a secession ULTIMATUM to its parent party (${f.partyId})!`;
+          updatedGame.yearLog = [...(updatedGame.yearLog || []), { year: updatedGame.year, turn: (updatedGame.chairTurn || 0) + 1, action: note }].slice(-80);
+        }
       }
     }
 
@@ -753,10 +792,10 @@
       let delta = 2;
       if (dist > 4.0) {
         impact = 'hostile';
-        delta = -round(clamp(round(12 + (dist - 4.0) * 2), 12, 18) * bigTentDragFactor, 1);
+        delta = -round(clamp(round(24 + (dist - 4.0) * 4), 24, 36) * bigTentDragFactor, 1);
       } else if (dist >= 2.5) {
         impact = 'strain';
-        delta = -round(4 * bigTentDragFactor, 1);
+        delta = -round(8 * bigTentDragFactor, 1);
       }
       // [v0.18.4 FACTION-ERA-FIXES] Non-leading anchor cohabitation relief & accord cooldown immunity
       const _basePreview = { factionId: ef.id, factionName: ef.name, distance: round(dist, 2), impact, happinessDelta: delta };

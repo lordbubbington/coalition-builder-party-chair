@@ -141,15 +141,14 @@ function runAllTests() {
   const libIncome = PPIncome.computeCycleIncomeForParty(thirdPartyGame, 'liberty');
   assert.strictEqual(libIncome.isThirdParty, true);
   assert.strictEqual(libIncome.thirdParty.counts.stateHouseReps, 21);
-  assert.strictEqual(libIncome.thirdParty.ppBySource.stateHouseReps, 10, 'State House reps PP must cap at 10');
   assert.strictEqual(libIncome.thirdParty.counts.stateSenateReps, 5);
-  assert.strictEqual(libIncome.thirdParty.ppBySource.stateSenateReps, 5, '5 State Senate reps should grant +5 PP');
+  assert.strictEqual(libIncome.thirdParty.ppBySource.stateLegSeats, 2, '26 combined state legislative seats grant floor(26/10) = +2 PP');
   assert.strictEqual(libIncome.thirdParty.counts.minorStatewideOfficials, 12);
   assert.strictEqual(libIncome.thirdParty.ppBySource.minorStatewideOfficials, 10, 'Minor statewide officials PP must cap at 10');
-  assert.strictEqual(libIncome.tierPerformance.ppBySource.tier1StateLegSeats, 26, 'Tier 1 earns +1 PP per State Leg seat won (21+5)');
-  assert.strictEqual(libIncome.totalPP, 51, `Expected 51 PP (25 3rd-party + 26 Tier 1 seats) for Libertarian, got ${libIncome.totalPP}`);
+  assert.strictEqual(libIncome.tierPerformance.ppBySource.tier1StateLegSeats, 0, 'No unscaled +1/seat double-count for 3rd parties');
+  assert.strictEqual(libIncome.totalPP, 12, `Expected 12 PP (2 state leg + 10 minor statewide) for Libertarian, got ${libIncome.totalPP}`);
 
-  // Also test custom third party under caps
+  // Also test custom third party below 10 state legislative seats
   const customSmallGame = {
     year: 2030,
     governingParty: 'people',
@@ -160,9 +159,9 @@ function runAllTests() {
     statewideOffices: { 'PA-aud': 'player' },
   };
   const custIncome = PPIncome.computeCycleIncomeForParty(customSmallGame, 'player');
-  assert.strictEqual(custIncome.totalPP, 4 + 2 + 1, 'Custom party below caps should get 4+2+1 = 7 PP');
+  assert.strictEqual(custIncome.totalPP, 1, 'Custom party with 6 state leg seats (floor 6/10 = 0) and 1 statewide official gets 1 PP');
 
-  console.log('PASS [Test 2] 3rd-party between-cycle income & strict per-category cap of 10 verified.');
+  console.log('PASS [Test 2] 3rd-party between-cycle income (+1 PP / 10 state leg seats, statewide cap 10) verified.');
 
   // --------------------------------------------------------------------------
   // TEST 3: State Chapter Income (+1 PP open/build, +10 PP instead on max level)
