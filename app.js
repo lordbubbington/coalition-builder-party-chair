@@ -71,6 +71,7 @@ let stateBillEligibleOnly = false;
 let roleCategoryFilter = 'all';
 let campaignTriageFilter = 'all';
 let campaignTriageSearch = '';
+let campaignTriageWithinPct = '';
 let campaignTriageSortCol = null;
 let campaignTriageSortDir = 'asc';
 let deploymentModalOpen = false;
@@ -808,12 +809,14 @@ function getStatePollingBreakdown(stateObj, districtObj = null, raceId = null) {
   }
 
   // Apply Candidate Budget Triage funding lift & race-specific ad modifiers to live race polling breakdown
+  // Note: state-leg races already apply getStateLegSlateFundingLift inside computeStateLegislatureVoteShares
+  const isStateLegRaceId = Boolean(raceId && (String(raceId).startsWith('state-leg:') || String(raceId).startsWith('stateLeg:')));
   if (raceId && fullState) {
     const eng = window.PartyChairEngine;
     const funding = game?.candidateFunding?.[raceId];
     const adLift = Number(game?.campaign?.raceAdModifiers?.[raceId] || 0);
     let fundLift = 0;
-    if (funding && (Number(funding.allocated || 0) > 0 || funding.pulled || funding.unhappy)) {
+    if (!isStateLegRaceId && funding && (Number(funding.allocated || 0) > 0 || funding.pulled || funding.unhappy)) {
       const raceVoters = eng?.getRaceVoterCount ? eng.getRaceVoterCount(game, raceId) : 1000000;
       const rawLift = eng?.computeFundingPollingLift ? eng.computeFundingPollingLift(funding.allocated || 0, raceVoters) : Number(funding.pollingLift || 0);
       fundLift = rawLift - (funding.pulled ? 1.5 : 0) - (funding.unhappy ? 1.0 : 0);
@@ -872,7 +875,7 @@ function getStatePollingBreakdown(stateObj, districtObj = null, raceId = null) {
   // [v0.18.4 MINOR-PARTY-FIXES] Always include the player's own party in race polling breakdowns even below 0.5%
   const visible = sorted.filter((r, idx) => idx < 2 || r.id === 'player' || r.share >= 0.5);
   const summaryText = visible.map((r) => `${r.shortName}: ${r.share.toFixed(1)}%`).join(' · ');
-  return { sorted, leader, runnerUp, margin, summaryText };
+  return { sorted, rows: sorted, leader, runnerUp, margin, summaryText };
 }
 
 const TUTORIAL_STORAGE_KEY = 'partyChairGame.tutorial.v07';
@@ -3718,8 +3721,8 @@ function step4WorkMarkup() {
           const regTier = getPlayerTierInfo(game).tier;
           const regSpec = window.PartyChairEngine?.getRegistrationTierSpec
             ? window.PartyChairEngine.getRegistrationTierSpec(regTier)
-            : { cost: 0, ppCost: regTier * 2, yield: [250, 1000, 2500, 5000, 7500, 10000][regTier] ?? 250 };
-          const regPpCost = Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : (regTier * 2);
+            : { cost: 0, ppCost: Math.max(1, regTier * 2), yield: [250, 1000, 2500, 5000, 7500, 10000][regTier] ?? 250 };
+          const regPpCost = Math.max(1, Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : Math.max(1, regTier * 2));
           const regStateId = getSelectedActionState('reg-state', mapState);
           const regUsedInState = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[regStateId] || 0)));
           const getCap = (sid) => (window.PartyChairEngine?.getMaxStateOutreachVotersPerCycle
@@ -4423,19 +4426,19 @@ function forecastersMarkup() {
     <section class="panel section-panel">
       <div class="section-heading">
         <div>
-          <div class="eyebrow">Satirical Forecasters · Consensus Engine</div>
+          <div class="eyebrow">Satirical Forecasters · Nick Bronze Forecast Engine</div>
           <h2>Pundit Forecaster Multi-Chamber Projections</h2>
         </div>
       </div>
 
       <div class="v08-forecasters-grid" style="grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:12px">
-        <!-- Consensus 13-Tier Card -->
+        <!-- Nick Bronze Forecast 13-Tier Card -->
         <article class="v08-forecaster-card" style="border-color:var(--gold);background:linear-gradient(135deg, #182838, #131e2b)">
           <div style="display:flex;justify-content:space-between;align-items:flex-start">
-            <span class="eyebrow" style="color:var(--gold)">Blended Consensus</span>
+            <span class="eyebrow" style="color:var(--gold)">Blended Model · 40% Polling</span>
             <button type="button" class="button button-small button-gold" data-jump-forecaster-map="consensus" style="padding:2px 8px;font-size:11px">Inspect Map →</button>
           </div>
-          <h3 style="color:var(--gold)">Consensus Forecast</h3>
+          <h3 style="color:var(--gold)">Nick Bronze Forecast</h3>
           <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">“Synthesizing Cooked, Sallow, and Upside Elections into fine-grained continuous tiers.”</p>
           ${isPresYear ? `
             <div style="font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;font-size:12px;color:var(--gold);margin-bottom:8px">
@@ -4553,7 +4556,7 @@ function forecastersMarkup() {
         const activeOutletName = isPollingSource
           ? 'Polling Average (Live Simulation)'
           : forecasterMapSource === 'consensus'
-            ? 'Consensus Forecast'
+            ? 'Nick Bronze Forecast'
             : (outlets[forecasterMapSource] || forecasterMapSource);
 
         let forecastScoreboard = '';
@@ -4592,7 +4595,7 @@ function forecastersMarkup() {
             senateList.forEach((r) => {
               const st = STATES.find((s) => s.id === (r.stateId || r.state));
               if (!st) return;
-              const bd = getStatePollingBreakdown(st);
+              const bd = getStatePollingBreakdown(st, null, `senate:${st.id}`);
               if (bd.margin < 3.0) close += 1;
               else if (bd.leader.canonicalId === 'people') dLead += 1;
               else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -4613,13 +4616,21 @@ function forecastersMarkup() {
             });
             chamberMetric = `<b>Governors Polling:</b> Dem ${dLead} · Close ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
           } else if (effectiveForecastChamber === 'house') {
-            chamberHeadline = `U.S. House District Polling Average (435 Districts)`;
-            const distCatalog = window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
+            const activeHousePollDists = (game?.currentHouseMap?.modelDistricts?.length
+              ? game.currentHouseMap.modelDistricts
+              : (game?.currentHouseMap?.districts?.length ? game.currentHouseMap.districts : null))
+              || (game?.activeHouseMapKey && (game[game.activeHouseMapKey]?.modelDistricts?.length || game[game.activeHouseMapKey]?.districts?.length)
+                ? (game[game.activeHouseMapKey].modelDistricts || game[game.activeHouseMapKey].districts)
+                : null)
+              || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS
+              || [];
+            chamberHeadline = `U.S. House District Polling Average (${activeHousePollDists.length} Districts)`;
             let dLead = 0, rLead = 0, close = 0, oLead = 0;
-            distCatalog.forEach((d) => {
-              const st = STATES.find((s) => s.id === d.stateId);
+            activeHousePollDists.forEach((d) => {
+              const stId = d.stateId || String(d.id || '').split('-')[0];
+              const st = STATES.find((s) => s.id === stId);
               if (!st) return;
-              const bd = getStatePollingBreakdown(st, d);
+              const bd = getStatePollingBreakdown(st, d, `house:${d.id}`);
               if (bd.margin < 3.0) close += 1;
               else if (bd.leader.canonicalId === 'people') dLead += 1;
               else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -4627,11 +4638,12 @@ function forecastersMarkup() {
             });
             chamberMetric = `<b>House Polling:</b> Dem ${dLead} · Close ${close} · Rep ${rLead}${oLead ? ` · 3rd Party ${oLead}` : ''}`;
           } else {
+            const legChamberPoll = effectiveForecastChamber === 'stateSenate' ? 'upper' : 'lower';
             chamberHeadline = `50-State Legislature Polling Average (${game?.year || 2028})`;
             let dLead = 0, rLead = 0, close = 0, oLead = 0;
             STATES.forEach((s) => {
-              if (s.id === 'NE') return;
-              const bd = getStatePollingBreakdown(s);
+              if (s.id === 'NE' || s.id === 'DC') return;
+              const bd = getStatePollingBreakdown(s, null, `state-leg:${s.id}:${legChamberPoll}`);
               if (bd.margin < 3.0) close += 1;
               else if (bd.leader.canonicalId === 'people') dLead += 1;
               else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -4888,7 +4900,7 @@ function forecastersMarkup() {
             ${isStateLegDropdownChamber ? '' : `<div class="map-subtabs v08-pundit-selector-bar" style="margin-bottom:12px" aria-label="Forecaster Projection Model Switcher">
               <span style="font-size:12px;font-weight:700;color:var(--gold);display:flex;align-items:center;padding:0 6px">Projection Model:</span>
               <button type="button" data-forecaster-source="consensus" class="${forecasterMapSource === 'consensus' ? 'selected' : ''}">
-                Consensus Forecast
+                Nick Bronze Forecast
               </button>
               <button type="button" data-forecaster-source="cooked" class="${forecasterMapSource === 'cooked' ? 'selected' : ''}">
                 The Cooked Report
@@ -4914,7 +4926,7 @@ function forecastersMarkup() {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:20px 0 10px">
         <div>
           <b style="font-size:16px;font-family:'Spectral',Georgia,serif">Battleground Race Ratings Comparison · U.S. Senate Projection (Class ${activeSenateRoman})</b>
-          <span style="display:block;font-size:12px;color:var(--muted)">Individual forecasters provide discrete ratings; Consensus blends them into fine-grained continuous tiers.</span>
+          <span style="display:block;font-size:12px;color:var(--muted)">Individual forecasters provide discrete ratings; Nick Bronze Forecast blends them with ~40% polling average into continuous tiers.</span>
         </div>
         <div class="v07-filter-tabs">
           <button type="button" data-forecaster-filter="all" class="${forecasterRaceFilter === 'all' ? 'selected' : ''}">All</button>
@@ -4934,7 +4946,7 @@ function forecastersMarkup() {
               <th>The Cooked Report</th>
               <th>Sallow's Magic 8-Ball</th>
               <th>Upside Elections</th>
-              <th>Consensus</th>
+              <th>Nick Bronze Forecast</th>
             </tr>
           </thead>
           <tbody>
@@ -5756,7 +5768,7 @@ function campaignPollingMapMarkup() {
   } else if (effectiveTab === 'stateLeg') {
     let dLead = 0, rLead = 0, close = 0, oLead = 0;
     STATES.filter((s) => s.id !== 'DC' && s.id !== 'NE').forEach((st) => {
-      const bd = getStatePollingBreakdown(st, null, `state-leg:${st.id}`);
+      const bd = getStatePollingBreakdown(st, null, `state-leg:${st.id}:lower`);
       if (bd.margin < 3.0) close += 1;
       else if (bd.leader.canonicalId === 'people') dLead += 1;
       else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -5954,25 +5966,44 @@ function campaignDashboardMarkup() {
   const isOctoberSurpriseWeek = week === 4 || (currentEvent?.isOctoberSurprise && !c.octoberSurpriseResolved);
 
   // [v0.18.5] Annotate estimated margin so Close Races (<=10 pts) have dedicated sub-menus
-  // [v1.2.0] Compute player Margin Distance matching State House/Senate projection tables
+  // [v1.2.4] Align Candidate Budget Triage Margin Distance directly to live polling map data (all parties, custom House maps, & State Leg slates)
   const estFn = window.PartyChairEngine?.estimateRaceMarginInternal;
   const pIdTriage = playerIdentity();
   const isCustomTriage = Boolean(game?.player?.custom);
   const pSignTriage = (!isCustomTriage && pIdTriage === 'heritage') ? -1 : 1;
+  const triageHouseMap = (game?.currentHouseMap?.modelDistricts?.length
+    ? game.currentHouseMap.modelDistricts
+    : (game?.currentHouseMap?.districts?.length ? game.currentHouseMap.districts : null))
+    || (game?.activeHouseMapKey && (game[game.activeHouseMapKey]?.modelDistricts?.length || game[game.activeHouseMapKey]?.districts?.length)
+      ? (game[game.activeHouseMapKey].modelDistricts || game[game.activeHouseMapKey].districts)
+      : null)
+    || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS
+    || [];
+  const triageHouseById = new Map();
+  triageHouseMap.forEach((d) => {
+    if (!d) return;
+    if (d.id) {
+      triageHouseById.set(d.id, d);
+      triageHouseById.set(String(d.id).replace(/-0(\d)$/, '-$1'), d);
+      triageHouseById.set(String(d.id).replace(/-(\d)$/, '-0$1'), d);
+    }
+    if (d.label) triageHouseById.set(d.label, d);
+  });
   const enrichedFunding = fundingEntries.map((entry) => {
     const rk = String(entry?.raceKey || '');
     const parts = rk.split(':');
     const rkKind = parts[0];
-    const stId = (parts[1] || 'PA').split('-')[0];
+    const stId = entry?.stateId || (parts[1] || 'PA').split('-')[0];
     let signedMargin = null;
-    if (['house', 'senate', 'governor'].includes(rkKind)) {
+    if (['house', 'senate', 'governor', 'presidential', 'state-leg', 'stateLeg'].includes(rkKind)) {
       const stObj = STATES.find((s) => s.id === stId);
-      const dMeta = rkKind === 'house'
-        ? (window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || []).find((d) => d.id === parts[1] || d.label === parts[1])
-        : null;
+      const dMeta = rkKind === 'house' ? (triageHouseById.get(parts[1]) || null) : null;
       if (stObj) {
-        const bd = getStatePollingBreakdown(stObj, dMeta, rk);
-        const rows = Array.isArray(bd?.rows) ? bd.rows : [];
+        const lookupRaceKey = (rkKind === 'state-leg' || rkKind === 'stateLeg')
+          ? `state-leg:${stId}:${parts[2] || (entry?.chamber === 'upper' ? 'upper' : 'lower')}`
+          : rk;
+        const bd = getStatePollingBreakdown(stObj, dMeta, lookupRaceKey);
+        const rows = Array.isArray(bd?.sorted) ? bd.sorted : (Array.isArray(bd?.rows) ? bd.rows : []);
         const pRow = rows.find((r) => (isCustomTriage ? r.id === 'player' : (r.canonicalId === pIdTriage || r.id === pIdTriage)));
         if (pRow && rows.length >= 2) {
           const sortedRows = [...rows].sort((a, b) => Number(b.share || 0) - Number(a.share || 0));
@@ -5987,7 +6018,7 @@ function campaignDashboardMarkup() {
       }
     }
     if (signedMargin === null) {
-      const rawEst = estFn ? Number(estFn(game, rk.startsWith('state-leg:') ? `stateLeg:${stId}` : rk) || 0) : 0;
+      const rawEst = estFn ? Number(estFn(game, (rkKind === 'state-leg' || rkKind === 'stateLeg') ? `stateLeg:${stId}` : rk) || 0) : 0;
       signedMargin = Number((rawEst * pSignTriage).toFixed(1));
     }
     const m = Math.abs(signedMargin);
@@ -6004,6 +6035,9 @@ function campaignDashboardMarkup() {
   const closeHouseEntries = enrichedFunding.filter((f) => f.kind === 'House' && f.isClose);
   const closeSenateEntries = enrichedFunding.filter((f) => f.kind === 'Senate' && f.isClose);
   const closeGovEntries = enrichedFunding.filter((f) => f.kind === 'Governor' && f.isClose);
+  const triageWithinRaw = String(campaignTriageWithinPct ?? '').trim();
+  const triageWithinNum = triageWithinRaw === '' ? NaN : Number(triageWithinRaw);
+  const hasTriageWithinFilter = triageWithinRaw !== '' && Number.isFinite(triageWithinNum) && triageWithinNum >= 0;
   const filteredCandidates = enrichedFunding.filter((entry) => {
     if (campaignTriageFilter === 'close-house' && !(entry.kind === 'House' && entry.isClose)) return false;
     if (campaignTriageFilter === 'close-senate' && !(entry.kind === 'Senate' && entry.isClose)) return false;
@@ -6011,6 +6045,7 @@ function campaignDashboardMarkup() {
     if (campaignTriageFilter === 'senate' && entry.kind !== 'Senate') return false;
     if (campaignTriageFilter === 'governor' && entry.kind !== 'Governor') return false;
     if (campaignTriageFilter === 'house' && entry.kind !== 'House') return false;
+    if (hasTriageWithinFilter && Number(entry.absMargin ?? Infinity) > triageWithinNum + 1e-6) return false;
     if (campaignTriageSearch) {
       const q = campaignTriageSearch.toLowerCase();
       if (!entry.candidateName?.toLowerCase().includes(q) && !entry.raceKey?.toLowerCase().includes(q)) return false;
@@ -6250,6 +6285,12 @@ function campaignDashboardMarkup() {
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button type="button" class="button button-small button-gold" id="btn-batch-fund-view" data-batch-race-keys="${safe(activeTriageCandidates.map((c) => c.raceKey).join(','))}" ${!activeTriageCandidates.length || game.treasury < 1 ? 'disabled' : ''}>Fund All in View +$1M Each (${activeTriageCandidates.length} races · $${activeTriageCandidates.length}M)</button>
+            <label for="triage-within-pct" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)">
+              Within
+              <input type="text" inputmode="decimal" id="triage-within-pct" placeholder="X%" value="${safe(campaignTriageWithinPct)}" style="width:54px;padding:5px 6px;background:#101924;border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:12.5px;text-align:right" />
+              % Margin
+            </label>
+            ${String(campaignTriageWithinPct ?? '').trim() !== '' ? `<button type="button" class="button button-small" id="btn-triage-within-clear" style="padding:4px 8px;font-size:11px">Clear</button>` : ''}
             <input type="text" id="triage-search" placeholder="Search candidate or race..." value="${safe(campaignTriageSearch)}" style="padding:6px 12px;background:#101924;border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:13px" />
           </div>
         </div>
@@ -7558,7 +7599,7 @@ function nationalMapSvg(mode, options = {}) {
   const activeOutletName = isPollingMode
     ? 'Polling Average'
     : forecasterMapSource === 'consensus'
-      ? 'Consensus Forecast'
+      ? 'Nick Bronze Forecast'
       : (forecasterOutlets[forecasterMapSource] || forecasterMapSource);
 
   if (mode === 'house') {
@@ -7921,7 +7962,7 @@ function nationalMapSvg(mode, options = {}) {
           return `<path style="fill:#475569" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(neTitle)}</title></path>`;
         }
         if (isPollingMode) {
-          const bd = getStatePollingBreakdown(state, null, `state-leg:${state.id}`);
+          const bd = getStatePollingBreakdown(state, null, `state-leg:${state.id}:lower`);
           const fillColor = pollingMarginColor(bd.leader.canonicalId, bd.margin, bd.leader.color);
           const legTitle = `${state.id} State Legislature — ${bd.summaryText} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
           return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(legTitle)}</title></path>`;
@@ -7996,7 +8037,7 @@ function nationalMapSvg(mode, options = {}) {
         <div class="v08-gradient-legend" style="margin-top:10px">
           <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:var(--gold);margin-bottom:4px">
             <span>◀ Democratic Advantage</span>
-            <span>Consensus Blended Spectrum</span>
+            <span>Nick Bronze Forecast Spectrum</span>
             <span>Republican Advantage ▶</span>
           </div>
           <div class="v08-gradient-continuous-bar">
@@ -10144,15 +10185,17 @@ function chamberReformChoiceModalMarkup() {
   const ch = game?.pendingChamberReformChoice;
   if (!ch) return '';
   const cur = String(ch.currentSystem || 'plurality').toLowerCase();
-  const options = [
+  const chOptions = [
+    { id: 'plurality', label: 'First-Past-the-Post (FPTP)' },
+    { id: 'district_split', label: 'Local District-Based Districting (ME/NE Split + Local Districts)' },
     { id: 'rcv', label: 'Ranked-Choice Voting (RCV)' },
     { id: 'approval', label: 'Approval Voting' },
     { id: 'mmp', label: 'Mixed-Member Proportional (MMP)' },
-    { id: 'proportional', label: 'Proportional Representation' },
-    { id: 'open_list_proportional', label: 'Open-List Proportional' },
     { id: 'stv', label: 'Single Transferable Vote (STV)' },
-    { id: 'plurality', label: 'First-Past-the-Post (FPTP)' },
+    { id: 'open_list_proportional', label: 'Open-List Proportional' },
+    { id: 'proportional', label: 'Proportional Representation' },
   ];
+  const options = chOptions;
   const curLabel = options.find((o) => o.id === cur)?.label || cur.toUpperCase();
   return `
     <div class="v08-modal-overlay" id="chamber-reform-choice-modal-overlay">
@@ -10228,7 +10271,12 @@ function kingmakerModalMarkup() {
       : null;
 
   const propEligibleStates = STATES.filter((s) => (s.ev || 3) >= 7);
-  const reformStateOptions = kingmakerReformType === 'proportional' ? propEligibleStates : STATES;
+  const multiSeatEligibleStates = STATES.filter((s) => (window.PartyChairEngine?.getStateHouseSeatCount ? window.PartyChairEngine.getStateHouseSeatCount(game, s.id) : Math.max(1, (s.ev || 3) - 2)) >= 2);
+  const reformStateOptions = kingmakerReformType === 'proportional'
+    ? propEligibleStates
+    : ['mmp', 'stv', 'open_list_proportional'].includes(kingmakerReformType)
+      ? multiSeatEligibleStates
+      : STATES;
   const st1 = neg.stateId || (reformStateOptions.some((s) => s.id === kingmakerTargetState1) ? kingmakerTargetState1 : (reformStateOptions[0]?.id || 'PA'));
   const st2 = reformStateOptions.some((s) => s.id === kingmakerTargetState2 && s.id !== st1) ? kingmakerTargetState2 : (reformStateOptions.find((s) => s.id !== st1)?.id || 'CO');
 
@@ -10360,7 +10408,7 @@ function kingmakerModalMarkup() {
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'electoral_reform' ? 'selected' : ''}" data-kingmaker-concession="electoral_reform">
               <b>Electoral Reform & Ballot Access</b>
-              <small>Enact anti-spoiler voting rules (RCV, Approval, or Proportional) and automatic ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
+              <small>Enact voting system rules (FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional) and automatic ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'stronghold_funding' ? 'selected' : ''}" data-kingmaker-concession="stronghold_funding">
               <b>Stronghold State Funding</b>
@@ -10373,8 +10421,13 @@ function kingmakerModalMarkup() {
               <div style="flex:1;min-width:160px">
                 <label for="kingmaker-reform-type">Reform System</label>
                 <select id="kingmaker-reform-type">
+                  <option value="plurality" ${kingmakerReformType === 'plurality' ? 'selected' : ''}>First-Past-the-Post (FPTP)</option>
+                  <option value="district_split" ${kingmakerReformType === 'district_split' ? 'selected' : ''}>Local District-Based Districting (ME/NE Split + Local Districts)</option>
                   <option value="rcv" ${kingmakerReformType === 'rcv' ? 'selected' : ''}>Ranked-Choice Voting (RCV)</option>
                   <option value="approval" ${kingmakerReformType === 'approval' ? 'selected' : ''}>Approval Voting</option>
+                  <option value="mmp" ${kingmakerReformType === 'mmp' ? 'selected' : ''}>Mixed-Member Proportional (MMP)</option>
+                  <option value="stv" ${kingmakerReformType === 'stv' ? 'selected' : ''}>Single Transferable Vote (STV · Multi-Member)</option>
+                  <option value="open_list_proportional" ${kingmakerReformType === 'open_list_proportional' ? 'selected' : ''}>Open-List Proportional Representation</option>
                   <option value="proportional" ${kingmakerReformType === 'proportional' ? 'selected' : ''}>Proportional House & State Leg (5+ Seat States)</option>
                 </select>
               </div>
@@ -10481,7 +10534,7 @@ function contingentElectionModalMarkup() {
           </button>
           <button type="button" class="v159-option-card ${contingentConcession === 'electoral_reform' ? 'selected' : ''}" data-contingent-concession="electoral_reform">
             <b>Multi-State Electoral Reform</b>
-            <small>Enact RCV, Approval, or Proportional voting reforms across 4 battleground states.</small>
+            <small>Enact FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional voting reforms across 4 battleground states.</small>
           </button>
         </div>
 
@@ -10502,8 +10555,13 @@ function contingentElectionModalMarkup() {
             <div style="flex:1">
               <label for="contingent-reform-select">Constitutional Reform Package (4 States)</label>
               <select id="contingent-reform-select" style="width:100%">
+                <option value="plurality" ${contingentReformType === 'plurality' ? 'selected' : ''}>First-Past-the-Post (FPTP) across 4 States</option>
+                <option value="district_split" ${contingentReformType === 'district_split' ? 'selected' : ''}>Local District-Based Districting (ME/NE Split + Local Districts) across 4 States</option>
                 <option value="rcv" ${contingentReformType === 'rcv' ? 'selected' : ''}>Ranked-Choice Voting across 4 States</option>
                 <option value="approval" ${contingentReformType === 'approval' ? 'selected' : ''}>Approval Voting across 4 States</option>
+                <option value="mmp" ${contingentReformType === 'mmp' ? 'selected' : ''}>Mixed-Member Proportional (MMP) across 4 States</option>
+                <option value="stv" ${contingentReformType === 'stv' ? 'selected' : ''}>Single Transferable Vote (STV) across 4 States</option>
+                <option value="open_list_proportional" ${contingentReformType === 'open_list_proportional' ? 'selected' : ''}>Open-List Proportional across 4 States</option>
                 <option value="proportional" ${contingentReformType === 'proportional' ? 'selected' : ''}>Proportional House & State Legislatures across 4 Eligible States</option>
               </select>
             </div>
@@ -14317,6 +14375,17 @@ function bind() {
       render();
     });
   }
+  const triageWithinInput = document.querySelector('#triage-within-pct');
+  if (triageWithinInput) {
+    triageWithinInput.addEventListener('input', (e) => {
+      campaignTriageWithinPct = e.target.value;
+      render();
+    });
+  }
+  document.querySelector('#btn-triage-within-clear')?.addEventListener('click', () => {
+    campaignTriageWithinPct = '';
+    render();
+  });
   document.querySelectorAll('[data-allocate-funds]').forEach((btn) => btn.addEventListener('click', () => {
     const raceKey = btn.dataset.allocateFunds;
     const isHouse = raceKey.startsWith('house:');
@@ -14949,6 +15018,9 @@ window.PartyChairApp = {
   setCampaignPollingTab: (t) => { campaignPollingTab = t; },
   setCampaignTriageFilter: (f) => { campaignTriageFilter = f || 'all'; },
   setCampaignTriageSearch: (q) => { campaignTriageSearch = String(q || ''); },
+  setCampaignTriageWithinPct: (x) => { campaignTriageWithinPct = String(x ?? ''); },
+  setKingmakerSelectedConcession: (c) => { kingmakerSelectedConcession = c || 'gavels'; },
+  setContingentConcession: (c) => { contingentConcession = c || 'cabinet'; },
   setSeatHistoryCategory: (c) => { seatHistoryCategory = c || 'governors'; },
   setSeatHistoryScope: (s) => { seatHistoryScope = s || 'national'; },
   getSeatHistoryState: () => ({ seatHistoryCategory, seatHistoryScope, seatHistoryFullScale, seatHistoryShowZeroParties }),

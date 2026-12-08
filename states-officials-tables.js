@@ -100,6 +100,7 @@
     upper: { col: null, dir: 'asc' },
   };
   const showAllLegInspectorSeats = { lower: false, upper: false };
+  const legInspectorWithinPct = { lower: '', upper: '' };
   const sortStateByView = {
     'senate-seats': { col: 'stateId', dir: 'asc' },
     'house-seats': { col: 'stateId', dir: 'asc' },
@@ -750,7 +751,18 @@
     const playerMeta = resolvePartyMeta(playerId, game);
     const playerLabel = playerMeta?.label || playerId;
 
-    const seats = [...(res.seats || [])];
+    const allSeats = [...(res.seats || [])];
+    const withinRaw = String(legInspectorWithinPct[chKey] ?? '').trim();
+    const withinParsed = withinRaw === '' ? NaN : Number(withinRaw);
+    const hasWithinFilter = withinRaw !== '' && Number.isFinite(withinParsed) && withinParsed >= 0;
+    const seats = hasWithinFilter
+      ? allSeats.filter((s) => {
+          const absDist = s.status === 'Leading'
+            ? Math.abs(Number(s.playerMargin || 0))
+            : (s.status === 'Trailing' ? Math.abs(Number(s.playerDistance || 0)) : Infinity);
+          return absDist <= withinParsed + 1e-6;
+        })
+      : allSeats;
     const activeColSort = legInspectorColSort[chKey] || { col: null, dir: 'asc' };
     const signedMarginVal = (s) => {
       if (s.status === 'Leading') return Number(s.playerMargin || 0);
@@ -798,9 +810,9 @@
       return activeColSort.dir === 'asc' ? ' ▲' : ' ▼';
     };
 
-    const playerWins = seats.filter((s) => s.status === 'Leading').length;
-    const within5 = seats.filter((s) => s.status === 'Trailing' && s.playerDistance <= 5).length;
-    const within10 = seats.filter((s) => s.status === 'Trailing' && s.playerDistance <= 10).length;
+    const playerWins = allSeats.filter((s) => s.status === 'Leading').length;
+    const within5 = allSeats.filter((s) => s.status === 'Trailing' && s.playerDistance <= 5).length;
+    const within10 = allSeats.filter((s) => s.status === 'Trailing' && s.playerDistance <= 10).length;
 
     const optionsHtml = states.map((s) =>
       `<option value="${esc(s.id)}" ${s.id === stId ? 'selected' : ''}>${esc(s.name)} (${esc(s.id)})</option>`
@@ -848,6 +860,12 @@
             </select>
             <button type="button" class="button button-small ${!activeColSort.col && sortMode === 'closest' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:closest" style="padding:4px 8px;font-size:11.5px">Closest to Win</button>
             <button type="button" class="button button-small ${!activeColSort.col && sortMode === 'number' ? 'button-gold' : ''}" data-sot-leg-sort="${chKey}:number" style="padding:4px 8px;font-size:11.5px">Seat #</button>
+            <label for="sot-leg-within-${chKey}" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)">
+              Within
+              <input type="text" inputmode="decimal" id="sot-leg-within-${chKey}" data-sot-leg-within="${chKey}" value="${esc(withinRaw)}" placeholder="X%" style="width:52px;padding:4px 6px;border-radius:6px;background:#0b131c;color:var(--text);border:1px solid var(--line);font-size:12px;text-align:right" />
+              % Margin
+            </label>
+            ${hasWithinFilter ? `<button type="button" class="button button-small" data-sot-leg-within-clear="${chKey}" style="padding:3px 7px;font-size:11px">Clear</button>` : ''}
           </div>
         </div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-family:'Spectral', Georgia, serif;font-variant-numeric:tabular-nums;color:var(--gold);margin-bottom:10px">
@@ -873,9 +891,9 @@
         </div>
         ${seats.length > 50 ? `
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:var(--muted)">
-            <span>Showing ${visibleSeats.length} of ${seats.length} seats</span>
+            <span>Showing ${visibleSeats.length} of ${seats.length} seats${hasWithinFilter ? ` (within ≤${withinParsed}% of ${allSeats.length} total)` : ''}</span>
             <button type="button" class="button button-small" data-sot-leg-toggle-all="${chKey}">${showAll ? 'Show Top 50' : `Show All ${seats.length} Seats`}</button>
-          </div>` : ''}
+          </div>` : (hasWithinFilter ? `<div style="margin-top:8px;font-size:12px;color:var(--muted)">Showing ${seats.length} of ${allSeats.length} seats within ≤${withinParsed}% margin distance.</div>` : '')}
       </div>`;
   }
 
@@ -1029,6 +1047,20 @@
         }
       });
     });
+    document.querySelectorAll('[data-sot-leg-within]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        const ch = inp.dataset.sotLegWithin === 'upper' ? 'upper' : 'lower';
+        legInspectorWithinPct[ch] = e.target.value;
+        onUpdate();
+      });
+    });
+    document.querySelectorAll('[data-sot-leg-within-clear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ch = btn.dataset.sotLegWithinClear === 'upper' ? 'upper' : 'lower';
+        legInspectorWithinPct[ch] = '';
+        onUpdate();
+      });
+    });
   }
 
   const API = {
@@ -1044,6 +1076,8 @@
     renderStateHouseSeats,
     renderStateSenateSeats,
     renderStateLegDistrictInspector,
+    setLegWithinPctFilter: (chamber, val) => { legInspectorWithinPct[chamber === 'upper' ? 'upper' : 'lower'] = String(val ?? ''); },
+    getLegWithinPctFilter: (chamber) => legInspectorWithinPct[chamber === 'upper' ? 'upper' : 'lower'],
     attachListeners,
   };
 

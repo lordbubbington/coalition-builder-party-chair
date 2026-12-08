@@ -4263,7 +4263,7 @@ function getMaxStateOutreachVotersPerCycle(game, stateId) {
   return 3 * MAX_STATE_OUTREACH_VOTERS_PER_EV;
 }
 const REGISTRATION_TIER_MATRIX = {
-  0: { tier: 0, cost: 0, ppCost: 0, yield: 250 },
+  0: { tier: 0, cost: 0, ppCost: 1, yield: 250 },
   1: { tier: 1, cost: 0, ppCost: 2, yield: 1000 },
   2: { tier: 2, cost: 0, ppCost: 4, yield: 2500 },
   3: { tier: 3, cost: 0, ppCost: 6, yield: 5000 },
@@ -4273,7 +4273,11 @@ const REGISTRATION_TIER_MATRIX = {
 
 function getRegistrationTierSpec(tier) {
   const t = clamp(Math.round(Number(tier ?? 0)), 0, 5);
-  return REGISTRATION_TIER_MATRIX[t] || REGISTRATION_TIER_MATRIX[0];
+  const spec = REGISTRATION_TIER_MATRIX[t] || REGISTRATION_TIER_MATRIX[0];
+  return {
+    ...spec,
+    ppCost: Math.max(1, Number(spec.ppCost ?? 1)),
+  };
 }
 
 // v0.16.9: Tier-scaled campaign action effectiveness (applies to campaign step actions except Budget Triage)
@@ -10162,6 +10166,78 @@ function seedPluralityAccordFusionMandates(game, playerKey, partnerPartyId, acti
   return { fusionEndorsements: nextFusion, activeFusionMandates: [...(game?.activeFusionMandates || []), ...mandates] };
 }
 
+const BARGAINING_VOTING_SYSTEM_OPTIONS = [
+  { id: 'plurality', label: 'First-Past-the-Post (FPTP)', minHouseSeats: 1 },
+  { id: 'district_split', label: 'Local District-Based Districting (ME/NE Split + Local Districts)', minHouseSeats: 1 },
+  { id: 'rcv', label: 'Ranked-Choice Voting (RCV)', minHouseSeats: 1 },
+  { id: 'approval', label: 'Approval Voting', minHouseSeats: 1 },
+  { id: 'mmp', label: 'Mixed-Member Proportional (MMP)', minHouseSeats: 2 },
+  { id: 'stv', label: 'Single Transferable Vote (STV · Multi-Member)', minHouseSeats: 2 },
+  { id: 'open_list_proportional', label: 'Open-List Proportional Representation', minHouseSeats: 2 },
+  { id: 'proportional', label: 'Proportional Representation (5+ Seat States)', minHouseSeats: 5 },
+];
+
+function normalizeBargainingReformType(rawType = 'rcv') {
+  const s = String(rawType || 'rcv').trim().toLowerCase().replace(/-/g, '_');
+  if (s === 'fptp' || s === 'plurality' || s === 'single_member' || s === 'winner_take_all') return 'plurality';
+  if (s === 'district_split' || s === 'local_districts' || s === 'local_district_based' || s === 'district') return 'district_split';
+  if (s === 'approval' || s === 'approval_voting') return 'approval';
+  if (s === 'rcv' || s === 'ranked_choice' || s === 'irv') return 'rcv';
+  if (s === 'mmp' || s === 'state_mmp' || s === 'mixed_member_proportional') return 'mmp';
+  if (s === 'stv' || s === 'single_transferable_vote') return 'stv';
+  if (s === 'open_list_proportional' || s === 'open_list_pr') return 'open_list_proportional';
+  if (s === 'proportional' || s === 'pr' || s === 'proportional_representation') return 'proportional';
+  return 'rcv';
+}
+
+function applyBargainedElectoralReform(nextSystems, stateId, rawReformType = 'rcv') {
+  if (!nextSystems || !stateId) return 'rcv';
+  const canon = normalizeBargainingReformType(rawReformType);
+  const prevRec = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
+  const houseSeats = getStateHouseSeatCount(stateId);
+  if (canon === 'plurality') {
+    nextSystems[stateId] = {
+      ...prevRec,
+      allRaces: 'plurality',
+      legislative: 'plurality',
+      isAntiSpoiler: false,
+    };
+    return 'plurality';
+  }
+  if (canon === 'district_split') {
+    nextSystems[stateId] = {
+      ...prevRec,
+      allRaces: 'plurality',
+      legislative: 'plurality',
+      presidentialEvRule: 'district_split',
+      isAntiSpoiler: false,
+    };
+    return 'district_split';
+  }
+  if (canon === 'proportional') {
+    if (houseSeats >= 5) {
+      nextSystems[stateId] = { ...prevRec, legislative: 'proportional', isAntiSpoiler: true };
+      return 'proportional';
+    }
+    nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
+    return 'rcv';
+  }
+  if (['mmp', 'stv', 'open_list_proportional'].includes(canon)) {
+    if (houseSeats >= 2) {
+      nextSystems[stateId] = { ...prevRec, legislative: canon, isAntiSpoiler: true };
+      return canon;
+    }
+    nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
+    return 'rcv';
+  }
+  if (canon === 'approval') {
+    nextSystems[stateId] = { ...prevRec, allRaces: 'approval', isAntiSpoiler: true };
+    return 'approval';
+  }
+  nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
+  return 'rcv';
+}
+
 function resolveKingmakerNegotiation(game, payload = {}) {
   const p = payload?.payload ? payload.payload : payload;
   const { chamber, stateId = null, partner = 'independent', concession = 'gavels', targetStates = [], reformType = 'rcv', decision = null, knockOffDemandId = null } = p;
@@ -10273,27 +10349,26 @@ function resolveKingmakerNegotiation(game, payload = {}) {
       effectSummary = `Won Committee Gavels in the ${item.chamberLabel} (+Fame, +Faction Confidence, +Independent Trust).`;
     } else if (concession === 'electoral_reform') {
       const count = isFederal ? 2 : 1;
+      const normalizedReform = normalizeBargainingReformType(reformType);
+      const minSeatsReq = normalizedReform === 'proportional' ? 5 : (['mmp', 'stv', 'open_list_proportional'].includes(normalizedReform) ? 2 : 1);
       const chosenStates = (Array.isArray(targetStates) && targetStates.length ? targetStates : (stateId ? [stateId] : []))
         .slice(0, count);
       if (chosenStates.length < count) {
-        const fallback = STATES.filter((s) => !chosenStates.includes(s.id) && (nextSystems[s.id]?.allRaces === 'plurality')).slice(0, count - chosenStates.length);
+        const fallback = STATES.filter((s) => !chosenStates.includes(s.id) && getStateHouseSeatCount(s.id) >= minSeatsReq && (nextSystems[s.id]?.allRaces === 'plurality' || normalizedReform === 'plurality' || normalizedReform === 'district_split')).slice(0, count - chosenStates.length);
         fallback.forEach((s) => chosenStates.push(s.id));
       }
       nextBallotAccess[playerKey] ||= { senate: {}, governor: {}, house: {}, leg: {} };
       const houseDistricts = window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
+      let appliedLabelSys = normalizedReform;
       chosenStates.forEach((stId) => {
-        nextSystems[stId] ||= { allRaces: 'plurality', legislative: 'plurality' };
-        if (reformType === 'proportional' && getStateHouseSeatCount(stId) >= 5) {
-          nextSystems[stId].legislative = 'proportional';
-        } else {
-          nextSystems[stId].allRaces = reformType === 'approval' ? 'approval' : 'rcv';
-        }
+        appliedLabelSys = applyBargainedElectoralReform(nextSystems, stId, normalizedReform);
         nextBallotAccess[playerKey].senate[stId] = true;
         nextBallotAccess[playerKey].governor[stId] = true;
         nextBallotAccess[playerKey].leg[stId] = true;
         houseDistricts.filter((d) => d.stateId === stId).forEach((d) => { nextBallotAccess[playerKey].house[d.id] = true; });
       });
-      effectSummary = `Enacted Electoral Reform & Automatic Ballot Access in ${chosenStates.join(', ')}.`;
+      const reformOptLabel = BARGAINING_VOTING_SYSTEM_OPTIONS.find((o) => o.id === appliedLabelSys)?.label || appliedLabelSys.toUpperCase();
+      effectSummary = `Enacted ${reformOptLabel} & Automatic Ballot Access in ${chosenStates.join(', ')}.`;
     } else if (concession === 'stronghold_funding') {
       const cash = isFederal ? 8.0 : 3.0;
       const voterBonus = isFederal ? 4000 : 1500;
@@ -10723,21 +10798,20 @@ function resolveContingentElection(game, payload = {}) {
     concessionSummary = 'Locked in 3 binding governing platform planks aligned with your coalition manifesto.';
   } else if (concession === 'electoral_reform') {
     const reformCount = 4;
+    const normalizedReform = normalizeBargainingReformType(reformType);
+    const minSeatsReq = normalizedReform === 'proportional' ? 5 : (['mmp', 'stv', 'open_list_proportional'].includes(normalizedReform) ? 2 : 1);
     const chosen = (Array.isArray(targetStates) && targetStates.length ? targetStates : []).slice(0, 5);
     if (chosen.length < reformCount) {
-      STATES.filter((s) => !chosen.includes(s.id) && nextSystems[s.id]?.allRaces === 'plurality')
+      STATES.filter((s) => !chosen.includes(s.id) && getStateHouseSeatCount(s.id) >= minSeatsReq && (nextSystems[s.id]?.allRaces === 'plurality' || normalizedReform === 'plurality' || normalizedReform === 'district_split'))
         .slice(0, reformCount - chosen.length)
         .forEach((s) => chosen.push(s.id));
     }
+    let appliedLabelSys = normalizedReform;
     chosen.forEach((stId) => {
-      nextSystems[stId] ||= { allRaces: 'plurality', legislative: 'plurality' };
-      if (reformType === 'proportional' && getStateHouseSeatCount(stId) >= 5) {
-        nextSystems[stId].legislative = 'proportional';
-      } else {
-        nextSystems[stId].allRaces = reformType === 'approval' ? 'approval' : 'rcv';
-      }
+      appliedLabelSys = applyBargainedElectoralReform(nextSystems, stId, normalizedReform);
     });
-    concessionSummary = `Enacted ${reformType.toUpperCase()} electoral reform across ${chosen.join(', ')}.`;
+    const reformOptLabel = BARGAINING_VOTING_SYSTEM_OPTIONS.find((o) => o.id === appliedLabelSys)?.label || appliedLabelSys.toUpperCase();
+    concessionSummary = `Enacted ${reformOptLabel} across ${chosen.join(', ')}.`;
   }
 
   const syncedRoles = syncLeadershipRolesState(working, nextRoles);
@@ -12953,9 +13027,12 @@ function supportByState(game, state, options = {}) {
   const player = game.player;
   const org = organizationFor(game, player);
   const stateId = state.stateId || state.id;
-  // [v0.18.8 PLAYTEST-FIX #1] State Legislature polls & lookups use registration-floor + independent split directly
+  // [v0.18.8 PLAYTEST-FIX #1] & [v1.2.4] Split State Legislature polls properly by chamber (State House vs. State Senate)
   if (!options?.skipStateLegOverride && typeof options?.raceId === 'string' && (options.raceId.startsWith('state-leg:') || options.raceId.startsWith('stateLeg:'))) {
-    const legShares = computeStateLegislatureVoteShares(game, stateId, { includePlayerAlias: true });
+    const legParts = options.raceId.split(':');
+    const rawChamber = String(options.chamber || legParts[2] || 'lower').toLowerCase();
+    const legChamber = (rawChamber === 'upper' || rawChamber === 'senate' || rawChamber === 'statesenate') ? 'upper' : 'lower';
+    const legShares = computeStateLegislatureVoteShares(game, stateId, { chamber: legChamber, includePlayerAlias: true });
     if (legShares && Object.keys(legShares).length > 0) {
       return legShares;
     }
@@ -15091,7 +15168,7 @@ function getVoterRegistrationPpCost(gameOrTier) {
   const tier = (gameOrTier && typeof gameOrTier === 'object')
     ? getPartyInstitutionalTier(gameOrTier, 'player')
     : Number(gameOrTier ?? 0);
-  return getRegistrationTierSpec(tier).ppCost;
+  return Math.max(1, Number(getRegistrationTierSpec(tier).ppCost ?? 1));
 }
 
 function isRecruitmentPhaseGame(game) {
@@ -16489,15 +16566,14 @@ function _resolveStateLegislatureDistrictsUncached(game, stateId, chamber = 'low
     }
   };
 
-  // Build base statewide vote shares directly from computeStateLegislatureVoteShares (matches State Leg polling 1-for-1)
+  // Build base statewide vote shares directly from computeStateLegislatureVoteShares (already includes chamber slate funding lift)
   const baseShares = computeStateLegislatureVoteShares(game, stateId, { chamber: chKey });
   const rawPartyScores = {};
   Object.entries(baseShares).forEach(([pk, val]) => {
     const id = pk === 'player' ? playerIdentity : pk;
     if (id === 'independent') return;
     if (id === playerIdentity && !playerContested) return;
-    const slateLift = id === playerIdentity ? getStateLegSlateFundingLift(game, stateId, chKey) : 0;
-    rawPartyScores[id] = Math.max(0, Number(val || 0) + slateLift);
+    rawPartyScores[id] = Math.max(0, Number(val || 0));
   });
 
   // Normalize statewide chamber vote shares to 100%
@@ -16644,7 +16720,7 @@ function reallocateStateSenateSeatCounts(currentCounts, oldControls, newControls
     const playerSenateTier = isMajor
       ? 5
       : Number(game.contestedStateSenateSlates?.[stateId] ?? (game.contestedStateLegSlates?.[stateId] ? 5 : 0));
-    const shares = supportByState(game, state, { raceId: 'state-leg:' + stateId });
+    const shares = supportByState(game, state, { raceId: 'state-leg:' + stateId, skipStateLegOverride: true, skipNoCandidatePenalty: true });
     const partyScores = {};
     Object.entries(shares).forEach(([pk, val]) => {
       const id = pk === 'player' ? playerIdentity : pk;
@@ -16712,7 +16788,7 @@ function reallocateStateHouseSeatCounts(currentCounts, oldControls, newControls,
 
     if (game) {
       // [v0.18.4 MINOR-PARTY-FIXES] State legislatures: 0% spoiler penalty, registration % floor, independents divided by party popularity
-      const shares = supportByState(game, state, { raceId: 'state-leg:' + stateId });
+      const shares = supportByState(game, state, { raceId: 'state-leg:' + stateId, skipStateLegOverride: true, skipNoCandidatePenalty: true });
       let partyVotes = {};
       const playerIdentity = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMajor = isMajorParty(game, 'player');
@@ -17601,7 +17677,8 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
     }
   }
 
-  // Blend live polling into forecaster shares (weighted higher for Tier 3, Tier 4, and 3rd-party incumbents)
+  // Blend live polling into forecaster shares (~40% polling average baseline weight)
+  let pollSummaryRating = null;
   if (stFullObj && stateId !== 'DC' && typeof supportByState === 'function') {
     candidateParties.forEach(({ id }) => {
       if (id === 'independent' && (sittingInd || thirdPartyMeta[id]?.isIncSeat)) return;
@@ -17614,9 +17691,9 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
         if (meta.partyTier >= 4) effectiveLiveVal = Math.max(effectiveLiveVal, livePreValForFloor * 0.78);
         else if (meta.partyTier === 3) effectiveLiveVal = Math.max(effectiveLiveVal, livePreValForFloor * 0.62);
       }
-      let liveWeight = 0.50;
-      if (meta.isIncSeat || meta.partyTier >= 4) liveWeight = 0.80;
-      else if (meta.partyTier === 3) liveWeight = 0.70;
+      let liveWeight = 0.40;
+      if (meta.isIncSeat || meta.partyTier >= 4) liveWeight = 0.60;
+      else if (meta.partyTier === 3) liveWeight = 0.50;
       const blended = (Number(shares[id] || 0) * (1 - liveWeight)) + (effectiveLiveVal * liveWeight);
       shares[id] = round(meta.isIncSeat ? Math.max(blended, Number(shares[id] || 0) * 0.90) : blended, 1);
     });
@@ -17624,12 +17701,32 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
     const postThirdTotal = clamp(candidateParties.reduce((s, p) => s + Math.max(0, Number(shares[p.id] || 0)), 0), 0, 88);
     const livePeople = Number.isFinite(Number(livePost.people)) ? Number(livePost.people) : shares.people;
     const liveHeritage = Number.isFinite(Number(livePost.heritage)) ? Number(livePost.heritage) : shares.heritage;
-    const rawMajP = (Number(shares.people || 0) * 0.50) + (livePeople * 0.50);
-    const rawMajH = (Number(shares.heritage || 0) * 0.50) + (liveHeritage * 0.50);
+    const rawMajP = (Number(shares.people || 0) * 0.60) + (livePeople * 0.40);
+    const rawMajH = (Number(shares.heritage || 0) * 0.60) + (liveHeritage * 0.40);
     const rawMajSum = Math.max(1, rawMajP + rawMajH);
     const remMajPool = Math.max(12, 100 - postThirdTotal);
     shares.people = clamp(round((rawMajP / rawMajSum) * remMajPool, 1), 0.5, 99.5);
     shares.heritage = clamp(round((rawMajH / rawMajSum) * remMajPool, 1), 0.5, 99.5);
+
+    const liveContenders = [
+      { party: 'people', code: 'Dem', share: livePeople, isThird: false },
+      { party: 'heritage', code: 'GOP', share: liveHeritage, isThird: false },
+      ...candidateParties.map((p) => ({ party: p.id, code: p.code, share: Number(livePost[p.id] || 0), isThird: true })),
+    ].sort((a, b) => b.share - a.share);
+    const liveTop = liveContenders[0];
+    const liveSecond = liveContenders[1];
+    const liveLead = (liveTop?.share || 0) - (liveSecond?.share || 0);
+    if (liveTop && !liveTop.isThird) {
+      const signedLive = liveTop.party === 'people' ? liveLead : -liveLead;
+      pollSummaryRating = rateMarginForSallow(signedLive, 0);
+    } else if (liveTop && liveTop.isThird) {
+      const lc = liveTop.code;
+      pollSummaryRating = liveLead < 1.0 ? 'Toss-Up'
+        : liveLead < 2.5 ? `Tilt ${lc}`
+        : liveLead < 5.5 ? `Lean ${lc}`
+        : liveLead < 12.5 ? `Likely ${lc}`
+        : `Solid ${lc}`;
+    }
   }
 
   const contenders = [
@@ -17712,7 +17809,10 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
     }
   }
 
-  let con = consensusRating(sal, ck, ins);
+  // Nick Bronze Forecast: 60% pundit consensus (Sallow/Cooked/Inside) + 40% polling average
+  let con = pollSummaryRating
+    ? consensusRating(sal, ck, ins, pollSummaryRating, pollSummaryRating)
+    : consensusRating(sal, ck, ins);
   if (leader.isThird && leader.party !== 'independent') {
     const leaderTier = getPartyInstitutionalTier(game, leader.party);
     const leaderIsIncumbent = Boolean(thirdPartyMeta[leader.party]?.isIncSeat);
@@ -17966,6 +18066,7 @@ function buildForecasters(game, options = {}) {
       sallow: "Sallow's Magic 8-Ball",
       cooked: "The Cooked Political Report",
       inside: "Upside Elections",
+      consensus: "Nick Bronze Forecast",
       polling: "Polling Average",
       cook: "The Cooked Political Report",
       sabato: "Sallow's Magic 8-Ball",
@@ -25221,7 +25322,7 @@ function applyMachineOperation(game, partyId, operationId, payload = {}) {
         ? getRegistrationTierSpec(regTier)
         : { cost: 0, ppCost: regTier * 2, yield: [250, 1000, 2500, 5000, 7500, 10000][regTier] || 1000 };
       const cost = Number(regSpec.cost || 0);
-      const regPpCost = Number(regSpec.ppCost ?? (regTier * 2));
+      const regPpCost = Math.max(1, Number(regSpec.ppCost ?? (regTier * 2)));
       const rawYieldVoters = Number(regSpec.yield || 1000);
       const playerKey = getPlayerPartyId(nextGame);
       const isPlayerActor = partyId === playerKey || partyId === 'player';
@@ -26771,32 +26872,41 @@ function takeActionInternal(game, actionId, payload = {}) {
         yearLog: [...(game.yearLog || []), { year: game.year, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
       };
     }
-    const validReforms = ['plurality', 'rcv', 'approval', 'proportional', 'open_list_proportional', 'stv', 'mmp'];
+    const validReforms = ['plurality', 'fptp', 'district_split', 'local_districts', 'rcv', 'approval', 'proportional', 'open_list_proportional', 'stv', 'mmp'];
     if (!validReforms.includes(reformSystem)) {
       return { ...game, lastNote: 'Invalid electoral reform selection.' };
     }
-    if (reformSystem === currentSystem) {
+    const canonChamberSys = normalizeBargainingReformType(reformSystem);
+    if (canonChamberSys === currentSystem && canonChamberSys !== 'district_split') {
       return { ...game, lastNote: `${stName} already uses that electoral system. Choose a different system or keep the current system.` };
     }
     const nextSystems = JSON.parse(JSON.stringify(game?.stateElectoralSystems || buildDefaultStateElectoralSystems()));
     const prevRec = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-    const isPropType = ['proportional', 'open_list_proportional', 'stv', 'mmp'].includes(reformSystem);
-    if (isPropType) {
+    if (canonChamberSys === 'district_split') {
       nextSystems[stateId] = {
         ...prevRec,
-        legislative: reformSystem,
+        allRaces: 'plurality',
+        legislative: 'plurality',
+        presidentialEvRule: 'district_split',
+        isAntiSpoiler: false,
+      };
+    } else if (['proportional', 'open_list_proportional', 'stv', 'mmp'].includes(canonChamberSys)) {
+      nextSystems[stateId] = {
+        ...prevRec,
+        legislative: canonChamberSys,
         isAntiSpoiler: true,
       };
     } else {
       nextSystems[stateId] = {
         ...prevRec,
-        allRaces: reformSystem === 'approval' ? 'approval_voting' : reformSystem,
-        legislative: reformSystem === 'approval' ? 'approval_voting' : reformSystem,
-        isAntiSpoiler: reformSystem !== 'plurality',
+        allRaces: canonChamberSys === 'approval' ? 'approval_voting' : canonChamberSys,
+        legislative: canonChamberSys === 'approval' ? 'approval_voting' : canonChamberSys,
+        isAntiSpoiler: canonChamberSys !== 'plurality',
       };
     }
     const reformLabels = {
-      plurality: 'First-Past-the-Post (Plurality)',
+      plurality: 'First-Past-the-Post (FPTP)',
+      district_split: 'Local District-Based Districting (ME/NE Split + Local Districts)',
       rcv: 'Ranked-Choice Voting (RCV)',
       approval: 'Approval Voting',
       proportional: 'Proportional Representation',
@@ -26804,7 +26914,7 @@ function takeActionInternal(game, actionId, payload = {}) {
       stv: 'Single Transferable Vote (STV)',
       mmp: 'Mixed-Member Proportional (MMP)',
     };
-    const label = reformLabels[reformSystem] || reformSystem;
+    const label = reformLabels[canonChamberSys] || reformSystem;
     const note = `Enacted ${label} in ${stName}.`;
     return {
       ...game,
@@ -29804,7 +29914,7 @@ function takeActionInternal(game, actionId, payload = {}) {
     const currentTier = getPartyInstitutionalTier(game, 'player');
     const regSpec = getRegistrationTierSpec(currentTier);
     const tierCost = Number(regSpec.cost || 0);
-    const regPpCost = Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : (currentTier * 2);
+    const regPpCost = Math.max(1, Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : Math.max(1, currentTier * 2));
     const cpsReg = (typeof window !== 'undefined' && window.CoalitionPoliticsSystem) || (typeof global !== 'undefined' && global.CoalitionPoliticsSystem) || null;
     const eligRegMult = cpsReg?.getEligibilityVoterRegMultiplier ? cpsReg.getEligibilityVoterRegMultiplier(game, 'player') : 1.0;
     const rawVoterGain = Math.round(regSpec.yield * eligRegMult);
@@ -31879,6 +31989,9 @@ window.PartyChairEngine = {
   getIncumbentForClaimedSeat,
   enrichCandidateForV07,
   consensusRating,
+  BARGAINING_VOTING_SYSTEM_OPTIONS,
+  normalizeBargainingReformType,
+  applyBargainedElectoralReform,
   rateMarginForCooked,
   rateMarginForSallow,
   rateMarginForInside,
