@@ -111,6 +111,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
     const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
     let lift = 0;
     lift += Number(c.actionStateEffects?.[stateId] || 0);
+    lift += Number(c.stateTurnoutBoosts?.[stateId] || 0) * 0.35;
     lift += Number(c.crisisStatePolls?.[stateId] || 0);
     // [v0.18.5 CAMPAIGN-EVENTS]
     lift += Number(c.eventStatePolls?.[stateId] || 0);
@@ -935,8 +936,112 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
     };
   }
 
+  const CAMPAIGN_STEP_DEFS = [
+    { step: 1, id: 'targets-polling', label: 'Recommended Targets & Live Polling' },
+    { step: 2, id: 'state-funds', label: 'Allocate State Party Funds' },
+    { step: 3, id: 'candidate-investment', label: 'Candidate Investment' },
+    { step: 4, id: 'reworked-actions', label: 'Campaign Actions' },
+  ];
+
+  const LOCAL_ACTION_MIN_REGION_TIER = 3;
+
+  function getCoalitionUnitySummitGain(game, usesOverride = null) {
+    const uses = usesOverride !== null
+      ? Math.max(0, Math.round(Number(usesOverride || 0)))
+      : Math.max(0, Math.round(Number(game?.campaign?.unitySummitUsesThisMonth || 0)));
+    return Math.max(0, 5 - uses);
+  }
+
+  function resolvePlayerTierNumeric(game) {
+    const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+    const fallbackTier = Number(game?.partyTiers?.[pId] ?? game?.partyTiers?.player ?? (isPlayerMajorParty(game) ? 5 : 1));
+    const rawTier = global.PartyChairEngine?.getPartyInstitutionalTier
+      ? global.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
+      : fallbackTier;
+    return clamp(Math.round(Number(rawTier || 0)), 0, 5);
+  }
+
+  function getAvailableLocalCampaignRegions() {
+    const data = global.PartyChairData || {};
+    const overlapping = Array.isArray(data.OVERLAPPING_REGION_DEFINITIONS)
+      ? data.OVERLAPPING_REGION_DEFINITIONS.map((d) => ({
+          id: d.id,
+          name: d.name || d.id,
+          states: Array.isArray(d.states) ? [...d.states] : [],
+          kind: 'cultural',
+        }))
+      : [];
+    const allStates = Array.isArray(data.STATES) ? data.STATES : [];
+    const macros = ['Northeast', 'Midwest', 'South', 'West'].map((macro) => ({
+      id: macro,
+      name: `${macro} (Macro Region)`,
+      states: allStates.filter((s) => s && s.id !== 'DC' && s.region === macro).map((s) => s.id),
+      kind: 'macro',
+    })).filter((r) => r.states.length > 0);
+    return [...overlapping, ...macros];
+  }
+
+  function resolveLocalCampaignTargets(game, payload = {}) {
+    const data = global.PartyChairData || {};
+    const allStates = (Array.isArray(data.STATES) ? data.STATES : []).filter((s) => s && s.id !== 'DC');
+    const playerTier = resolvePlayerTierNumeric(game);
+    const targetScope = payload.targetScope === 'region' ? 'region' : 'state';
+    if (targetScope === 'region' && playerTier < LOCAL_ACTION_MIN_REGION_TIER) {
+      return {
+        blocked: true,
+        reason: `Region-wide campaign actions require Tier ${LOCAL_ACTION_MIN_REGION_TIER}+ (currently Tier ${playerTier}). Below Tier ${LOCAL_ACTION_MIN_REGION_TIER}, target a single State.`,
+        playerTier,
+        targetScope,
+        scopeMult: 1,
+        stateIds: [],
+        label: '',
+      };
+    }
+    if (targetScope === 'region') {
+      const fallbackRegion = getAvailableLocalCampaignRegions()[0]?.id || 'Rust Belt';
+      const regionId = payload.regionId || payload.region || fallbackRegion;
+      let matched = [];
+      if (typeof data.stateMatchesRegion === 'function') {
+        matched = allStates.filter((st) => data.stateMatchesRegion(st, regionId)).map((st) => st.id);
+      } else {
+        const regMap = data.OVERLAPPING_REGIONS || {};
+        if (Array.isArray(regMap[regionId])) {
+          matched = regMap[regionId].filter((id) => id !== 'DC');
+        } else {
+          matched = allStates.filter((st) => st.region === regionId).map((st) => st.id);
+        }
+      }
+      if (!matched.length) {
+        const fallbackSt = allStates.find((st) => st.id === (payload.stateId || 'PA')) || allStates[0];
+        matched = fallbackSt ? [fallbackSt.id] : ['PA'];
+      }
+      return {
+        blocked: false,
+        reason: null,
+        playerTier,
+        targetScope: 'region',
+        scopeMult: 1.0,
+        stateIds: [...new Set(matched)],
+        regionId,
+        label: `${regionId} (${matched.length} states)`,
+      };
+    }
+    const rawStateId = payload.stateId || 'PA';
+    const stObj = allStates.find((st) => st.id === rawStateId) || allStates[0] || { id: 'PA', name: 'Pennsylvania' };
+    return {
+      blocked: false,
+      reason: null,
+      playerTier,
+      targetScope: 'state',
+      scopeMult: 3.0,
+      stateIds: [stObj.id],
+      regionId: null,
+      label: `${stObj.name || stObj.id} (${stObj.id})`,
+    };
+  }
+
   // ==========================================================================
-  // 11. FIVE APPROVED NEW CAMPAIGN ACTIONS (8 ACTIONS/MONTH BUDGET)
+  // 11. REWORKED CAMPAIGN ACTIONS (v1.2.4 SECTION 6 + COMPATIBLE LEGACY HOOKS)
   // ==========================================================================
   function executeNewCampaignAction(game, actionId, payload = {}) {
     const c = game?.campaign;
@@ -1031,11 +1136,8 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       };
     }
 
-    // 3. Coalition Unity Summit ($0, once per month, +5 scaled happiness to 2 factions, clears ultimatum risk, -1 Ind Trust)
+    // 3. Coalition Unity Summit ($0, repeatable within month with -1 happiness diminishing return per repeat, resets monthly)
     if (actionId === 'campaign-coalition-unity-summit') {
-      if (c.unitySummitUsedMonth === month) {
-        return { ...game, lastNote: 'Coalition Unity Summit can only be held once per month.' };
-      }
       const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const partyFacs = (game.factions || []).filter((f) => f.partyId === pId);
       const sortedUnhappy = partyFacs.slice().sort((a, b) => (game.factionHappiness?.[a.id] ?? 50) - (game.factionHappiness?.[b.id] ?? 50));
@@ -1044,11 +1146,15 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       const nextFH = { ...(game.factionHappiness || {}) };
       const nextFS = { ...(game.factionStandings || {}) };
       const chosenIds = [...new Set([f1, f2].filter(Boolean))];
+      const usesThisMonth = Math.max(0, Math.round(Number(c.unitySummitUsesThisMonth || 0)));
+      const happinessGain = getCoalitionUnitySummitGain(game, usesThisMonth);
       chosenIds.forEach((fid) => {
         const curH = nextFH[fid] ?? nextFS[fid] ?? 50;
-        const nextVal = global.PartyChairEngine?.applyScaledFactionHappinessDelta
-          ? global.PartyChairEngine.applyScaledFactionHappinessDelta(curH, 5)
-          : clamp(round(curH + 5, 1), 0, 100);
+        const nextVal = happinessGain > 0
+          ? (global.PartyChairEngine?.applyScaledFactionHappinessDelta
+            ? global.PartyChairEngine.applyScaledFactionHappinessDelta(curH, happinessGain)
+            : clamp(round(curH + happinessGain, 1), 0, 100))
+          : curH;
         nextFH[fid] = nextVal;
         nextFS[fid] = nextVal;
       });
@@ -1056,6 +1162,8 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
         ? { ...c.pendingUltimatum, resolved: true, choice: 'summit' }
         : c.pendingUltimatum;
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      const nextUses = usesThisMonth + 1;
+      const nextGain = getCoalitionUnitySummitGain(game, nextUses);
       return {
         ...game,
         factionHappiness: nextFH,
@@ -1069,9 +1177,135 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           monthlyActionsLeft: remAct,
           weeklyActionsLeft: remAct,
           unitySummitUsedMonth: month,
+          unitySummitUsesThisMonth: nextUses,
           pendingUltimatum: clearedUlt,
         },
-        lastNote: `Coalition Unity Summit: +5 happiness to two key factions (-1 Independent Trust).`,
+        lastNote: `Coalition Unity Summit #${nextUses} this month: +${happinessGain} happiness to two key factions (-1 Independent Trust · next use this month: +${nextGain}).`,
+      };
+    }
+
+    // New Local Action 1: Recruitment Drive (Registration — $0M, 1 Action, 3x on State vs 1x per State in Region; Tier 3+ for Region)
+    if (actionId === 'campaign-recruitment-drive') {
+      const targetInfo = resolveLocalCampaignTargets(game, payload);
+      if (targetInfo.blocked) return { ...game, lastNote: targetInfo.reason };
+      const tierMult = Math.max(0.25, 0.25 + targetInfo.playerTier * 0.15);
+      const cps = global.CoalitionPoliticsSystem || null;
+      const eligRegMult = cps?.getEligibilityVoterRegMultiplier ? Number(cps.getEligibilityVoterRegMultiplier(game, 'player') || 1.0) : 1.0;
+      const normalVotersPerState = Math.max(300, Math.round(2500 * tierMult * eligRegMult));
+      const perStateVoters = Math.round(normalVotersPerState * targetInfo.scopeMult);
+      const regLiftPerState = round(0.18 * tierMult * targetInfo.scopeMult, 3);
+      const identityId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+      const transferFn = global.PartyChairEngine?.transferVotersInModel || null;
+      let nextVoterModel = game.voterModel ? JSON.parse(JSON.stringify(game.voterModel)) : null;
+      const nextRegBoosts = { ...(game.stateRegistrationBoosts || {}) };
+      const nextVoterDeltas = { ...(game.stateVoterDeltas || {}) };
+      let totalTransferred = 0;
+
+      targetInfo.stateIds.forEach((sid) => {
+        if (nextVoterModel && typeof transferFn === 'function') {
+          const tx = transferFn(nextVoterModel, sid, perStateVoters, identityId, { factions: game.factions });
+          totalTransferred += Number(tx?.transferred ?? perStateVoters);
+        } else {
+          totalTransferred += perStateVoters;
+        }
+        nextRegBoosts[sid] = round(Number(nextRegBoosts[sid] || 0) + regLiftPerState, 3);
+        nextVoterDeltas[sid] = {
+          ...(nextVoterDeltas[sid] || {}),
+          [identityId]: Number(nextVoterDeltas[sid]?.[identityId] || 0) + perStateVoters,
+        };
+      });
+
+      const memGain = Math.max(2, Math.round(totalTransferred / 400));
+      const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      return {
+        ...game,
+        memberships: Math.round((game.memberships || 50) + memGain),
+        voterModel: nextVoterModel || game.voterModel,
+        stateRegistrationBoosts: nextRegBoosts,
+        stateVoterDeltas: nextVoterDeltas,
+        campaign: {
+          ...c,
+          monthlyActionsLeft: remAct,
+          weeklyActionsLeft: remAct,
+        },
+        lastNote: `Recruitment Drive (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) registered +${totalTransferred.toLocaleString()} new voters (+${perStateVoters.toLocaleString()}/state, +${memGain} memberships).`,
+      };
+    }
+
+    // New Local Action 2: Get Out The Vote (Turnout — $0.5M, 1 Action, 3x on State vs 1x per State in Region; Tier 3+ for Region)
+    if (actionId === 'campaign-get-out-the-vote') {
+      const cost = 0.5;
+      const targetInfo = resolveLocalCampaignTargets(game, payload);
+      if (targetInfo.blocked) return { ...game, lastNote: targetInfo.reason };
+      if ((game.treasury || 0) < cost) return { ...game, lastNote: 'Need $0.5M for Get Out The Vote drive.' };
+      const tierMult = Math.max(0.35, 0.35 + targetInfo.playerTier * 0.13);
+      const normalTurnout = round(0.8 * eff.turnout * tierMult, 2);
+      const perStateTurnout = round(normalTurnout * targetInfo.scopeMult, 2);
+      const nextTurnoutBoosts = { ...(c.stateTurnoutBoosts || {}) };
+      const nextSpend = { ...(c.playerStateSpendLastMonth || {}) };
+      const spendPerState = round(cost / Math.max(1, targetInfo.stateIds.length), 2);
+
+      targetInfo.stateIds.forEach((sid) => {
+        nextTurnoutBoosts[sid] = round(Number(nextTurnoutBoosts[sid] || 0) + perStateTurnout, 2);
+        nextSpend[sid] = round(Number(nextSpend[sid] || 0) + spendPerState, 2);
+      });
+
+      const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      return {
+        ...game,
+        treasury: round((game.treasury || 0) - cost, 2),
+        campaign: {
+          ...c,
+          monthlyActionsLeft: remAct,
+          weeklyActionsLeft: remAct,
+          stateTurnoutBoosts: nextTurnoutBoosts,
+          playerStateSpendLastMonth: nextSpend,
+        },
+        lastNote: `Get Out The Vote (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) boosted turnout by +${perStateTurnout.toFixed(2)}%${targetInfo.targetScope === 'region' ? '/state' : ''}.`,
+      };
+    }
+
+    // New Local Action 3: Barnstorming (Swaying Undecideds — $0.5M, 1 Action, 3x on State vs 1x per State in Region; Tier 3+ for Region)
+    if (actionId === 'campaign-barnstorming') {
+      const cost = 0.5;
+      const targetInfo = resolveLocalCampaignTargets(game, payload);
+      if (targetInfo.blocked) return { ...game, lastNote: targetInfo.reason };
+      if ((game.treasury || 0) < cost) return { ...game, lastNote: 'Need $0.5M for Barnstorming tour.' };
+      const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
+      const nomName = game.presidentialTicket?.[pId];
+      const nomPol = nomName ? [...(game.sittingMembers || []), ...(game.politicians || [])].find((p) => p && p.name === nomName) : null;
+      const traits = Array.isArray(nomPol?.traits) ? nomPol.traits : [];
+      let traitMult = 1.0;
+      if (traits.includes('Polished')) traitMult += 0.25;
+      else if (traits.includes('Rising Star')) traitMult += 0.20;
+      else if (traits.includes('Undisciplined')) traitMult -= 0.20;
+      const tierMult = Math.max(0.35, 0.35 + targetInfo.playerTier * 0.13);
+      const normalSway = round(0.55 * eff.persuasion * tierMult * traitMult, 2);
+      const perStateSway = round(normalSway * targetInfo.scopeMult, 2);
+      const nextGenPers = { ...(c.generalPersuasionStateBoosts || {}) };
+      const nextBarnUndecided = { ...(c.barnstormingUndecidedBoosts || {}) };
+      const nextSpend = { ...(c.playerStateSpendLastMonth || {}) };
+      const spendPerState = round(cost / Math.max(1, targetInfo.stateIds.length), 2);
+
+      targetInfo.stateIds.forEach((sid) => {
+        nextGenPers[sid] = round(Number(nextGenPers[sid] || 0) + perStateSway, 2);
+        nextBarnUndecided[sid] = round(Number(nextBarnUndecided[sid] || 0) + perStateSway, 2);
+        nextSpend[sid] = round(Number(nextSpend[sid] || 0) + spendPerState, 2);
+      });
+
+      const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      return {
+        ...game,
+        treasury: round((game.treasury || 0) - cost, 2),
+        campaign: {
+          ...c,
+          monthlyActionsLeft: remAct,
+          weeklyActionsLeft: remAct,
+          generalPersuasionStateBoosts: nextGenPers,
+          barnstormingUndecidedBoosts: nextBarnUndecided,
+          playerStateSpendLastMonth: nextSpend,
+        },
+        lastNote: `Barnstorming (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) swayed +${perStateSway.toFixed(2)}% undecideds${targetInfo.targetScope === 'region' ? '/state' : ''}.`,
       };
     }
 
@@ -1471,6 +1705,11 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
     computeRivalDebatePerformance,
     NATIONAL_MANDATE_MONTHLY_YIELDS,
     getNationalMandateRallyPP,
+    CAMPAIGN_STEP_DEFS,
+    LOCAL_ACTION_MIN_REGION_TIER,
+    getCoalitionUnitySummitGain,
+    getAvailableLocalCampaignRegions,
+    resolveLocalCampaignTargets,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = global.CampaignOverhaul;

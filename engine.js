@@ -13162,6 +13162,7 @@ function supportByState(game, state, options = {}) {
       ? Math.min(7.5, game.generalCampaigns?.[stateId] || 0)
       : 0;
     const campaignDeployLift = sameAsPlayer ? (game.campaign?.deploymentBoosts?.[stateId] || 0) * 0.5 : 0;
+    const gotvSupportLift = sameAsPlayer ? Number(game.campaign?.stateTurnoutBoosts?.[stateId] || 0) * 0.35 : 0;
     const campaignOppoLift = sameAsPlayer ? (game.campaign?.oppoTargets?.[stateId] || 0) * 0.6 : 0;
     const campaignAdLift = sameAsPlayer ? (game.campaign?.campaignAdModifiers?.[stateId] || 0) * 0.5 * mediaProfile.earnedMediaMultiplier : 0;
     // [MC-BALANCE-TUNE] MC-04: Positive Digital/Podcasts & Local reach boosts swing-state persuasion support
@@ -13190,7 +13191,7 @@ function supportByState(game, state, options = {}) {
     }
     let rawScore = isOutOfTerritoryRegional
       ? 0.05
-      : Math.max(minFloor, (party.baseShare || 0.2) + regionalLean + affinity + rawCampaign + precisePlayerIdentity + generalCampaignLift + campaignDeployLift + campaignOppoLift + campaignAdLift + swingMediaLift + regBoost + generalPersuasionBoost + stateBaseCoattail + counterBoost + regionalEraBonus + regionalCalibration - splinterSpoilerLoss);
+      : Math.max(minFloor, (party.baseShare || 0.2) + regionalLean + affinity + rawCampaign + precisePlayerIdentity + generalCampaignLift + campaignDeployLift + gotvSupportLift + campaignOppoLift + campaignAdLift + swingMediaLift + regBoost + generalPersuasionBoost + stateBaseCoattail + counterBoost + regionalEraBonus + regionalCalibration - splinterSpoilerLoss);
     // Anchor state support to the actual state voter registration table (game.voterModel.states[stateId].affiliations)
     if (!isOutOfTerritoryRegional && vmAffSup && vmTotalAffSup > 0) {
       const regKey = (sameAsPlayer && player.custom) ? 'player' : identityId;
@@ -13201,7 +13202,7 @@ function supportByState(game, state, options = {}) {
       if (isMajor || regPct >= 1.0) {
         const indWeight = Math.max(0.05, regPct / Math.max(1, 100 - indPctSup));
         const indBonus = indPctSup * indWeight;
-        const regAnchored = Math.max(minFloor, regPct + indBonus + (rawCampaign * 0.25) + generalCampaignLift + campaignDeployLift + campaignOppoLift + campaignAdLift + swingMediaLift + generalPersuasionBoost - splinterSpoilerLoss);
+        const regAnchored = Math.max(minFloor, regPct + indBonus + (rawCampaign * 0.25) + generalCampaignLift + campaignDeployLift + gotvSupportLift + campaignOppoLift + campaignAdLift + swingMediaLift + generalPersuasionBoost - splinterSpoilerLoss);
         if (!isMajor) {
           rawScore = Math.max(rawScore, regAnchored);
         } else {
@@ -13217,7 +13218,7 @@ function supportByState(game, state, options = {}) {
       if ((!['people', 'heritage'].includes(identityId) && regPct < 12.0 && partisanShareSup < 15.0)
         || (regPct < 6.0 && partisanShareSup < 10.0)) {
         const indAllowance = indPctSup * clamp((regPct / 10.0) * 0.28 + (isMajor ? 0.06 : 0.01), 0.01, 0.35);
-        const activeLift = Math.max(0, (rawCampaign * 0.25) + generalCampaignLift + campaignDeployLift + campaignOppoLift + campaignAdLift + swingMediaLift + generalPersuasionBoost - splinterSpoilerLoss);
+        const activeLift = Math.max(0, (rawCampaign * 0.25) + generalCampaignLift + campaignDeployLift + gotvSupportLift + campaignOppoLift + campaignAdLift + swingMediaLift + generalPersuasionBoost - splinterSpoilerLoss);
         const capAtSub10 = Math.max(minFloor, (regPct * 1.65) + indAllowance + (activeLift * 0.65));
         const blend = clamp((regPct - 10.0) / 2.0, 0, 1);
         const anchoredCap = capAtSub10 + (rawScore - capAtSub10) * blend;
@@ -13403,8 +13404,9 @@ function turnout(game, party, state) {
     ? 2.0
     : 0;
 
-  // State Ballot Measure Turnout Driver (+3.0 in target state)
+  // State Ballot Measure & Get Out The Vote (GOTV) Turnout Drivers
   const ballotMeasureLift = party.id === 'player' ? (game.campaign?.ballotMeasures?.[stateId]?.turnoutBoost || 0) : 0;
+  const gotvTurnoutLift = party.id === 'player' ? Number(game.campaign?.stateTurnoutBoosts?.[stateId] || 0) : 0;
 
   // Regional & national splinter sit-out penalty
   const splinterTurnoutDrag = party.id === 'player'
@@ -13428,7 +13430,7 @@ function turnout(game, party, state) {
     ? Number(game.vpBaseTurnoutLift || 2.0)
     : 0;
 
-  const rawTurnout = (base + regionalChapters + morale + ticketLift + happinessLift + priorityTurnoutLift + keynoteLift + ballotMeasureLift + attackDogTurnoutLift - splinterTurnoutDrag - factionTurnoutDrag - cohabitationTurnoutDrag + eraTurnoutMod + (party.id === 'player' ? Math.log1p(game.memberships / 30) : 0)) * trustEffects.turnoutMultiplier;
+  const rawTurnout = (base + regionalChapters + morale + ticketLift + happinessLift + priorityTurnoutLift + keynoteLift + ballotMeasureLift + gotvTurnoutLift + attackDogTurnoutLift - splinterTurnoutDrag - factionTurnoutDrag - cohabitationTurnoutDrag + eraTurnoutMod + (party.id === 'player' ? Math.log1p(game.memberships / 30) : 0)) * trustEffects.turnoutMultiplier;
   const clampedTurnout = clamp(rawTurnout, 36, 86);
   const trCoreTurnout = getTrifectaReformsCore();
   if (trCoreTurnout && typeof trCoreTurnout.applyCompulsoryVotingTurnout === 'function') {
@@ -18376,6 +18378,11 @@ function startCampaignPhase(game) {
     actionStateEffects: {},
     telethonUsedMonth: 0,
     nationalMandateUsesThisMonth: 0,
+    unitySummitUsesThisMonth: 0,
+    unitySummitUsedMonth: 0,
+    step: 1,
+    stateTurnoutBoosts: {},
+    barnstormingUndecidedBoosts: {},
     finalBlitzCompleted: false,
     finalBlitzStops: [],
     finalBlitzEffects: {},
@@ -21928,6 +21935,9 @@ function advanceCampaignWeek(game) {
       playerStateSpendLastMonth: {},
       themeSelectedThisMonth: false,
       nationalMandateUsesThisMonth: 0,
+      unitySummitUsesThisMonth: 0,
+      unitySummitUsedMonth: 0,
+      step: 1,
       pendingDebate: nextDebate,
       activeCrises: [...(updatedBase.campaign.activeCrises || []).filter((c) => !c.resolved), ...newCrises],
       firedCrisisIds: nextFiredCrisisIds,
@@ -27897,9 +27907,20 @@ function takeActionInternal(game, actionId, payload = {}) {
     return startCampaignPhase(game);
   }
   if (actionId === 'advance-campaign-week' || actionId === 'advance-campaign-month') return advanceCampaignWeek(game);
-  // v0.18.2: Campaign Phase Overhaul actions
-  if (typeof window !== 'undefined' && window.CampaignOverhaul) {
-    const CO = window.CampaignOverhaul;
+  if (actionId === 'set-campaign-step') {
+    if (!game?.campaign) return game;
+    const nextStep = clamp(Math.round(Number(payload?.step || 1)), 1, 4);
+    return {
+      ...game,
+      campaign: {
+        ...game.campaign,
+        step: nextStep,
+      },
+    };
+  }
+  // v0.18.2 & v1.2.4: Campaign Phase Overhaul actions
+  const CO = (typeof window !== 'undefined' && window.CampaignOverhaul) || (typeof global !== 'undefined' && global.CampaignOverhaul) || null;
+  if (CO) {
     const p = payload?.payload ? payload.payload : (payload || {});
     if (actionId === 'select-campaign-theme') return CO.selectCampaignTheme(game, p.issueId || p.id);
     if (actionId === 'resolve-campaign-debate') return CO.resolveDebate(game, p);
@@ -27908,12 +27929,19 @@ function takeActionInternal(game, actionId, payload = {}) {
     if (actionId === 'release-oppo-dossier') return CO.releaseOppoDossier(game, p.dossierId || p.id);
     if (actionId === 'resolve-trail-ultimatum') return CO.resolveTrailUltimatum(game, p.ultimatumId || p.id, p.choice);
     if (actionId === 'resolve-final-blitz') return CO.resolveFinal72HoursBlitz(game, p.stateIds || p.states || []);
-    if (['campaign-microtarget-faction', 'campaign-town-hall-barnstorm', 'campaign-coalition-unity-summit', 'campaign-spoiler-wedge', 'campaign-viral-telethon', 'campaign-statehouse-blitz', 'statehouse-door-knock-blitz', 'campaign-general-persuasion-boost', 'campaign-national-mandate-rally'].includes(actionId)) {
+    if (['campaign-microtarget-faction', 'campaign-town-hall-barnstorm', 'campaign-coalition-unity-summit', 'campaign-spoiler-wedge', 'campaign-viral-telethon', 'campaign-statehouse-blitz', 'statehouse-door-knock-blitz', 'campaign-general-persuasion-boost', 'campaign-national-mandate-rally', 'campaign-recruitment-drive', 'campaign-get-out-the-vote', 'campaign-barnstorming'].includes(actionId)) {
       const res = CO.executeNewCampaignAction(game, actionId, p);
       if (res) {
         const synced = syncPartyStateWithLegacy(res);
-        if (['campaign-town-hall-barnstorm', 'campaign-general-persuasion-boost', 'campaign-microtarget-faction', 'campaign-statehouse-blitz', 'statehouse-door-knock-blitz'].includes(actionId)) {
-          return { ...synced, forecasters: buildForecasters(synced, { deferDistricts: true }) };
+        if (['campaign-town-hall-barnstorm', 'campaign-general-persuasion-boost', 'campaign-microtarget-faction', 'campaign-statehouse-blitz', 'statehouse-door-knock-blitz', 'campaign-recruitment-drive', 'campaign-get-out-the-vote', 'campaign-barnstorming'].includes(actionId)) {
+          const waveMomentum = computeWaveMomentum(synced);
+          return {
+            ...synced,
+            waveMomentum,
+            campaign: { ...synced.campaign, waveMomentum },
+            forecasters: buildForecasters(synced, { deferDistricts: true }),
+            partyApprovals: computeUnifiedPartyApproval(synced),
+          };
         }
         return synced;
       }
@@ -28557,22 +28585,22 @@ function takeActionInternal(game, actionId, payload = {}) {
     };
   }
   if (actionId === 'joint-fundraising') {
-    if (!game.campaign?.active || (game.campaign.weeklyActionsLeft || 0) <= 0) return game;
+    if (!game.campaign?.active || (game.campaign.weeklyActionsLeft ?? game.campaign.monthlyActionsLeft ?? 0) <= 0) return game;
     const identityId = ['people', 'heritage'].includes(game.player?.baseTemplateId) ? game.player.baseTemplateId : 'people';
     const pool = [...(game.sittingMembers || []).filter((m) => m.party === identityId), ...(game.roster || []).map((id) => memberFor(game, id)).filter(Boolean)];
     const leader = memberFor(game, payload.leaderId) || pool.slice().sort((a, b) => ((b.fame || 40) + (b.ratings?.charisma || 5) * 4) - ((a.fame || 40) + (a.ratings?.charisma || 5) * 4))[0];
-    const targetState = STATES.find((s) => s.id === payload.stateId) || STATES[0];
     const playerTier = clamp(Math.round(Number(getPartyInstitutionalTier(game, 'player'))), 0, 5);
     const raised = round(Number(TIER_FUNDRAISING_YIELD_MILLIONS[playerTier] ?? 0.25), 2);
     const nextSitting = (game.sittingMembers || []).map((m) => (leader && (m.id === leader.id || m.name === leader.name)
       ? enrichCandidateForV07({ ...m, fame: clamp((m.fame || 50) + 3, 1, 100), popularity: clamp((m.popularity ?? 55) + 1, 5, 98) })
       : m));
+    const remAct = Math.max(0, (game.campaign.weeklyActionsLeft ?? game.campaign.monthlyActionsLeft ?? 1) - 1);
     const updated = {
       ...game,
       treasury: round((Number(game.treasury) || 0) + raised, 2),
       sittingMembers: nextSitting,
-      campaign: { ...game.campaign, weeklyActionsLeft: Math.max(0, (game.campaign.weeklyActionsLeft ?? game.campaign.monthlyActionsLeft ?? 1) - 1), monthlyActionsLeft: Math.max(0, (game.campaign.weeklyActionsLeft ?? game.campaign.monthlyActionsLeft ?? 1) - 1) },
-      lastNote: `Joint Victory Fund with ${targetState.name} party chapters raised +${formatTierFundraiseAmount(raised)} (Tier ${playerTier}) directly into the campaign treasury.`,
+      campaign: { ...game.campaign, weeklyActionsLeft: remAct, monthlyActionsLeft: remAct },
+      lastNote: `Joint Victory Fund raised +${formatTierFundraiseAmount(raised)} (Tier ${playerTier}) nationwide directly into the campaign treasury.`,
     };
     return { ...updated, partyApprovals: computeUnifiedPartyApproval(updated) };
   }
@@ -31118,8 +31146,13 @@ function normalizeGame(parsed) {
   ready.campaign = {
     active: false,
     week: 0,
+    step: 1,
     maxWeeks: 5,
     weeklyActionsLeft: 8, monthlyActionsLeft: 8, maxMonthlyActions: 8,
+    unitySummitUsesThisMonth: 0,
+    unitySummitUsedMonth: 0,
+    stateTurnoutBoosts: {},
+    barnstormingUndecidedBoosts: {},
     deploymentBoosts: {},
     recommendedStates: [],
     weeklyRequests: [],
@@ -31136,6 +31169,10 @@ function normalizeGame(parsed) {
     weeklyLog: [],
     ...(ready.campaign || {}),
   };
+  ready.campaign.step = clamp(Math.round(Number(ready.campaign.step || 1)), 1, 4);
+  ready.campaign.unitySummitUsesThisMonth = Math.max(0, Math.round(Number(ready.campaign.unitySummitUsesThisMonth || 0)));
+  if (!ready.campaign.stateTurnoutBoosts || typeof ready.campaign.stateTurnoutBoosts !== 'object') ready.campaign.stateTurnoutBoosts = {};
+  if (!ready.campaign.barnstormingUndecidedBoosts || typeof ready.campaign.barnstormingUndecidedBoosts !== 'object') ready.campaign.barnstormingUndecidedBoosts = {};
   ready.candidateFunding = (ready.candidateFunding && Object.keys(ready.candidateFunding).length)
     ? ready.candidateFunding
     : (ready.phase === 'general-campaign' ? initializeCandidateFunding(ready).candidateFunding : {});
