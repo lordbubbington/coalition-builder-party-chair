@@ -2612,13 +2612,6 @@ input[data-pri-asset] {
 /* ==========================================================================
    AGENT 6: CUSTOM PARTIES, REGISTRATION & ACTIONS OVERHAUL STYLES
    ========================================================================== */
-.vibe-morning-wire {
-  width: 100%;
-  background: rgba(226, 189, 112, 0.08);
-  border-bottom: 1px solid rgba(226, 189, 112, 0.25);
-  font-family: 'Spectral', Georgia, serif;
-}
-
 .ballot-access-badge {
   display: inline-flex;
   align-items: center;
@@ -7282,3 +7275,156 @@ table, td, th, output,
   border: 1px solid rgba(148, 163, 184, 0.26);
 }
 .v122-demand-card.is-removed { opacity: 0.48; text-decoration: line-through; border-style: dashed; }
+
+/* [v1.2.4] Full-Screen 4D Political Axis Faction Web */
+.fw-fullscreen-stage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: calc(100vh - 135px);
+  border: 1px solid rgba(226, 189, 112, 0.28);
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(16, 26, 40, 0.96), rgba(9, 15, 24, 0.98));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+.fw-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(12, 20, 32, 0.94);
+  border-bottom: 1px solid var(--line);
+}
+.fw-toolbar-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fw-kpi-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fw-kpi-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.fw-toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.fw-btn-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.fw-ctrl-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #131e2c;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.fw-ctrl-btn:hover { border-color: rgba(226, 189, 112, 0.5); color: var(--gold); }
+.fw-ctrl-btn.selected {
+  border-color: var(--gold);
+  background: rgba(226, 189, 112, 0.18);
+  color: var(--gold);
+}
+.fw-stage-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  flex: 1;
+  min-height: 580px;
+}
+.fw-canvas-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 580px;
+  background: #090f18;
+  overflow: hidden;
+  user-select: none;
+  cursor: grab;
+}
+.fw-canvas-wrap.is-dragging { cursor: grabbing; }
+.fw-svg {
+  width: 100%;
+  height: 100%;
+  min-height: 560px;
+  display: block;
+}
+.fw-party-web-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 8px 14px;
+  background: rgba(11, 17, 26, 0.92);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.fw-legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text); font-weight: 600; }
+.fw-legend-item i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.fw-legend-hint { margin-left: auto; font-size: 11px; color: var(--dim); }
+.fw-hover-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 12;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(10, 16, 26, 0.96);
+  border: 1px solid rgba(226, 189, 112, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.fw-inspector-drawer {
+  border-left: 1px solid var(--line);
+  background: rgba(14, 23, 36, 0.96);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.fw-inspector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.fw-party-swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.fw-4d-coords {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.fw-coord-pill {
+  padding: 6px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fw-coord-pill small { font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.fw-coord-pill b { font-size: 13px; color: #f8fafc; }
+.fw-inspector-actions { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.fw-inspector-empty { padding: 12px 4px; }
+@media (max-width: 980px) {
+  .fw-stage-body { grid-template-columns: 1fr; }
+  .fw-inspector-drawer { border-left: 0; border-top: 1px solid var(--line); max-height: 360px; }
+}

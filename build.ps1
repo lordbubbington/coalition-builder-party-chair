@@ -62,6 +62,7 @@ try {
         (Join-Path $projectDir 'persistence-core.js'),
         (Join-Path $projectDir 'custom-party-core.js'),
         (Join-Path $projectDir 'faction-core.js'),
+        (Join-Path $projectDir 'faction-web-4d.js'),
         (Join-Path $projectDir 'ui-setup-views.js'),
         # [OFF-CYCLE]
         (Join-Path $projectDir 'off-cycle-interlude.js'),
