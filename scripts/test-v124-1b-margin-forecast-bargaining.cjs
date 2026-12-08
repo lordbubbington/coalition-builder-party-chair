@@ -151,7 +151,7 @@ console.log('\n=== Suite 1: Margin Distance Exact Fixes & Within X% Filter ===')
   // 1A: Candidate Budget Triage for 3rd party ('green') uses live polling (not 2-party Dem formula) + custom redistricted House map + State Leg slates
   let g3 = Engine.createGame({ seed: 202820, partyId: 'green' });
   g3.phase = 'campaign';
-  g3.campaign = { ...(g3.campaign || {}), active: true, week: 1, maxWeeks: 5, monthlyActionsLeft: 5, weeklyActionsLeft: 5 };
+  g3.campaign = { ...(g3.campaign || {}), active: true, week: 1, maxWeeks: 5, step: 3, monthlyActionsLeft: 5, weeklyActionsLeft: 5 };
   // Give Green a redistricted custom House map district & senate/gov/state-leg funding entries
   g3.currentHouseMap = {
     districts: [

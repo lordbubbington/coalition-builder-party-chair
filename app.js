@@ -5973,7 +5973,7 @@ function getRecommendedCampaignTargets(maxCount = 10) {
 
   const computePlayerBreakdownMargin = (stateObj, districtObj, raceKey) => {
     const bd = getStatePollingBreakdown(stateObj, districtObj, raceKey);
-    const rows = Array.isArray(bd?.rows) ? bd.rows : [];
+    const rows = Array.isArray(bd?.sorted) ? bd.sorted : (Array.isArray(bd?.rows) ? bd.rows : []);
     const pRow = rows.find((r) => (isCustom ? r.id === 'player' : (r.canonicalId === pId || r.id === pId)));
     if (pRow && rows.length >= 2) {
       const sortedRows = [...rows].sort((a, b) => Number(b.share || 0) - Number(a.share || 0));
@@ -6072,7 +6072,12 @@ function getRecommendedCampaignTargets(maxCount = 10) {
   govTargets.sort((a, b) => (a.absMargin - b.absMargin) || a.stateId.localeCompare(b.stateId));
 
   // 4. House races <= 5.0%
-  const activeHouseMap = (game?.currentHouseMap?.modelDistricts?.length ? game.currentHouseMap.modelDistricts : (game?.currentHouseMap?.districts?.length ? game.currentHouseMap.districts : null));
+  const activeHouseMap = (game?.currentHouseMap?.modelDistricts?.length
+    ? game.currentHouseMap.modelDistricts
+    : (game?.currentHouseMap?.districts?.length ? game.currentHouseMap.districts : null))
+    || (game?.activeHouseMapKey && (game[game.activeHouseMapKey]?.modelDistricts?.length || game[game.activeHouseMapKey]?.districts?.length)
+      ? (game[game.activeHouseMapKey].modelDistricts || game[game.activeHouseMapKey].districts)
+      : null);
   const houseDists = activeHouseMap || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
   const houseTargets = [];
   if (results.length + senateTargets.length + govTargets.length < maxCount) {

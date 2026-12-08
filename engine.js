@@ -18162,7 +18162,7 @@ function initializeCandidateFunding(game) {
   const govStates = game?.activeGubernatorialStates || window.PartyChairData.VERSION_01_GUBERNATORIAL_ELECTIONS || [];
   senateRaces.forEach((r) => registerRace(`senate:${r.state}`, 'Senate', 5, 2.5));
   govStates.forEach((s) => registerRace(`governor:${s}`, 'Governor', 3, 1.5));
-  (window.PartyChairData.VERSION_01_HOUSE_DISTRICTS || []).forEach((d) => registerRace(`house:${d.id}`, 'House', 1, 0.5));
+  (legislativeDistricts(game) || window.PartyChairData.VERSION_01_HOUSE_DISTRICTS || []).forEach((d) => registerRace(`house:${d.id}`, 'House', 1, 0.5));
   // Register chamber-level State Legislature slates: major parties get all chambers; 3rd parties ONLY get chambers with an active slate (tier > 0)
   STATES.forEach((st) => {
     if (!st || st.id === 'DC') return;
