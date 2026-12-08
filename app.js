@@ -96,6 +96,14 @@ let summitModalFactionId = null;
 let commissionedPollsModalOpen = false;
 let factionCategoryFilter = 'player';
 let factionInspectorState = 'CA';
+let factionWebViewMode = '3d';
+let factionWebPartyFilter = 'all';
+let factionWebYaw = -0.60;
+let factionWebPitch = 0.44;
+let factionWebZoom = 1.0;
+let factionWebPanX = 0;
+let factionWebPanY = 0;
+let factionWebSelectedId = null;
 let kingmakerSelectedPartner = null;
 let kingmakerSelectedConcession = 'gavels';
 let kingmakerReformType = 'rcv';
@@ -1911,7 +1919,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.3</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.4</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1939,7 +1947,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.2.3 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.2.4 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -7072,6 +7080,53 @@ function resolveControlPartyLabel(party, g = game) {
   if (meta?.name) return meta.name;
   return party ? String(party) : 'Unknown';
 }
+const SENATE_SPLIT_COLOR_BLENDS = Object.freeze({
+  'green+people': { color: '#0d9488', label: 'Teal' },
+  'green+heritage': { color: '#7c8594', label: 'Gray' },
+  'green+liberty': { color: '#a3e635', label: 'Yellowish Green' },
+  'liberty+people': { color: '#14532d', label: 'Dark Green' },
+  'heritage+liberty': { color: '#f97316', label: 'Orange' },
+  'heritage+people': { color: '#8654a4', label: 'Purple' },
+});
+function resolveCombinedSenateSplitColor(p1, p2, s1 = null, s2 = null, g = game) {
+  const canon = (rawP, seat) => {
+    const resolved = resolveCanonicalControlPartyId(rawP, g);
+    if (seat?.isIndependent && (seat.caucus === 'people' || seat.caucus === 'heritage')) {
+      return seat.caucus;
+    }
+    if (resolved === 'ind-dem') return 'people';
+    if (resolved === 'ind-rep') return 'heritage';
+    return resolved;
+  };
+  const c1 = canon(p1 || s1?.party || s1?.caucus, s1);
+  const c2 = canon(p2 || s2?.party || s2?.caucus, s2);
+  if (c1 === 'people' && c2 === 'people') {
+    return { color: '#3478c8', statusLabel: 'Democratic Delegation (Both Dem)', blendName: 'Blue', isSplit: false };
+  }
+  if (c1 === 'heritage' && c2 === 'heritage') {
+    return { color: '#c9474e', statusLabel: 'Republican Delegation (Both GOP)', blendName: 'Red', isSplit: false };
+  }
+  if (c1 && c1 === c2) {
+    const lbl = resolveControlPartyLabel(c1, g);
+    return {
+      color: resolveControlPartyColor(c1, g) || '#14b8a6',
+      statusLabel: `${lbl} Delegation (Both ${lbl})`,
+      blendName: lbl,
+      isSplit: false,
+    };
+  }
+  const pairKey = [c1 || 'unknown', c2 || 'unknown'].sort().join('+');
+  const blend = SENATE_SPLIT_COLOR_BLENDS[pairKey] || { color: '#8654a4', label: 'Purple' };
+  const l1 = resolveControlPartyLabel(c1, g);
+  const l2 = resolveControlPartyLabel(c2, g);
+  return {
+    color: blend.color,
+    statusLabel: `Split Delegation (${l1} + ${l2} · ${blend.label})`,
+    blendName: blend.label,
+    isSplit: true,
+    pairKey,
+  };
+}
 function computeStateLegLargestParty(stateId, g = game) {
   const rawChambers = g?.stateLegislatures?.[stateId] || MAPS.legislatures[stateId] || [];
   const [lowerRaw, upperRaw] = rawChambers;
@@ -7762,31 +7817,17 @@ function nationalMapSvg(mode, options = {}) {
         return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
       }).join('');
     } else {
-      // REQ-163: Combined 50-State Senate Map: Blue (Both Dem), Red (Both GOP), Purple (Split: 1 Dem + 1 GOP)
+      // REQ-163 & v1.2.4: Combined 50-State Senate Delegation Map with explicit 2-party split color blends
       geometry = stateRows.map((state) => {
         const pair = (senatePairByState.get(state.id) || []).slice().sort((a, b) => a.classNum - b.classNum);
         const stateVoters = voterStates.get(state.id);
         const s1 = pair[0];
         const s2 = pair[1] || pair[0];
-        const isDem = (s) => s && (s.caucus === 'people' || s.party === 'people');
-        const isGop = (s) => s && (s.caucus === 'heritage' || s.party === 'heritage');
-
         const p1 = s1?.party || s1?.caucus;
         const p2 = s2?.party || s2?.caucus;
-        let fillColor, statusLabel;
-        if (isDem(s1) && isDem(s2)) {
-          fillColor = '#3478c8'; // Blue
-          statusLabel = 'Democratic Delegation (Both Dem)';
-        } else if (isGop(s1) && isGop(s2)) {
-          fillColor = '#c9474e'; // Red
-          statusLabel = 'Republican Delegation (Both GOP)';
-        } else if (p1 && p1 === p2 && !['people', 'heritage'].includes(p1)) {
-          fillColor = resolveControlPartyColor(p1, game) || '#14b8a6';
-          statusLabel = `${resolveControlPartyLabel(p1, game)} Delegation (Both ${resolveControlPartyLabel(p1, game)})`;
-        } else {
-          fillColor = '#8654a4'; // Purple
-          statusLabel = `Split Delegation (${resolveControlPartyLabel(p1, game)} + ${resolveControlPartyLabel(p2, game)})`;
-        }
+        const splitMeta = resolveCombinedSenateSplitColor(p1, p2, s1, s2, game);
+        const fillColor = splitMeta.color;
+        const statusLabel = splitMeta.statusLabel;
         const delegationText = pair.map((s) => `Class ${V07 ? V07.normalizeSenateClassRoman(s.classNum) : s.classNum}: ${s.incumbent || s.label} [${s.affiliationLabel}]`).join(' · ');
         const title = `${state.name || state.id} (${state.id}) · ${statusLabel} · ${delegationText} · ${formatMillions(stateVoters?.representedVoters || 0)}M modeled voters`;
         return `<path style="fill:${fillColor}" class="map-state-shape" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="${state.id}" tabindex="0"><title>${safe(title)}</title></path>`;
@@ -8004,7 +8045,17 @@ function nationalMapSvg(mode, options = {}) {
     }).join('');
     legend = `<div class="map-legend"><span><i class="party-dem"></i>${safe(demName)}</span><span><i class="party-rep"></i>${safe(repName)}</span>${thirdPresLegend}</div>`;
   } else if (mode === 'senate-combined') {
-    legend = `<div class="map-legend"><span><i class="party-dem"></i>Both Senators Democratic (or caucus Dem)</span><span><i class="party-rep"></i>Both Senators Republican (or caucus GOP)</span><span><i class="party-split"></i>Split Delegation (Purple)</span><span><i class="party-other"></i>Third-Party / Independent</span></div>`;
+    legend = `<div class="map-legend">
+      <span><i class="party-dem"></i>Both Democratic</span>
+      <span><i class="party-rep"></i>Both Republican</span>
+      <span><i class="party-split"></i>Dem + GOP (Purple)</span>
+      <span><i style="background:#0d9488"></i>Green + Dem (Teal)</span>
+      <span><i style="background:#7c8594"></i>Green + GOP (Gray)</span>
+      <span><i style="background:#a3e635"></i>Green + Lib (Yellow-Green)</span>
+      <span><i style="background:#14532d"></i>Lib + Dem (Dark Green)</span>
+      <span><i style="background:#f97316"></i>GOP + Lib (Orange)</span>
+      <span><i class="party-other"></i>Other Same-Party / Ind</span>
+    </div>`;
   } else if (mode === 'senate-class' || mode === 'senate') {
     const activeRoman = targetSenateClassNum === 1 ? 'I' : targetSenateClassNum === 2 ? 'II' : 'III';
     legend = `<div class="map-legend"><span><i class="party-dem"></i>Democratic Incumbent</span><span><i class="party-rep"></i>Republican Incumbent</span><span><i class="party-ind-dem"></i>Independent (Caucuses Dem)</span><span><i style="background:#334155"></i>No Class ${activeRoman} seat up</span></div>`;
@@ -8361,7 +8412,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.2.3 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.2.4 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -9710,51 +9761,70 @@ function factionsTabMarkup() {
   const swingFactions = catalog.filter((f) => f && (f.partyId === 'independent' || f.partyId === 'unaffiliated' || f.partyId === 'none' || (!f.partyId && String(f.id || '').startsWith('swg_'))));
   const minorFactions = catalog.filter((f) => f && !['people', 'heritage', 'independent', 'unaffiliated', 'none'].includes(f.partyId) && (f.partyId || !String(f.id || '').startsWith('swg_')));
 
+  const _fwMod = window.FactionWeb4D || null;
+  const _fwStageHtml = _fwMod?.renderFactionWebStageHtml
+    ? _fwMod.renderFactionWebStageHtml({
+        game,
+        factions: catalog,
+        voterTotals,
+        designations,
+        happinessMap,
+        confidenceMap,
+        playerIdentity: identity,
+        getPartyColor: resolveControlPartyColor,
+        getPartyLabel: resolveControlPartyLabel,
+        viewState: {
+          viewMode: factionWebViewMode,
+          partyFilter: factionWebPartyFilter,
+          yaw: factionWebYaw,
+          pitch: factionWebPitch,
+          zoom: factionWebZoom,
+          panX: factionWebPanX,
+          panY: factionWebPanY,
+          selectedFactionId: factionWebSelectedId,
+        },
+        summary: {
+          avgH,
+          grassrootsMult,
+          leadingName: leadingFaction?.name || 'Core Coalition',
+        },
+      })
+    : '';
+
+  const _pendingDemandsList = (game.coalitionDemands || []).filter((d) => d.status === 'pending');
+  const _activeThreatsList = (game.factionBoltThreats || []).filter((t) => t.status !== 'appeased' && t.status !== 'expelled');
+  const _hasUrgentBanners = Boolean(_pendingDemandsList.length || _activeThreatsList.length || (game.activeSplinters || []).length || turnoutDragActive);
+
   return `
     <div class="v15-factions-layout">
       ${/* v0.18.8 CAUCUS & DYNAMIC FACTION HOOK */ (typeof FactionCaucusUI !== 'undefined' && FactionCaucusUI.renderThreePartyChaosBanner) ? FactionCaucusUI.renderThreePartyChaosBanner(game) : ''}
       ${/* v0.18.8 CAUCUS & DYNAMIC FACTION HOOK */ (typeof FactionCaucusUI !== 'undefined' && FactionCaucusUI.renderCaucusOverviewPanel) ? FactionCaucusUI.renderCaucusOverviewPanel(game, identity) : ''}
-      <!-- Top Executive Overview & KPI Strip -->
-      <section class="panel section-panel">
-        <div class="section-heading">
-          <div>
-            <div class="eyebrow">National Coalition Dynamics · Standing & Confidence</div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-              <h2 style="margin:0">National Faction Health & 51-State Allocations</h2>
-              ${partyDoctrineBadgeMarkup(game)}
-            </div>
-          </div>
-        </div>
-
-        ${(() => {
-          const pendingDemands = (game.coalitionDemands || []).filter((d) => d.status === 'pending');
-          if (!pendingDemands.length) return '';
-          return pendingDemands.map((demand) => `
-            <div class="v07-backlash-warning" style="margin-bottom:12px;border:1px solid rgba(245,158,11,0.5);background:rgba(245,158,11,0.08);padding:12px 14px;border-radius:8px;font-size:13px">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-                <div>
-                  <div class="eyebrow" style="color:#f59e0b;font-size:11px">Binding Coalition Demand</div>
-                  <h4 style="margin:2px 0 4px;font-size:15px">${safe(demand.title)}</h4>
-                  <span style="display:block;font-size:12px;color:var(--text)">${safe(demand.narrative)}</span>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button type="button" class="button button-small button-gold" data-demand-action="accept" data-demand-id="${safe(demand.id)}">Accept Demand</button>
-                  ${demand.type === 'rival_quarantine' ? `<button type="button" class="button button-small" data-demand-action="fake_compliance" data-demand-id="${safe(demand.id)}">Public Repudiation Only</button>` : ''}
-                  <button type="button" class="button button-small" data-demand-action="refuse" data-demand-id="${safe(demand.id)}">Refuse</button>
-                </div>
+      ${_hasUrgentBanners ? `
+      <section class="panel section-panel" style="padding:12px 16px;margin-bottom:12px">
+        ${_pendingDemandsList.map((demand) => `
+          <div class="v07-backlash-warning" style="margin-bottom:8px;border:1px solid rgba(245,158,11,0.5);background:rgba(245,158,11,0.08);padding:10px 14px;border-radius:8px;font-size:13px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+              <div>
+                <div class="eyebrow" style="color:#f59e0b;font-size:11px">Binding Coalition Demand</div>
+                <h4 style="margin:2px 0 4px;font-size:15px">${safe(demand.title)}</h4>
+                <span style="display:block;font-size:12px;color:var(--text)">${safe(demand.narrative)}</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="button button-small button-gold" data-demand-action="accept" data-demand-id="${safe(demand.id)}">Accept Demand</button>
+                ${demand.type === 'rival_quarantine' ? `<button type="button" class="button button-small" data-demand-action="fake_compliance" data-demand-id="${safe(demand.id)}">Public Repudiation Only</button>` : ''}
+                <button type="button" class="button button-small" data-demand-action="refuse" data-demand-id="${safe(demand.id)}">Refuse</button>
               </div>
             </div>
-          `).join('');
-        })()}
+          </div>
+        `).join('')}
 
         ${(() => {
-          const activeThreats = (game.factionBoltThreats || []).filter((t) => t.status !== 'appeased' && t.status !== 'expelled');
-          if (!activeThreats.length) return '';
+          if (!_activeThreatsList.length) return '';
           const canAct = game.campaign?.active ? (game.campaign.weeklyActionsLeft || 0) > 0 : true;
           const actLabel = game.campaign?.active ? ' · 1 Act' : '';
           const platformActLabel = game.campaign?.active ? ' (1 Act)' : '';
-          return activeThreats.map((threat) => `
-            <div class="v07-backlash-warning" style="margin-bottom:12px;border:1px solid hsl(7 62% 59%);background:hsla(7, 62%, 59%, 0.14);padding:12px 14px;border-radius:8px;color:#ffd0c8;font-size:13px">
+          return _activeThreatsList.map((threat) => `
+            <div class="v07-backlash-warning" style="margin-bottom:8px;border:1px solid hsl(7 62% 59%);background:hsla(7, 62%, 59%, 0.14);padding:10px 14px;border-radius:8px;color:#ffd0c8;font-size:13px">
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
                 <div>
                   <b>⚠️ BOLT ULTIMATUM — ${safe(threat.factionName || threat.factionId)} (${threat.turnsRemaining ?? 2} Turn${(threat.turnsRemaining ?? 2) === 1 ? '' : 's'} Remaining)</b>
@@ -9770,48 +9840,22 @@ function factionsTabMarkup() {
         })()}
 
         ${(game.activeSplinters || []).length ? `
-          <div class="v07-backlash-warning" style="margin-bottom:12px;border:1px solid hsl(32 48% 48%);background:hsla(32, 48%, 48%, 0.12);padding:10px 14px;border-radius:8px;font-size:12.5px">
+          <div class="v07-backlash-warning" style="margin-bottom:8px;border:1px solid hsl(32 48% 48%);background:hsla(32, 48%, 48%, 0.12);padding:10px 14px;border-radius:8px;font-size:12.5px">
             <b>⚡ Active Splinter Fourth Party:</b> ${(game.activeSplinters || []).map((sp) => `<b>${safe(sp.name || sp.id)}</b>`).join(', ')} — Actively competing for disaffected base voters across battleground states.
           </div>
         ` : ''}
 
         ${turnoutDragActive ? `
-          <div class="v07-backlash-warning" style="margin-bottom:14px;border:1px solid #e8887e;background:rgba(232,136,126,0.12);padding:10px 14px;border-radius:6px;color:#ff9e94;font-size:13px">
+          <div class="v07-backlash-warning" style="margin-bottom:4px;border:1px solid #e8887e;background:rgba(232,136,126,0.12);padding:10px 14px;border-radius:6px;color:#ff9e94;font-size:13px">
             ⚠ <b>TURNOUT DRAG ACTIVE:</b> Average Faction Happiness for ${safe(game.player.name)} is <b>${avgH.toFixed(1)}/100</b> (below the 45 threshold). A nationwide base turnout penalty of <b>−9.0%</b> is currently applied across all federal and state races.
           </div>
         ` : ''}
+      </section>` : ''}
 
-        <div class="v15-kpi-grid">
-          <div class="v15-kpi-card">
-            <small>Party Average Happiness</small>
-            <b style="color:${avgH < 45 ? '#e8887e' : avgH < 60 ? '#e2bd70' : '#75c89a'}">${avgH.toFixed(1)} <small>/ 100</small></b>
-            <div class="meter"><i style="width:${avgH}%;--meter:${avgH < 45 ? '#e8887e' : avgH < 60 ? '#e2bd70' : '#75c89a'}"></i></div>
-            <span>${turnoutDragActive ? '⚠ Below 45 threshold (−9% turnout drag)' : 'Above threshold (Full turnout readiness)'}</span>
-          </div>
+      <!-- Dedicated Full-Screen 4D Political Axis Faction Web -->
+      ${_fwStageHtml}
 
-          <div class="v15-kpi-card">
-            <small>Grassroots Multiplier</small>
-            <b style="color:var(--gold)">${grassrootsMult.toFixed(3)}x</b>
-            <div class="meter"><i style="width:${Math.min(100, grassrootsMult * 65)}%;--meter:var(--gold)"></i></div>
-            <span>Scales volunteer energy and field outreach with coalition morale</span>
-          </div>
-
-          <div class="v15-kpi-card">
-            <small>Dominant Leading Faction</small>
-            <b style="color:#d9e2ea;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${safe(leadingFaction?.name || 'Liberal Establishment')}</b>
-            <span class="v15-badge badge-gold" style="width:fit-content;margin-top:6px">👑 Leading Faction</span>
-            <span>Dictates national platform posture & party identity</span>
-          </div>
-
-          <div class="v15-kpi-card">
-            <small>Registered Party Voters</small>
-            <b>${(totalPartyVoters / 1_000_000).toFixed(2)}M <small>/ 155M</small></b>
-            <div class="meter"><i style="width:${(totalPartyVoters / 155_000_000) * 100}%;--meter:var(--blue)"></i></div>
-            <span>${partyFactions.length} internal factions registered across all 50 states + DC</span>
-          </div>
-        </div>
-      </section>
-
+      <div id="factions-directory-anchor"></div>
       <!-- Active Coalition Compacts Widget -->
       ${activeCompactsWidgetMarkup()}
 
@@ -10089,38 +10133,6 @@ function diaryMarkup() {
     .reverse();
   if (!entries.length) return `<p class="quiet-note">Your organizing record will appear here as you make decisions.</p>`;
   return entries.map((entry) => `<div class="diary-entry"><span>${entry.turn ? `T${entry.turn}` : `T${(game.chairTurn || 0) + 1}`}</span><p>${safe(entry.line)}</p></div>`).join('');
-}
-
-/* ==========================================================================
-   FULLSCREEN APP SHELL & ATMOSPHERIC WIRE
-   ========================================================================== */
-function getMorningWireHeadline(game) {
-  const year = game.year || 2028;
-  const isCamp = Boolean(game.campaign?.active);
-  const currentPp = window.PartyChairEngine?.getPoliticalPower ? window.PartyChairEngine.getPoliticalPower(game) : Number(game.politicalPower ?? 50);
-  const phaseLabel = isCamp ? `CAMPAIGN MONTH ${game.campaign.month || game.campaign.week}/5 · ${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8} ACTIONS REMAINING` : `RECRUITMENT PHASE · ${currentPp} PP AVAILABLE`;
-  const presLead = (game.phase === 'complete')
-    ? (game.lastElection?.presidential ? `${game.lastElection.presidential.winnerName || 'Winner'} claims Electoral College victory` : 'Election concluded')
-    : (game.forecasters?.cooked?.rating || 'Ossoff-Vance battleground remains tight across Sunbelt and Rust Belt');
-
-  const isMinor = Boolean(game.player?.custom) || !['people', 'heritage'].includes(game.player?.baseTemplateId);
-  const customOrMinor = game.player?.custom
-    ? `${safe(game.player.name)} surges as autonomous third force in ${game?.year || 2028} landscape`
-    : (isMinor ? `${safe(game.player.name)} mounts nationwide 50-state ballot access offensive` : null);
-  const story = customOrMinor || presLead;
-
-  // [v0.18.4 MEDIA-SHOCKS]
-  const msChyron = window.MediaShocksSystem?.getChyronOverride ? window.MediaShocksSystem.getChyronOverride(game) : null;
-  const dynamicChyron = msChyron || (window.PartyChairData?.getDynamicCableNewsChyron ? window.PartyChairData.getDynamicCableNewsChyron(game) : null);
-  const tagLabel = dynamicChyron ? dynamicChyron.categoryLabel : 'THE BELTWAY RUNDOWN';
-  const headlineText = dynamicChyron ? dynamicChyron.headline : `DISPATCH: ${story} — Field directors report high voter interest as ballot retention deadlines approach.`;
-
-  return `<div class="wire-inner" style="display:flex;align-items:center;gap:12px;padding:8px 16px;background:rgba(226,189,112,0.08);border-bottom:1px solid rgba(226,189,112,0.25);font-size:12.5px">
-    <span class="wire-tag" style="background:var(--gold);color:#0b1118;font-weight:800;font-size:10.5px;padding:2px 8px;border-radius:3px;letter-spacing:0.05em">${safe(tagLabel)}</span>
-    <span class="wire-time" style="color:var(--text-muted);font-weight:600;font-size:11.5px">${year} · ${phaseLabel}</span>
-    <span class="wire-headline" style="flex:1;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b>ALERT:</b> ${safe(headlineText)}</span>
-    <span class="wire-pulse" style="color:var(--gold);font-weight:700;font-size:11px;letter-spacing:0.05em;display:flex;align-items:center;gap:4px"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#55bf78"></span>LIVE WIRE</span>
-  </div>`;
 }
 
 /* ==========================================================================
@@ -11258,12 +11270,11 @@ function campaignMarkup() {
     </header>
 
     <main class="screen campaign-screen ${robotPartyThemeClass()}">
-      <div class="vibe-morning-wire">${getMorningWireHeadline(game)}</div>
       <section class="dashboard-head">
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.3</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.4</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -11336,7 +11347,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.3</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.4</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -14037,6 +14048,124 @@ function bind() {
     render();
   }));
 
+  // Factions Tab: 4D Faction Web Controls & Interactions (v1.2.4)
+  document.querySelectorAll('[data-fw-view]').forEach((btn) => btn.addEventListener('click', () => {
+    factionWebViewMode = btn.dataset.fwView || '3d';
+    factionWebPanX = 0;
+    factionWebPanY = 0;
+    render();
+  }));
+  document.querySelectorAll('[data-fw-party]').forEach((btn) => btn.addEventListener('click', () => {
+    factionWebPartyFilter = btn.dataset.fwParty || 'all';
+    render();
+  }));
+  document.querySelectorAll('[data-fw-orbit]').forEach((btn) => btn.addEventListener('click', () => {
+    const dir = btn.dataset.fwOrbit;
+    if (dir === 'left') factionWebYaw -= 0.22;
+    else if (dir === 'right') factionWebYaw += 0.22;
+    else if (dir === 'up') factionWebPitch = Math.max(-1.2, factionWebPitch - 0.18);
+    else if (dir === 'down') factionWebPitch = Math.min(1.2, factionWebPitch + 0.18);
+    render();
+  }));
+  document.querySelectorAll('[data-fw-zoom]').forEach((btn) => btn.addEventListener('click', () => {
+    const mode = btn.dataset.fwZoom;
+    if (mode === 'in') factionWebZoom = Math.min(2.4, Math.round((factionWebZoom + 0.2) * 100) / 100);
+    else if (mode === 'out') factionWebZoom = Math.max(0.7, Math.round((factionWebZoom - 0.2) * 100) / 100);
+    else {
+      factionWebZoom = 1.0;
+      factionWebPanX = 0;
+      factionWebPanY = 0;
+      factionWebYaw = -0.60;
+      factionWebPitch = 0.44;
+    }
+    render();
+  }));
+  document.querySelector('#fw-close-inspector')?.addEventListener('click', () => {
+    factionWebSelectedId = null;
+    render();
+  });
+  document.querySelectorAll('[data-faction-web-node]').forEach((nodeEl) => {
+    nodeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      factionWebSelectedId = nodeEl.dataset.factionWebNode || null;
+      render();
+    });
+    nodeEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        factionWebSelectedId = nodeEl.dataset.factionWebNode || null;
+        render();
+      }
+    });
+    nodeEl.addEventListener('mouseenter', (e) => {
+      const tip = document.querySelector('#faction-web-hover-tooltip');
+      const wrap = document.querySelector('#faction-web-canvas-wrap');
+      const titleNode = nodeEl.querySelector('title');
+      if (!tip || !wrap || !titleNode) return;
+      tip.textContent = titleNode.textContent || '';
+      tip.hidden = false;
+      const rect = wrap.getBoundingClientRect();
+      tip.style.left = `${Math.max(8, Math.min(rect.width - 270, e.clientX - rect.left + 12))}px`;
+      tip.style.top = `${Math.max(8, Math.min(rect.height - 90, e.clientY - rect.top + 12))}px`;
+    });
+    nodeEl.addEventListener('mousemove', (e) => {
+      const tip = document.querySelector('#faction-web-hover-tooltip');
+      const wrap = document.querySelector('#faction-web-canvas-wrap');
+      if (!tip || !wrap || tip.hidden) return;
+      const rect = wrap.getBoundingClientRect();
+      tip.style.left = `${Math.max(8, Math.min(rect.width - 270, e.clientX - rect.left + 12))}px`;
+      tip.style.top = `${Math.max(8, Math.min(rect.height - 90, e.clientY - rect.top + 12))}px`;
+    });
+    nodeEl.addEventListener('mouseleave', () => {
+      const tip = document.querySelector('#faction-web-hover-tooltip');
+      if (tip) tip.hidden = true;
+    });
+  });
+
+  const fwCanvasWrap = document.querySelector('#faction-web-canvas-wrap');
+  if (fwCanvasWrap) {
+    let fwDragState = null;
+    fwCanvasWrap.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target?.closest?.('[data-faction-web-node]')) return;
+      fwDragState = { startX: e.clientX, startY: e.clientY, startYaw: factionWebYaw, startPitch: factionWebPitch, startPanX: factionWebPanX, startPanY: factionWebPanY, moved: false };
+      fwCanvasWrap.classList.add('is-dragging');
+    });
+    fwCanvasWrap.addEventListener('pointermove', (e) => {
+      if (!fwDragState) return;
+      const dx = e.clientX - fwDragState.startX;
+      const dy = e.clientY - fwDragState.startY;
+      if (Math.hypot(dx, dy) > 4) fwDragState.moved = true;
+      if (factionWebViewMode === '3d') {
+        factionWebYaw = fwDragState.startYaw + dx * 0.006;
+        factionWebPitch = Math.max(-1.2, Math.min(1.2, fwDragState.startPitch + dy * 0.006));
+      } else {
+        factionWebPanX = fwDragState.startPanX + dx;
+        factionWebPanY = fwDragState.startPanY + dy;
+        const tfEl = document.querySelector('#faction-web-viewport-transform');
+        if (tfEl && window.FactionWeb4D?.DEFAULT_VIEW_BOX) {
+          const cx = window.FactionWeb4D.DEFAULT_VIEW_BOX.width * 0.5;
+          const cy = window.FactionWeb4D.DEFAULT_VIEW_BOX.height * 0.5;
+          tfEl.setAttribute('transform', `translate(${(cx + factionWebPanX).toFixed(1)} ${(cy + factionWebPanY).toFixed(1)}) scale(${factionWebZoom.toFixed(3)}) translate(${-cx} ${-cy})`);
+        }
+      }
+    });
+    const endFwDrag = () => {
+      if (!fwDragState) return;
+      const wasMoved = fwDragState.moved;
+      fwDragState = null;
+      fwCanvasWrap.classList.remove('is-dragging');
+      if (wasMoved) render();
+    };
+    fwCanvasWrap.addEventListener('pointerup', endFwDrag);
+    fwCanvasWrap.addEventListener('pointercancel', endFwDrag);
+    fwCanvasWrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.12 : 0.12;
+      factionWebZoom = Math.max(0.7, Math.min(2.4, Math.round((factionWebZoom + delta) * 100) / 100));
+      render();
+    }, { passive: false });
+  }
+
   // Factions Tab: Faction Filter and State Inspector (REQ-152)
   document.querySelectorAll('[data-faction-filter]').forEach((btn) => btn.addEventListener('click', () => {
     factionCategoryFilter = btn.dataset.factionFilter;
@@ -14772,6 +14901,19 @@ window.PartyChairApp = {
   renderPoliticalLandscape: mapTabMarkup,
   mapTabMarkup,
   nationalMapSvg,
+  SENATE_SPLIT_COLOR_BLENDS,
+  resolveCombinedSenateSplitColor,
+  getFactionWebState: () => ({ viewMode: factionWebViewMode, partyFilter: factionWebPartyFilter, yaw: factionWebYaw, pitch: factionWebPitch, zoom: factionWebZoom, panX: factionWebPanX, panY: factionWebPanY, selectedFactionId: factionWebSelectedId }),
+  setFactionWebState: (st = {}) => {
+    if (st.viewMode !== undefined) factionWebViewMode = st.viewMode;
+    if (st.partyFilter !== undefined) factionWebPartyFilter = st.partyFilter;
+    if (st.yaw !== undefined) factionWebYaw = Number(st.yaw);
+    if (st.pitch !== undefined) factionWebPitch = Number(st.pitch);
+    if (st.zoom !== undefined) factionWebZoom = Number(st.zoom);
+    if (st.panX !== undefined) factionWebPanX = Number(st.panX);
+    if (st.panY !== undefined) factionWebPanY = Number(st.panY);
+    if (st.selectedFactionId !== undefined) factionWebSelectedId = st.selectedFactionId;
+  },
   renderFinalMapsModalMarkup,
   setFinalMapsModalOpen: (v) => { finalMapsModalOpen = Boolean(v); },
   setFinalMapsMode: (m) => { finalMapsMode = m || 'presidential'; },

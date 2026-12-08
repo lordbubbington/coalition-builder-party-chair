@@ -222,7 +222,7 @@ console.log('✓ CSS classes defined for all 40 traits and all narrative texture
 // 9. Verify UI markup in app.js
 assert(appJs.includes('v18-politician-bio-card'), 'app.js missing v18-politician-bio-card markup in renderRosterMember');
 assert(appJs.includes('v18-political-geography-card'), 'app.js missing v18-political-geography-card in statesTabMarkup');
-assert(appJs.includes('getDynamicCableNewsChyron'), 'app.js missing getDynamicCableNewsChyron in getMorningWireHeadline');
+assert(!appJs.includes('vibe-morning-wire'), 'app.js removes top LIVE WIRE banner cleanly per v1.2.4');
 assert(appJs.includes('getPoliticianTraitDescription'), 'app.js missing getPoliticianTraitDescription tooltip in politicianTraitsBadgesMarkup');
 console.log('✓ UI markup integration verified across app.js dossiers, directory, wire, and trait badges.');
 

@@ -165,16 +165,16 @@ function createHarness() {
   const htmlRaw = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const batRaw = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
   const ps1Raw = fs.readFileSync(path.join(ROOT, 'build.ps1'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.3');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.3');
-  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.3');
-  assert.ok(htmlRaw.includes('app.js?v=1.2.3'), 'index.html must reference ?v=1.2.3');
-  assert.ok(batRaw.includes('(v1.2.3)'), 'BUILD_EXE.bat must reference v1.2.3');
+  assert.strictEqual(pkg.version, '1.2.4');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.4');
+  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.4');
+  assert.ok(htmlRaw.includes('app.js?v=1.2.4'), 'index.html must reference ?v=1.2.4');
+  assert.ok(batRaw.includes('(v1.2.4)'), 'BUILD_EXE.bat must reference v1.2.4');
   assert.strictEqual(batRaw.split('\n').filter((l) => l.length > 0 && !l.endsWith('\r')).length, 0, 'BUILD_EXE.bat must stay CRLF');
   assert.strictEqual(ps1Raw.split('\n').filter((l) => l.length > 0 && !l.endsWith('\r')).length, 0, 'build.ps1 must stay CRLF');
 
   const gBase = Engine.createGame('people', { seed: 2028 });
-  assert.strictEqual(gBase.version, '1.2.3');
+  assert.strictEqual(gBase.version, '1.2.4');
   const legacyV122 = JSON.parse(JSON.stringify(gBase));
   legacyV122.version = '1.2.2';
   legacyV122.superPacs = [{ id: 'old-pac', pool: 15 }];
@@ -187,7 +187,7 @@ function createHarness() {
   };
   store['partyChairGame.save.v1.2.2'] = JSON.stringify(legacyV122);
   const loadedLegacy = Engine.loadGame();
-  assert.strictEqual(loadedLegacy.version, '1.2.3');
+  assert.strictEqual(loadedLegacy.version, '1.2.4');
   assert.strictEqual(loadedLegacy.superPacs, undefined, 'Legacy superPacs must be stripped on load');
   assert.strictEqual(loadedLegacy.tier4SuperPacsSeeded, undefined);
   assert.strictEqual(loadedLegacy.campaign.leaderDeployments, undefined, 'Legacy leaderDeployments must be stripped on load');

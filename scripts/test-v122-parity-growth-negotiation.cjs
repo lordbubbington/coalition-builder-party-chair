@@ -154,17 +154,17 @@ function createHarness() {
   const batRaw = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
   const ps1Raw = fs.readFileSync(path.join(ROOT, 'build.ps1'), 'utf8');
 
-  assert.strictEqual(pkg.version, '1.2.3', 'package.json version must be 1.2.3');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.3', 'Engine SAVE_KEY must be v1.2.3');
-  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.3', 'PersistenceCore SAVE_KEY must be v1.2.3');
-  assert.ok(htmlRaw.includes('app.js?v=1.2.3'), 'index.html script tags must use ?v=1.2.3');
-  assert.ok(batRaw.includes('(v1.2.3)'), 'BUILD_EXE.bat must label v1.2.3');
+  assert.strictEqual(pkg.version, '1.2.4', 'package.json version must be 1.2.4');
+  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.4', 'Engine SAVE_KEY must be v1.2.4');
+  assert.strictEqual(PC.SAVE_KEY, 'partyChairGame.save.v1.2.4', 'PersistenceCore SAVE_KEY must be v1.2.4');
+  assert.ok(htmlRaw.includes('app.js?v=1.2.4'), 'index.html script tags must use ?v=1.2.4');
+  assert.ok(batRaw.includes('(v1.2.4)'), 'BUILD_EXE.bat must label v1.2.4');
   assert.ok(ps1Raw.includes("political-power-income.js"), 'build.ps1 must package political-power-income.js');
   assert.strictEqual(batRaw.split('\n').filter((l) => l.length > 0 && !l.endsWith('\r')).length, 0, 'BUILD_EXE.bat must keep CRLF line endings');
   assert.strictEqual(ps1Raw.split('\n').filter((l) => l.length > 0 && !l.endsWith('\r')).length, 0, 'build.ps1 must keep CRLF line endings');
 
   const g122 = Engine.createGame('people', { seed: 2028 });
-  assert.strictEqual(g122.version, '1.2.3');
+  assert.strictEqual(g122.version, '1.2.4');
   const legacy120 = JSON.parse(JSON.stringify(g122));
   legacy120.version = '1.2.0';
   delete legacy120.minorityGovernments;
@@ -172,7 +172,7 @@ function createHarness() {
   delete legacy120.activeFusionMandates;
   store['partyChairGame.save.v1.2.0'] = JSON.stringify(legacy120);
   const migrated = Engine.loadGame();
-  assert.strictEqual(migrated.version, '1.2.3');
+  assert.strictEqual(migrated.version, '1.2.4');
   assert.ok(migrated.minorityGovernments && migrated.minorityGovernments.active === false, 'v1.2.0 save initializes minorityGovernments');
   assert.ok(Array.isArray(migrated.pluralityAccords) && Array.isArray(migrated.activeFusionMandates), 'v1.2.0 save initializes plurality/fusion arrays');
   console.log('  PASS [1]: Version 1.2.2 metadata, CRLF scripts & v1.2.0 save migration verified.');
