@@ -939,9 +939,162 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
   const CAMPAIGN_STEP_DEFS = [
     { step: 1, id: 'targets-polling', label: 'Recommended Targets & Live Polling' },
     { step: 2, id: 'state-funds', label: 'Allocate State Party Funds' },
-    { step: 3, id: 'candidate-investment', label: 'Candidate Investment' },
-    { step: 4, id: 'reworked-actions', label: 'Campaign Actions' },
+    { step: 3, id: 'low-happiness-factions', label: 'Low-Happiness Faction Management' },
+    { step: 4, id: 'candidate-investment', label: 'Candidate Investment' },
+    { step: 5, id: 'reworked-actions', label: 'Campaign Actions' },
   ];
+
+  // ==========================================================================
+  // [v1.2.5] STEP 3: LOW-HAPPINESS FACTION MANAGEMENT
+  // ==========================================================================
+  function getLowHappinessPartyFactions(game) {
+    if (!game) return [];
+    const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+    const eng = global.PartyChairEngine || null;
+    const allFactions = Array.isArray(game.factions) ? game.factions : [];
+    const partyFactions = allFactions.filter((f) => f && f.partyId === pId);
+    const pendingUltIds = new Set((game.pendingFactionUltimatums || []).map((u) => u && u.factionId).filter(Boolean));
+    const boltThreatIds = new Set(
+      (game.factionBoltThreats || [])
+        .filter((t) => t && t.status !== 'appeased' && t.status !== 'expelled')
+        .map((t) => t.factionId)
+    );
+    const decisions = game.campaign?.step3Decisions || {};
+
+    return partyFactions
+      .map((f) => {
+        const happiness = clamp(round(Number(game.factionHappiness?.[f.id] ?? game.factionStandings?.[f.id] ?? f.happiness ?? 60), 1), 0, 100);
+        const frictionIndex = clamp(Math.round(Number(f.frictionIndex || 0)), 0, 100);
+        const consecutiveLowCycles = Math.max(0, Math.round(Number(f.consecutiveLowHappinessCycles ?? f.chronicLowTurns ?? 0)));
+        const ultimatumActive = Boolean(f.ultimatumTurnsRemaining) || pendingUltIds.has(f.id) || boltThreatIds.has(f.id);
+        const boltInfo = eng?.computeFactionBoltProbability
+          ? eng.computeFactionBoltProbability(game, f, happiness)
+          : { probability: happiness <= 20 ? 1 : (happiness <= 40 ? round(0.15 + ((40 - happiness) / 15) * 0.5, 4) : 0), autoBolt: happiness <= 20, reason: happiness <= 20 ? 'hard-bolt-floor' : 'escalating-bolt-curve', challenger: null, hasCloserTier4Rival: false };
+        const challenger = eng?.getTier4PlusRivalChallenger ? eng.getTier4PlusRivalChallenger(game, f) : (boltInfo?.challenger || null);
+        const isMajorParent = eng?.isMajorPartyId ? eng.isMajorPartyId(game, f.partyId) : ['people', 'heritage'].includes(f.partyId);
+        const repairPenalized = Boolean(isMajorParent && challenger && (challenger.isCloser || challenger.withinThreshold));
+        const flagged = happiness <= 45 || frictionIndex >= 50 || ultimatumActive || consecutiveLowCycles >= 1 || Number(boltInfo?.probability || 0) > 0;
+        if (!flagged) return null;
+        return {
+          id: f.id,
+          name: f.name || f.id,
+          partyId: f.partyId,
+          happiness,
+          frictionIndex,
+          consecutiveLowCycles,
+          ultimatumActive,
+          boltProbability: Number(boltInfo?.probability || 0),
+          autoBolt: Boolean(boltInfo?.autoBolt),
+          boltReason: boltInfo?.reason || 'stable',
+          challenger,
+          hasCloserTier4Rival: Boolean(challenger && challenger.isCloser),
+          repairPenalized,
+          isMajorParent,
+          decision: decisions[f.id] || null,
+          handledThisMonth: Boolean(decisions[f.id]),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.happiness - b.happiness) || (b.frictionIndex - a.frictionIndex));
+  }
+
+  function resolveStep3FactionManagement(game, payload = {}) {
+    const c = game?.campaign;
+    if (!c || !c.active) return game;
+    const pId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+    const factionId = payload.factionId;
+    const mode = ['funding-concession', 'policy-concession', 'hold-firm'].includes(payload.mode) ? payload.mode : 'hold-firm';
+    if (!factionId) return game;
+
+    const eng = global.PartyChairEngine || null;
+    const nextFactions = (game.factions || []).map((f) => ({ ...f }));
+    const target = nextFactions.find((f) => f && f.id === factionId && f.partyId === pId);
+    if (!target) return game;
+
+    const month = clamp(Number(c.month || c.week || 1), 1, 5);
+    const nextFH = { ...(game.factionHappiness || {}) };
+    const nextFS = { ...(game.factionStandings || {}) };
+    const nextTrust = { ...(game.trust || { supporters: 65, independents: 40, opponents: 12 }) };
+    let nextTreasury = Number(game.treasury || 0);
+    const prevDecisions = { ...(c.step3Decisions || {}) };
+
+    if (mode === 'hold-firm') {
+      target.frictionIndex = clamp(Math.round(Number(target.frictionIndex || 0) + 5), 0, 100);
+      target.heldFirmThisMonth = true;
+      prevDecisions[factionId] = { mode: 'hold-firm', month, effectiveGain: 0, penalized: false, backlashCount: 0 };
+      return {
+        ...game,
+        factions: nextFactions,
+        campaign: { ...c, step3Decisions: prevDecisions },
+        lastNote: `Held firm against ${target.name} (+5 Friction, bolt risk accepted; zero backlash on opposing wings).`,
+      };
+    }
+
+    let rawGain = 10;
+    let frictionRelief = 20;
+    if (mode === 'funding-concession') {
+      const cost = 3.0;
+      if (nextTreasury < cost) {
+        return { ...game, lastNote: `Need $${cost.toFixed(1)}M treasury for a Funding Concession to ${target.name}.` };
+      }
+      nextTreasury = round(nextTreasury - cost, 2);
+      rawGain = 14;
+      frictionRelief = 25;
+    } else {
+      nextTrust.independents = clamp(round((nextTrust.independents ?? 40) - 1.5, 1), 0, 100);
+    }
+
+    const gainInfo = eng?.computeEffectiveFactionHappinessGain
+      ? eng.computeEffectiveFactionHappinessGain(game, target, rawGain)
+      : { effectiveGain: rawGain, penalized: false, challenger: null };
+    const effGain = Number(gainInfo?.effectiveGain ?? rawGain);
+    const curH = Number(nextFH[factionId] ?? nextFS[factionId] ?? target.happiness ?? 50);
+    const nextH = clamp(round(curH + effGain, 1), 0, 100);
+
+    target.happiness = nextH;
+    target.frictionIndex = clamp(Math.round(Number(target.frictionIndex || 0) - frictionRelief), 0, 100);
+    nextFH[factionId] = nextH;
+    nextFS[factionId] = nextH;
+
+    const workingState = {
+      ...game,
+      factions: nextFactions,
+      factionHappiness: nextFH,
+      factionStandings: nextFS,
+    };
+    const backlash = eng?.applyZeroSumWingBacklash
+      ? eng.applyZeroSumWingBacklash(workingState, pId, [factionId], effGain)
+      : [];
+
+    prevDecisions[factionId] = {
+      mode,
+      month,
+      effectiveGain: effGain,
+      penalized: Boolean(gainInfo?.penalized),
+      backlashCount: backlash.length,
+    };
+
+    const modeLabel = mode === 'funding-concession' ? 'Funding Concession (-$3.0M)' : 'Policy Concession (-1.5 Ind. Trust)';
+    const penNote = gainInfo?.penalized ? ` [-50% Tier 4+ rival pull: ${gainInfo.challenger?.partyName || 'rival'}]` : '';
+    const backlashNote = backlash.length
+      ? ` Zero-sum backlash hit ${backlash.length} opposing wing${backlash.length === 1 ? '' : 's'} (${backlash.slice(0, 2).map((b) => `${b.factionName} ${b.happinessDelta}H/+${b.frictionDelta}F`).join(', ')}).`
+      : '';
+
+    return {
+      ...game,
+      treasury: nextTreasury,
+      trust: nextTrust,
+      player: game.player ? { ...game.player, trust: nextTrust } : game.player,
+      factions: nextFactions,
+      factionHappiness: nextFH,
+      factionStandings: nextFS,
+      campaign: {
+        ...c,
+        step3Decisions: prevDecisions,
+      },
+      lastNote: `Step 3 ${modeLabel} for ${target.name}: +${effGain} Happiness, -${frictionRelief} Friction${penNote}.${backlashNote}`,
+    };
+  }
 
   const LOCAL_ACTION_MIN_REGION_TIER = 3;
 
@@ -1148,24 +1301,43 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       const chosenIds = [...new Set([f1, f2].filter(Boolean))];
       const usesThisMonth = Math.max(0, Math.round(Number(c.unitySummitUsesThisMonth || 0)));
       const happinessGain = getCoalitionUnitySummitGain(game, usesThisMonth);
+      const nextFactions = (game.factions || []).map((f) => ({ ...f }));
+      const eng = global.PartyChairEngine || null;
+      let anyPenalized = false;
+      let totalEffectiveGain = 0;
       chosenIds.forEach((fid) => {
-        const curH = nextFH[fid] ?? nextFS[fid] ?? 50;
-        const nextVal = happinessGain > 0
-          ? (global.PartyChairEngine?.applyScaledFactionHappinessDelta
-            ? global.PartyChairEngine.applyScaledFactionHappinessDelta(curH, happinessGain)
-            : clamp(round(curH + happinessGain, 1), 0, 100))
+        const fObj = nextFactions.find((f) => f && f.id === fid);
+        const curH = nextFH[fid] ?? nextFS[fid] ?? fObj?.happiness ?? 50;
+        const gainInfo = (happinessGain > 0 && eng?.computeEffectiveFactionHappinessGain)
+          ? eng.computeEffectiveFactionHappinessGain(game, fObj, happinessGain)
+          : { effectiveGain: happinessGain, penalized: false };
+        const effGain = Number(gainInfo?.effectiveGain ?? happinessGain);
+        if (gainInfo?.penalized) anyPenalized = true;
+        totalEffectiveGain += effGain;
+        const nextVal = effGain > 0
+          ? (eng?.applyScaledFactionHappinessDelta
+            ? eng.applyScaledFactionHappinessDelta(curH, effGain)
+            : clamp(round(curH + effGain, 1), 0, 100))
           : curH;
         nextFH[fid] = nextVal;
         nextFS[fid] = nextVal;
+        if (fObj) fObj.happiness = nextVal;
       });
+      const avgEffGain = chosenIds.length ? round(totalEffectiveGain / chosenIds.length, 1) : happinessGain;
+      const summitBacklash = (avgEffGain > 0 && eng?.applyZeroSumWingBacklash)
+        ? eng.applyZeroSumWingBacklash({ ...game, factions: nextFactions, factionHappiness: nextFH, factionStandings: nextFS }, pId, chosenIds, avgEffGain)
+        : [];
       const clearedUlt = c.pendingUltimatum && chosenIds.includes(c.pendingUltimatum.factionId)
         ? { ...c.pendingUltimatum, resolved: true, choice: 'summit' }
         : c.pendingUltimatum;
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
       const nextUses = usesThisMonth + 1;
       const nextGain = getCoalitionUnitySummitGain(game, nextUses);
+      const penTag = anyPenalized ? ' (-50% Tier 4+ rival penalty applied)' : '';
+      const backTag = summitBacklash.length ? ` Opposing wings lost happiness (${summitBacklash.length}).` : '';
       return {
         ...game,
+        factions: nextFactions,
         factionHappiness: nextFH,
         factionStandings: nextFS,
         trust: {
@@ -1180,7 +1352,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           unitySummitUsesThisMonth: nextUses,
           pendingUltimatum: clearedUlt,
         },
-        lastNote: `Coalition Unity Summit #${nextUses} this month: +${happinessGain} happiness to two key factions (-1 Independent Trust · next use this month: +${nextGain}).`,
+        lastNote: `Coalition Unity Summit #${nextUses} this month: +${avgEffGain} happiness to chosen factions${penTag} (-1 Independent Trust · next use this month: +${nextGain}).${backTag}`,
       };
     }
 
@@ -1195,32 +1367,49 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       const perStateVoters = Math.round(normalVotersPerState * targetInfo.scopeMult);
       const regLiftPerState = round(0.18 * tierMult * targetInfo.scopeMult, 3);
       const identityId = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
-      const transferFn = global.PartyChairEngine?.transferVotersInModel || null;
+      const addVotersFn = global.PartyChairEngine?.addVotersToModel || null;
+      const syncNonVotingFn = global.PartyChairEngine?.syncNonVotingPopulationsMap || null;
       let nextVoterModel = game.voterModel ? JSON.parse(JSON.stringify(game.voterModel)) : null;
       const nextRegBoosts = { ...(game.stateRegistrationBoosts || {}) };
       const nextVoterDeltas = { ...(game.stateVoterDeltas || {}) };
-      let totalTransferred = 0;
+      let totalAdded = 0;
+      const depletedStates = [];
 
       targetInfo.stateIds.forEach((sid) => {
-        if (nextVoterModel && typeof transferFn === 'function') {
-          const tx = transferFn(nextVoterModel, sid, perStateVoters, identityId, { factions: game.factions });
-          totalTransferred += Number(tx?.transferred ?? perStateVoters);
+        let stateAdded = 0;
+        if (nextVoterModel && typeof addVotersFn === 'function') {
+          const addRes = addVotersFn(nextVoterModel, sid, perStateVoters, identityId, { factions: game.factions });
+          stateAdded = Number(addRes?.added ?? 0);
+          if (addRes?.depleted) depletedStates.push(sid);
         } else {
-          totalTransferred += perStateVoters;
+          stateAdded = perStateVoters;
         }
-        nextRegBoosts[sid] = round(Number(nextRegBoosts[sid] || 0) + regLiftPerState, 3);
-        nextVoterDeltas[sid] = {
-          ...(nextVoterDeltas[sid] || {}),
-          [identityId]: Number(nextVoterDeltas[sid]?.[identityId] || 0) + perStateVoters,
-        };
+        totalAdded += stateAdded;
+        if (stateAdded > 0) {
+          const ratio = perStateVoters > 0 ? (stateAdded / perStateVoters) : 1;
+          nextRegBoosts[sid] = round(Number(nextRegBoosts[sid] || 0) + regLiftPerState * ratio, 3);
+          nextVoterDeltas[sid] = {
+            ...(nextVoterDeltas[sid] || {}),
+            [identityId]: Number(nextVoterDeltas[sid]?.[identityId] || 0) + stateAdded,
+          };
+        }
       });
 
-      const memGain = Math.max(2, Math.round(totalTransferred / 400));
+      if (totalAdded <= 0) {
+        return {
+          ...game,
+          lastNote: `Recruitment Drive blocked: Non-Voters pool is depleted (0 remaining) in ${targetInfo.label}. Wait for annual demographic replenishment.`,
+        };
+      }
+
+      const memGain = Math.max(1, Math.round(totalAdded / 400));
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
+      const depletedTag = depletedStates.length ? ` ⚠ Non-Voters depleted in ${depletedStates.join(', ')}.` : '';
       return {
         ...game,
         memberships: Math.round((game.memberships || 50) + memGain),
         voterModel: nextVoterModel || game.voterModel,
+        nonVotingPopulations: (nextVoterModel && typeof syncNonVotingFn === 'function') ? syncNonVotingFn(nextVoterModel) : game.nonVotingPopulations,
         stateRegistrationBoosts: nextRegBoosts,
         stateVoterDeltas: nextVoterDeltas,
         campaign: {
@@ -1228,7 +1417,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           monthlyActionsLeft: remAct,
           weeklyActionsLeft: remAct,
         },
-        lastNote: `Recruitment Drive (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) registered +${totalTransferred.toLocaleString()} new voters (+${perStateVoters.toLocaleString()}/state, +${memGain} memberships).`,
+        lastNote: `Recruitment Drive (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) converted +${totalAdded.toLocaleString()} Non-Voters into registered party voters (+${memGain} memberships).${depletedTag}`,
       };
     }
 
@@ -1706,6 +1895,8 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
     NATIONAL_MANDATE_MONTHLY_YIELDS,
     getNationalMandateRallyPP,
     CAMPAIGN_STEP_DEFS,
+    getLowHappinessPartyFactions,
+    resolveStep3FactionManagement,
     LOCAL_ACTION_MIN_REGION_TIER,
     getCoalitionUnitySummitGain,
     getAvailableLocalCampaignRegions,

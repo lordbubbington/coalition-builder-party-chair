@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.2.4",
-  "description": "Coalition Builder: Party Chair — Version 1.2.4 (4D Political Axis Faction Web, Senate Split Colors & Live Wire Banner Removal)",
+  "version": "1.2.5",
+  "description": "Coalition Builder: Party Chair — Version 1.2.5 (5-Step Campaign Phase, Low-Happiness Faction Management, Bolt Curves & Tier 4+ Repair Balance)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",

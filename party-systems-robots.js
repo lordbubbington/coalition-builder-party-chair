@@ -825,26 +825,46 @@
       if (isElectionSoon) retentionScore += 15;
       if (curH < 18 && voterShare < 0.08 && !isAnchor && !lastFactionGuard) retentionScore -= 20;
 
+      const engMod = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof global !== 'undefined' && global.PartyChairEngine) || null;
+      const usedRepairs = Number(partyRec?.repairSummitsUsedThisCycle ?? org?.repairSummitsUsedThisCycle ?? 0);
+      if (isMajor && usedRepairs >= 1) {
+        return { action: 'refuse', reason: 'major_party_repair_cap_reached', cost: 0, nextHappiness: curH, retentionScore: Math.round(retentionScore) };
+      }
       const canAfford = treasury >= appeaseCost;
       const shouldAppease = canAfford && (isAnchor || lastFactionGuard || retentionScore >= 42);
       if (shouldAppease) {
         const nextTreas = Math.max(0, Math.round((treasury - appeaseCost) * 10) / 10);
-        if (org) org.treasury = nextTreas;
-        if (partyRec) partyRec.treasury = nextTreas;
+        if (org) {
+          org.treasury = nextTreas;
+          org.repairSummitsUsedThisCycle = usedRepairs + 1;
+        }
+        if (partyRec) {
+          partyRec.treasury = nextTreas;
+          partyRec.repairSummitsUsedThisCycle = usedRepairs + 1;
+        }
         if (!game.factionHappiness) game.factionHappiness = {};
-        const nextH = Math.min(100, Math.round(curH + 18));
+        const rawGain = 18;
+        const gainInfo = engMod?.computeEffectiveFactionHappinessGain
+          ? engMod.computeEffectiveFactionHappinessGain(game, faction, rawGain)
+          : { effectiveGain: rawGain, penalized: false };
+        const effGain = Number(gainInfo?.effectiveGain ?? rawGain);
+        const nextH = Math.min(100, Math.round((curH + effGain) * 10) / 10);
         game.factionHappiness[faction.id] = nextH;
         if (game.factionStandings) game.factionStandings[faction.id] = nextH;
+        if (partyRec?.factionHappiness) partyRec.factionHappiness[faction.id] = nextH;
         faction.happiness = nextH;
         faction.ultimatumTurnsRemaining = null;
         faction.frictionIndex = Math.min(Number(faction.frictionIndex || 0), 40);
+        if (isMajor && engMod?.applyZeroSumWingBacklash) {
+          engMod.applyZeroSumWingBacklash(game, parentPartyId, [faction.id], effGain);
+        }
         if (partners > 0) {
           const fcs = (typeof window !== 'undefined' && window.FactionCaucusSystem) || (typeof global !== 'undefined' && global.FactionCaucusSystem) || null;
           if (fcs && typeof fcs.applyCaucusHappinessSplash === 'function') {
             fcs.applyCaucusHappinessSplash(game, faction.id, 4);
           }
         }
-        return { action: 'appease', cost: appeaseCost, nextHappiness: nextH, retentionScore: Math.round(retentionScore) };
+        return { action: 'appease', cost: appeaseCost, nextHappiness: nextH, effectiveGain: effGain, penalized: Boolean(gainInfo?.penalized), retentionScore: Math.round(retentionScore) };
       }
       return { action: 'refuse', cost: 0, nextHappiness: curH, retentionScore: Math.round(retentionScore) };
     },

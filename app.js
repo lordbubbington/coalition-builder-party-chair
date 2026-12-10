@@ -1928,7 +1928,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.4</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.5</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1956,7 +1956,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.2.4 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.2.5 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -3736,17 +3736,24 @@ function step4WorkMarkup() {
             : (Number(game?.federalReforms?.electoralVotesByState?.[sid] ?? (STATES.find((x) => x.id === sid)?.ev || 3)) * 10000));
           const regStateCap = getCap(regStateId);
           const regAtStateCap = regUsedInState >= regStateCap;
+          const getNvRec = (sid) => (window.PartyChairEngine?.getStateNonVotingPopulations ? window.PartyChairEngine.getStateNonVotingPopulations(game, sid) : (game.nonVotingPopulations?.[sid] || null));
+          const regNvRec = getNvRec(regStateId);
+          const regNonVotersAvail = Number(regNvRec?.nonVoters ?? 0);
+          const regNonVotersDepleted = regNvRec !== null && regNonVotersAvail <= 0;
           const regDisabled = disabled || !canAffordPp(regPpCost) || regAtStateCap;
           return `
         <div class="action-card v164-registration-card">
           <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>${regPpCost} PP · Free ($0M)</span></div>
           <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
+          ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 8px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be created here until annual replenishment (existing-voter conversions only).' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
           <div class="inline-controls">
             <select id="reg-state">${STATES.map((s) => {
               const sUsed = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[s.id] || 0)));
               const sCap = getCap(s.id);
               const sCapK = `${Math.round(sCap / 1000)}k`;
-              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK})</option>`;
+              const sNv = getNvRec(s.id);
+              const depTag = (sNv && Number(sNv.nonVoters || 0) <= 0) ? ' · Non-Voters Depleted' : '';
+              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${depTag})</option>`;
             }).join('')}</select>
             <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regAtStateCap ? `${Math.round(regStateCap / 1000)}k Cycle Cap` : `Register (${regPpCost} PP)`}</button>
           </div>
@@ -6208,12 +6215,13 @@ function campaignDashboardMarkup() {
     return true;
   });
 
-  const campStep = Math.max(1, Math.min(4, Math.round(Number(c.step || 1))));
+  const campStep = Math.max(1, Math.min(5, Math.round(Number(c.step || 1))));
   const campaignStepDefs = window.CampaignOverhaul?.CAMPAIGN_STEP_DEFS || [
     { step: 1, id: 'targets-polling', label: 'Recommended Targets & Live Polling' },
     { step: 2, id: 'state-funds', label: 'Allocate State Party Funds' },
-    { step: 3, id: 'candidate-investment', label: 'Candidate Investment' },
-    { step: 4, id: 'reworked-actions', label: 'Campaign Actions' },
+    { step: 3, id: 'low-happiness-factions', label: 'Low-Happiness Faction Management' },
+    { step: 4, id: 'candidate-investment', label: 'Candidate Investment' },
+    { step: 5, id: 'reworked-actions', label: 'Campaign Actions' },
   ];
   const losingIncumbents = enrichedFunding
     .filter((entry) => entry.isIncumbent && Number(entry.signedMargin) < 0)
@@ -6224,7 +6232,7 @@ function campaignDashboardMarkup() {
       <section class="panel section-panel">
         <div class="section-heading">
           <div>
-            <div class="eyebrow">Step 3 of 4 · Candidate Budget Triage & Baselines</div>
+            <div class="eyebrow">Step 4 of 5 · Candidate Budget Triage & Baselines</div>
             <h2>Candidate Budget Triage</h2>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -6408,7 +6416,7 @@ function campaignDashboardMarkup() {
       <section class="panel section-panel" id="campaign-recommended-targets-panel" style="margin-bottom:20px">
         <div class="section-heading">
           <div>
-            <div class="eyebrow">Step 1 of 4 · Recommended Battlegrounds (≤ 5.0% Margin)</div>
+            <div class="eyebrow">Step 1 of 5 · Recommended Battlegrounds (≤ 5.0% Margin)</div>
             <h2>Recommended Targets</h2>
             <p style="margin:4px 0 0;font-size:13px;color:var(--muted)">Up to 10 top priority targets within 5 points. Order: Presidential (always when on ballot) → Senate → Governor → House.</p>
           </div>
@@ -6457,18 +6465,89 @@ function campaignDashboardMarkup() {
       <section class="panel section-panel" id="campaign-step2-state-funds">
         <div class="section-heading">
           <div>
-            <div class="eyebrow">Step 2 of 4 · State Party Financial Operations</div>
+            <div class="eyebrow">Step 2 of 5 · State Party Financial Operations</div>
             <h2>Allocate State Party Funds</h2>
           </div>
-          <span class="turnout-chip">Step 2 of 4</span>
+          <span class="turnout-chip">Step 2 of 5</span>
         </div>
         <div style="padding:56px 24px;margin:16px 0;border:2px dashed rgba(226,189,112,0.5);border-radius:12px;background:#0e1722;text-align:center">
           <div style="font-size:48px;font-weight:900;letter-spacing:0.16em;color:var(--gold);line-height:1.1">PLACEHOLDER</div>
-          <p style="margin:12px 0 0;color:var(--muted);font-size:14px">State Party Fund allocation is scheduled for a future update. Advance to Step 3: Candidate Investment.</p>
+          <p style="margin:12px 0 0;color:var(--muted);font-size:14px">State Party Fund allocation is scheduled for a future update. Advance to Step 3: Low-Happiness Faction Management.</p>
         </div>
       </section>
     `;
   } else if (campStep === 3) {
+    const flaggedFactions = window.CampaignOverhaul?.getLowHappinessPartyFactions
+      ? window.CampaignOverhaul.getLowHappinessPartyFactions(game)
+      : [];
+    stepBodyMarkup = `
+      <section class="panel section-panel" id="campaign-step3-faction-management">
+        <div class="section-heading">
+          <div>
+            <div class="eyebrow">Step 3 of 5 · Coalition Retention &amp; Bolt Prevention</div>
+            <h2>Low-Happiness Faction Management</h2>
+            <p style="margin:4px 0 0;font-size:13px;color:var(--muted)">
+              Factions at &le; 45 Happiness or facing bolt/ultimatum risk are surfaced below. Concessions in a major party trigger zero-sum backlash on ideologically opposing wings; holding firm avoids backlash but accepts cycle-end bolt risk.
+            </p>
+          </div>
+          <span class="turnout-chip">${flaggedFactions.length ? `${flaggedFactions.length} Faction${flaggedFactions.length === 1 ? '' : 's'} Flagged` : 'All Stable'}</span>
+        </div>
+        ${flaggedFactions.length === 0 ? `
+          <div id="campaign-step3-stable-state" style="padding:40px 24px;margin:16px 0;border:1px solid rgba(117,200,154,0.45);border-radius:12px;background:#0e1c17;text-align:center">
+            <div style="font-size:22px;font-weight:800;color:#75c89a;margin-bottom:8px">All party factions stable</div>
+            <p style="margin:0 0 18px;color:var(--muted);font-size:14px">Every faction in your coalition is above 45 Happiness with no active bolt or ultimatum threat.</p>
+            <button type="button" class="button button-gold" id="btn-step3-continue-step4" data-campaign-step="4">Continue to Step 4: Candidate Investment →</button>
+          </div>
+        ` : `
+          <div class="v08-actions-grid" style="margin-top:14px">
+            ${flaggedFactions.map((ff) => {
+              const boltPct = Math.round((ff.boltProbability || 0) * 100);
+              const fundGain = ff.repairPenalized ? 7 : 14;
+              const polGain = ff.repairPenalized ? 5 : 10;
+              const canFund = Number(game.treasury || 0) >= 3.0;
+              const riskLabel = ff.autoBolt
+                ? (ff.boltReason === 'hard-bolt-floor' ? '100% AUTO-BOLT (≤20H Floor)' : '100% AUTO-BOLT (2-Cycle Misery Cap)')
+                : `${boltPct}% Bolt Risk`;
+              return `
+                <article class="v08-action-card" data-step3-faction-card="${safe(ff.id)}">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                      <span class="v08-action-cost" style="background:${ff.autoBolt || boltPct >= 50 ? 'rgba(239,68,68,0.22)' : 'rgba(245,158,11,0.2)'};color:${ff.autoBolt || boltPct >= 50 ? '#fca5a5' : '#fcd34d'}">${safe(riskLabel)}</span>
+                      <span class="v07-mini-badge">Misery: ${ff.consecutiveLowCycles}/2 cycles</span>
+                    </div>
+                    <h3 style="margin:8px 0 6px">${safe(ff.name)}</h3>
+                    <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-bottom:8px">
+                      <span>Happiness: <b style="color:${ff.happiness <= 20 ? '#f87171' : ff.happiness < 35 ? '#fb923c' : '#fbbf24'}">${ff.happiness}/100</b></span>
+                      <span>Friction: <b style="color:${ff.frictionIndex >= 60 ? '#f87171' : '#fcd34d'}">${ff.frictionIndex}/100</b></span>
+                      ${ff.ultimatumActive ? '<span style="color:#f87171;font-weight:700">⚠ Ultimatum Risk</span>' : ''}
+                    </div>
+                    ${ff.repairPenalized && ff.challenger ? `
+                      <div class="v08-unhappy-pill" style="display:inline-block;margin-bottom:8px;padding:4px 8px;font-size:11.5px">
+                        ⚠ Tier ${ff.challenger.tier}+ Rival Pull (${safe(ff.challenger.partyName)}): -50% Repair Penalty${ff.hasCloserTier4Rival ? ' · 2x Bolt Risk' : ''}
+                      </div>
+                    ` : ''}
+                    ${ff.isMajorParent ? `<p style="margin:0 0 8px;font-size:12px;color:var(--muted)">Appeasing this wing triggers zero-sum Happiness loss &amp; Friction on ideologically opposing party wings.</p>` : ''}
+                  </div>
+                  ${ff.handledThisMonth ? `
+                    <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#13202d;border:1px solid var(--line);font-size:12.5px;color:#84db9f">
+                      ✓ Decision recorded this month: <b>${safe(ff.decision?.mode === 'funding-concession' ? 'Funding Concession' : ff.decision?.mode === 'policy-concession' ? 'Policy Concession' : 'Held Firm')}</b>
+                      ${ff.decision?.effectiveGain ? ` (+${ff.decision.effectiveGain}H)` : ''}
+                    </div>
+                  ` : `
+                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                      <button type="button" class="button button-small button-gold" data-step3-faction-action="funding-concession" data-faction-id="${safe(ff.id)}" ${!canFund ? 'disabled' : ''}>Funding Concession ($3.0M · +${fundGain}H${ff.repairPenalized ? ' [-50%]' : ''}, -25F)</button>
+                      <button type="button" class="button button-small" data-step3-faction-action="policy-concession" data-faction-id="${safe(ff.id)}">Policy Concession (-1.5 Ind. Trust · +${polGain}H${ff.repairPenalized ? ' [-50%]' : ''}, -20F)</button>
+                      <button type="button" class="button button-small button-danger" data-step3-faction-action="hold-firm" data-faction-id="${safe(ff.id)}">Hold Firm &amp; Accept Bolt Risk (+5F, no backlash)</button>
+                    </div>
+                  `}
+                </article>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </section>
+    `;
+  } else if (campStep === 4) {
     stepBodyMarkup = `
       ${renderTriageSection()}
       ${requests.length ? `
@@ -6541,12 +6620,25 @@ function campaignDashboardMarkup() {
       const selState = getSelectedActionState(stateSelectId, STATES[0]?.id || 'PA');
       const selRegion = getSelectedActionState(regionSelectId, availRegions[0]?.id || 'Rust Belt');
       const canAfford = Number(game.treasury || 0) >= cashCost;
+      const isRecruitAction = actionId === 'campaign-recruitment-drive';
+      const getNv = (sid) => (window.PartyChairEngine?.getStateNonVotingPopulations ? window.PartyChairEngine.getStateNonVotingPopulations(game, sid) : (game.nonVotingPopulations?.[sid] || null));
+      let nvAvailTotal = null;
+      if (isRecruitAction) {
+        if (scope === 'region' && !regionGateLocked) {
+          const rObj = availRegions.find((r) => r.id === selRegion);
+          nvAvailTotal = (rObj?.states || []).reduce((sum, sid) => sum + Math.max(0, Number(getNv(sid)?.nonVoters || 0)), 0);
+        } else {
+          nvAvailTotal = Math.max(0, Number(getNv(selState)?.nonVoters || 0));
+        }
+      }
+      const recruitDepleted = isRecruitAction && nvAvailTotal !== null && nvAvailTotal <= 0;
       return `
         <div class="v08-action-card">
           <div>
             <span class="v08-action-cost">${safe(badge)}</span>
             <h3>${safe(title)}</h3>
             <p>${safe(description)}</p>
+            ${isRecruitAction && nvAvailTotal !== null ? `<div style="font-size:11.5px;margin-top:4px;color:${recruitDepleted ? '#f87171' : '#86efac'}">${recruitDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — cannot recruit new voters until annual replenishment.' : `Recruitable Non-Voters available: <b>${nvAvailTotal.toLocaleString()}</b>`}</div>` : ''}
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
             <div style="display:flex;gap:6px">
@@ -6559,10 +6651,14 @@ function campaignDashboardMarkup() {
               </select>
             ` : `
               <select id="${stateSelectId}" style="width:100%;padding:6px;background:#101924;color:var(--text);border:1px solid var(--line);border-radius:6px;font-size:12px">
-                ${STATES.filter((s) => s.id !== 'DC').map((s) => `<option value="${s.id}" ${s.id === selState ? 'selected' : ''}>${safe(s.name)} (${s.id})</option>`).join('')}
+                ${STATES.filter((s) => s.id !== 'DC').map((s) => {
+                  const sNv = isRecruitAction ? getNv(s.id) : null;
+                  const depMark = (sNv && Number(sNv.nonVoters || 0) <= 0) ? ' [0 Non-Voters]' : '';
+                  return `<option value="${s.id}" ${s.id === selState ? 'selected' : ''}>${safe(s.name)} (${s.id})${depMark}</option>`;
+                }).join('')}
               </select>
             `}
-            <button type="button" class="button button-small button-gold" data-local-action="${actionId}" data-state-select="${stateSelectId}" data-region-select="${regionSelectId}" ${actionsLeft <= 0 || !canAfford ? 'disabled' : ''}>${safe(btnLabel)}</button>
+            <button type="button" class="button button-small button-gold" data-local-action="${actionId}" data-state-select="${stateSelectId}" data-region-select="${regionSelectId}" ${actionsLeft <= 0 || !canAfford || recruitDepleted ? 'disabled' : ''}>${recruitDepleted ? 'Non-Voters Depleted (0)' : safe(btnLabel)}</button>
           </div>
         </div>
       `;
@@ -6572,7 +6668,7 @@ function campaignDashboardMarkup() {
       <section class="panel section-panel" id="campaign-reworked-actions-panel">
         <div class="section-heading">
           <div>
-            <div class="eyebrow">Step 4 of 4 · Core National & Local Operations</div>
+            <div class="eyebrow">Step 5 of 5 · Core National & Local Operations</div>
             <h2>Campaign Actions</h2>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -6675,10 +6771,10 @@ function campaignDashboardMarkup() {
         </div>` : ''}
       <section class="v08-campaign-header">
         <div>
-          <div class="eyebrow">5-Month Campaign Command · Step ${campStep} of 4</div>
+          <div class="eyebrow">5-Month Campaign Command · Step ${campStep} of 5</div>
           <h2>Campaign Month ${week} of ${maxWeeks}</h2>
           <p style="margin:4px 0 0;color:var(--muted);font-size:14px">
-            Complete the 4 monthly steps in order, then finish Step 4 to advance the month.
+            Complete the 5 monthly steps in order, then finish Step 5 to advance the month.
           </p>
         </div>
         <div class="v08-campaign-kpis">
@@ -6753,7 +6849,7 @@ function campaignDashboardMarkup() {
 
       <nav class="v07-step-bar" aria-label="Campaign monthly workflow steps">
         ${campaignStepDefs.map((s) => `<button type="button" class="v07-step-pill ${campStep === s.step ? 'active' : campStep > s.step ? 'completed' : ''}" data-campaign-step="${s.step}">
-          <small>Step ${s.step} of 4</small>
+          <small>Step ${s.step} of 5</small>
           <b>${safe(s.label)}</b>
         </button>`).join('')}
       </nav>
@@ -6763,10 +6859,10 @@ function campaignDashboardMarkup() {
       <div class="v07-step-nav panel">
         <button type="button" class="button" id="campaign-step-back" ${campStep <= 1 ? 'disabled' : ''}>← Back</button>
         <span class="v07-turn-note">
-          ${safe(game.lastNote || `Campaign Month ${week} of ${maxWeeks} · Step ${campStep} of 4.`)}
+          ${safe(game.lastNote || `Campaign Month ${week} of ${maxWeeks} · Step ${campStep} of 5.`)}
         </span>
-        ${campStep < 4
-          ? `<button type="button" class="button button-gold" id="campaign-step-next">Next Step (Step ${campStep + 1} of 4) →</button>`
+        ${campStep < 5
+          ? `<button type="button" class="button button-gold" id="campaign-step-next">Next Step (Step ${campStep + 1} of 5) →</button>`
           : (window.AtlasMultiplayerSystem && window.AtlasMultiplayerSystem.isMultiplayerEnabled(game)
             ? window.AtlasMultiplayerSystem.renderHotseatTurnButton(game)
             : `<button type="button" class="button button-gold advance-week-btn" id="advance-campaign-week">${week < maxWeeks ? `Advance to Campaign Month ${week + 1} of 5 →` : `Proceed to General Election Night ${game?.year || 2028} ★`}</button>`)}
@@ -8566,7 +8662,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.2.4 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.2.5 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -8634,7 +8730,7 @@ function renderStateVoterRegistrationTable(game) {
   const isCustomPlayer = Boolean(game?.player?.custom || game?.player?.id === 'custom');
   const catalog = (game?.factions && game.factions.length) ? game.factions : (window.PartyChairData?.FACTIONS_CATALOG || []);
 
-  const rowsData = stateList.filter((s) => s.stateId !== 'DC').map((st) => {
+  const rowsData = stateList.map((st) => {
     const totalRep = st.representedVoters || st.sampleVoters || 1;
     const aff = st.affiliations || {};
 
@@ -8660,12 +8756,16 @@ function renderStateVoterRegistrationTable(game) {
     const isLowPop = totalRep < 1000000 || ['VT', 'WY', 'AK', 'DE', 'ND', 'SD'].includes(st.stateId);
 
     const deltas = game?.voterModel?.stateDeltas?.[st.stateId] || game?.stateVoterDeltas?.[st.stateId] || {};
+    const nvRec = st.nonVotingPopulations || (window.PartyChairEngine?.getStateNonVotingPopulations ? window.PartyChairEngine.getStateNonVotingPopulations(game, st.stateId) : game?.nonVotingPopulations?.[st.stateId]) || { minors: 0, nonCitizens: 0, nonVoters: 0 };
 
     return {
       stateId: st.stateId,
       name: st.name || stateObj?.name || st.stateId,
       ev: stateObj?.ev || 3,
       totalRep,
+      nonVoters: Math.max(0, Math.round(Number(nvRec.nonVoters || 0))),
+      minors: Math.max(0, Math.round(Number(nvRec.minors || 0))),
+      nonCitizens: Math.max(0, Math.round(Number(nvRec.nonCitizens || 0))),
       dem,
       rep,
       ind,
@@ -8730,6 +8830,9 @@ function renderStateVoterRegistrationTable(game) {
           <tr style="background:rgba(255,255,255,0.04);border-bottom:2px solid rgba(255,255,255,0.15);color:var(--gold);text-transform:uppercase;font-size:11px">
             <th style="padding:10px 12px;text-align:left;cursor:pointer" data-reg-sort="stateId">State (EV)${sortArrow('stateId')}</th>
             <th style="padding:10px 12px;cursor:pointer" data-reg-sort="totalRep">Total Voters${sortArrow('totalRep')}</th>
+            <th style="padding:10px 12px;cursor:pointer;color:#86efac" data-reg-sort="nonVoters">Non-Voters${sortArrow('nonVoters')}</th>
+            <th style="padding:10px 12px;cursor:pointer;color:#93c5fd" data-reg-sort="minors">Minors${sortArrow('minors')}</th>
+            <th style="padding:10px 12px;cursor:pointer;color:#fcd34d" data-reg-sort="nonCitizens">Non-Citizens${sortArrow('nonCitizens')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#72bbf6" data-reg-sort="dem">Democratic${sortArrow('dem')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#e77c85" data-reg-sort="rep">Republican${sortArrow('rep')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#a9b4bf" data-reg-sort="ind">Independent${sortArrow('ind')}</th>
@@ -8755,6 +8858,9 @@ function renderStateVoterRegistrationTable(game) {
                 <b>${safe(row.name)}</b> <small style="color:var(--text-muted)">(${safe(row.stateId)} · ${row.ev} EV)</small>
               </td>
               <td style="padding:8px 12px;font-weight:600">${totalFormatted}M${formatGainBadge(totalDelta)}</td>
+              <td style="padding:8px 12px;color:${row.nonVoters <= 0 ? '#f87171' : '#86efac'};font-weight:600">${row.nonVoters <= 0 ? '0 (Depleted)' : (row.nonVoters >= 1000000 ? `${(row.nonVoters / 1000000).toFixed(2)}M` : `${Math.round(row.nonVoters / 1000).toLocaleString()}K`)}</td>
+              <td style="padding:8px 12px;color:#93c5fd">${row.minors >= 1000000 ? `${(row.minors / 1000000).toFixed(2)}M` : `${Math.round(row.minors / 1000).toLocaleString()}K`}</td>
+              <td style="padding:8px 12px;color:#fcd34d">${row.nonCitizens >= 1000000 ? `${(row.nonCitizens / 1000000).toFixed(2)}M` : `${Math.round(row.nonCitizens / 1000).toLocaleString()}K`}</td>
               <td style="padding:8px 12px;color:#9bc7f2">${formatMajorCell(row.dem, row.totalRep, row.isLowPop, row.deltas.people ?? row.deltas.dem ?? 0)}</td>
               <td style="padding:8px 12px;color:#f0989e">${formatMajorCell(row.rep, row.totalRep, row.isLowPop, row.deltas.heritage ?? row.deltas.rep ?? 0)}</td>
               <td style="padding:8px 12px;color:#c8d1db">${formatMajorCell(row.ind, row.totalRep, row.isLowPop, row.deltas.independent ?? row.deltas.ind ?? 0)}</td>
@@ -9034,6 +9140,51 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
               <span>${game.phase === 'complete' ? parties.map((p) => `${safe(p.name.split(' ')[0])} ${Math.round(support[p.id])}%`).join(' · ') : 'Qualitative Forecaster Outlook (Cook & Sallow)'}</span>
             </div>
           </div>
+
+          <!-- [v1.2.5] State Demographics & Non-Voting Populations Breakdown -->
+          ${(() => {
+            const vmSt = Array.isArray(game?.voterModel?.states)
+              ? game.voterModel.states.find((s) => s && (s.stateId === activeState.id || s.id === activeState.id))
+              : null;
+            const nv = (window.PartyChairEngine?.getStateNonVotingPopulations ? window.PartyChairEngine.getStateNonVotingPopulations(game, activeState.id) : null)
+              || vmSt?.nonVotingPopulations
+              || game?.nonVotingPopulations?.[activeState.id]
+              || null;
+            if (!nv) return '';
+            const regVoters = Math.max(0, Math.round(Number(vmSt?.representedVoters || 0)));
+            const minors = Math.max(0, Math.round(Number(nv.minors || 0)));
+            const nonCitizens = Math.max(0, Math.round(Number(nv.nonCitizens || 0)));
+            const nonVoters = Math.max(0, Math.round(Number(nv.nonVoters || 0)));
+            const totalPop = regVoters + nonVoters + minors + nonCitizens;
+            const annualInflow = Math.round((minors + nonCitizens) * Number(game?.nonVotingPolicyConfig?.annualNonVoterConversionRate ?? 0.10));
+            const isDepleted = nonVoters <= 0;
+            return `
+          <div class="v125-state-demographics-card" style="margin:14px 0;padding:12px 16px;background:rgba(15,23,42,0.55);border:1px solid ${isDepleted ? 'rgba(248,113,113,0.45)' : 'rgba(134,239,172,0.28)'};border-radius:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+              <span style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:#86efac;text-transform:uppercase">State Demographics &amp; Non-Voting Populations</span>
+              <span style="font-size:11.5px;color:var(--text-muted)">Est. Total Pop: <b>${totalPop.toLocaleString()}</b> · Annual Non-Voter Inflow: <b>+${annualInflow.toLocaleString()}/yr</b></span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px">
+              <div style="background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px">
+                <small style="display:block;color:var(--text-muted);font-size:11px">Registered Voters</small>
+                <b style="font-size:15px">${regVoters.toLocaleString()}</b>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px;border:1px solid ${isDepleted ? 'rgba(248,113,113,0.45)' : 'rgba(134,239,172,0.25)'}">
+                <small style="display:block;color:${isDepleted ? '#f87171' : '#86efac'};font-size:11px">Non-Voters (Recruitable)</small>
+                <b style="font-size:15px;color:${isDepleted ? '#f87171' : '#86efac'}">${isDepleted ? '0 (Depleted)' : nonVoters.toLocaleString()}</b>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px">
+                <small style="display:block;color:#93c5fd;font-size:11px">Minors (&lt; 18)</small>
+                <b style="font-size:15px;color:#93c5fd">${minors.toLocaleString()}</b>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px">
+                <small style="display:block;color:#fcd34d;font-size:11px">Non-Citizens</small>
+                <b style="font-size:15px;color:#fcd34d">${nonCitizens.toLocaleString()}</b>
+              </div>
+            </div>
+            ${isDepleted ? '<div style="margin-top:8px;font-size:12px;color:#f87171">⚠ Recruitable Non-Voters pool is depleted — brand-new voter creation is capped at 0 in this state until the next annual replenishment.</div>' : ''}
+          </div>`;
+          })()}
 
           <!-- Field Director Qualitative Dispatch -->
           <div class="vibe-dispatch-card" style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.03);border-left:3px solid var(--gold);border-radius:6px">
@@ -10079,6 +10230,31 @@ function factionsTabMarkup() {
             <b style="color:${inspectorVariance === 0 ? '#75c89a' : '#e2bd70'}">${inspectorVariance.toLocaleString()} Variance (${inspectorVariancePct}%)</b>
             <span class="v15-cert-badge-small">${inspectorVariance === 0 ? '✔ Strictly Reconciled to Baseline' : '● Live Electorate Synced'}</span>
           </div>
+          ${(() => {
+            const vmStatesList = Array.isArray(game?.voterModel?.states) ? game.voterModel.states : [];
+            const totals = isNationwide
+              ? vmStatesList.reduce((acc, s) => {
+                  const nv = s?.nonVotingPopulations || game?.nonVotingPopulations?.[s?.stateId] || {};
+                  acc.nonVoters += Math.max(0, Math.round(Number(nv.nonVoters || 0)));
+                  acc.minors += Math.max(0, Math.round(Number(nv.minors || 0)));
+                  acc.nonCitizens += Math.max(0, Math.round(Number(nv.nonCitizens || 0)));
+                  return acc;
+                }, { nonVoters: 0, minors: 0, nonCitizens: 0 })
+              : (() => {
+                  const nv = stateVmRecord?.nonVotingPopulations || game?.nonVotingPopulations?.[activeState?.id] || {};
+                  return {
+                    nonVoters: Math.max(0, Math.round(Number(nv.nonVoters || 0))),
+                    minors: Math.max(0, Math.round(Number(nv.minors || 0))),
+                    nonCitizens: Math.max(0, Math.round(Number(nv.nonCitizens || 0))),
+                  };
+                })();
+            return `
+          <div class="v15-state-stat">
+            <small>Non-Voting Populations (${isNationwide ? 'National' : safe(activeState.id)})</small>
+            <b style="color:${totals.nonVoters <= 0 ? '#f87171' : '#86efac'}">${totals.nonVoters <= 0 ? '0 Non-Voters (Depleted)' : `${totals.nonVoters.toLocaleString()} Non-Voters`}</b>
+            <span>Minors: ${totals.minors.toLocaleString()} · Non-Citizens: ${totals.nonCitizens.toLocaleString()}</span>
+          </div>`;
+          })()}
         </div>
 
         <div class="v15-state-grid">
@@ -11445,7 +11621,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.4</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.5</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -11518,7 +11694,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.4</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.5</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -14568,21 +14744,28 @@ function bind() {
     render();
   });
 
-  // Campaign Phase: 4-Step Monthly Navigation & Reworked Action Handlers
+  // Campaign Phase: 5-Step Monthly Navigation & Reworked Action Handlers
   document.querySelectorAll('[data-campaign-step]').forEach((btn) => btn.addEventListener('click', () => {
     dispatchAction('set-campaign-step', { step: Number(btn.dataset.campaignStep || 1) });
     render();
   }));
   document.querySelector('#campaign-step-back')?.addEventListener('click', () => {
-    const curStep = Math.max(1, Math.min(4, Number(game?.campaign?.step || 1)));
+    const curStep = Math.max(1, Math.min(5, Number(game?.campaign?.step || 1)));
     dispatchAction('set-campaign-step', { step: Math.max(1, curStep - 1) });
     render();
   });
   document.querySelector('#campaign-step-next')?.addEventListener('click', () => {
-    const curStep = Math.max(1, Math.min(4, Number(game?.campaign?.step || 1)));
-    dispatchAction('set-campaign-step', { step: Math.min(4, curStep + 1) });
+    const curStep = Math.max(1, Math.min(5, Number(game?.campaign?.step || 1)));
+    dispatchAction('set-campaign-step', { step: Math.min(5, curStep + 1) });
     render();
   });
+  document.querySelectorAll('[data-step3-faction-action]').forEach((btn) => btn.addEventListener('click', () => {
+    const mode = btn.dataset.step3FactionAction || 'hold-firm';
+    const factionId = btn.dataset.factionId;
+    if (!factionId) return;
+    dispatchAction('campaign-step3-faction-action', { factionId, mode });
+    render();
+  }));
   document.querySelectorAll('[data-jump-poll-tab]').forEach((btn) => btn.addEventListener('click', () => {
     const targetTab = btn.dataset.jumpPollTab;
     if (targetTab) {
