@@ -3740,12 +3740,12 @@ function step4WorkMarkup() {
           const regNvRec = getNvRec(regStateId);
           const regNonVotersAvail = Number(regNvRec?.nonVoters ?? 0);
           const regNonVotersDepleted = regNvRec !== null && regNonVotersAvail <= 0;
-          const regDisabled = disabled || !canAffordPp(regPpCost) || regAtStateCap;
+          const regDisabled = disabled || !canAffordPp(regPpCost) || regAtStateCap || regNonVotersDepleted;
           return `
         <div class="action-card v164-registration-card">
           <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>${regPpCost} PP · Free ($0M)</span></div>
           <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
-          ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 8px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be created here until annual replenishment (existing-voter conversions only).' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
+          ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 8px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be registered here until annual replenishment.' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
           <div class="inline-controls">
             <select id="reg-state">${STATES.map((s) => {
               const sUsed = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[s.id] || 0)));
@@ -3755,7 +3755,7 @@ function step4WorkMarkup() {
               const depTag = (sNv && Number(sNv.nonVoters || 0) <= 0) ? ' · Non-Voters Depleted' : '';
               return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${depTag})</option>`;
             }).join('')}</select>
-            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regAtStateCap ? `${Math.round(regStateCap / 1000)}k Cycle Cap` : `Register (${regPpCost} PP)`}</button>
+            <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regNonVotersDepleted ? 'Non-Voters Depleted (0)' : regAtStateCap ? `${Math.round(regStateCap / 1000)}k Cycle Cap` : `Register (${regPpCost} PP)`}</button>
           </div>
         </div>`;
         })()}
@@ -8758,14 +8758,20 @@ function renderStateVoterRegistrationTable(game) {
     const deltas = game?.voterModel?.stateDeltas?.[st.stateId] || game?.stateVoterDeltas?.[st.stateId] || {};
     const nvRec = st.nonVotingPopulations || (window.PartyChairEngine?.getStateNonVotingPopulations ? window.PartyChairEngine.getStateNonVotingPopulations(game, st.stateId) : game?.nonVotingPopulations?.[st.stateId]) || { minors: 0, nonCitizens: 0, nonVoters: 0 };
 
+    const nonVoters = Math.max(0, Math.round(Number(nvRec.nonVoters || 0)));
+    const minors = Math.max(0, Math.round(Number(nvRec.minors || 0)));
+    const nonCitizens = Math.max(0, Math.round(Number(nvRec.nonCitizens || 0)));
+    const totalPop = totalRep + nonVoters + minors + nonCitizens;
+
     return {
       stateId: st.stateId,
       name: st.name || stateObj?.name || st.stateId,
       ev: stateObj?.ev || 3,
+      totalPop,
       totalRep,
-      nonVoters: Math.max(0, Math.round(Number(nvRec.nonVoters || 0))),
-      minors: Math.max(0, Math.round(Number(nvRec.minors || 0))),
-      nonCitizens: Math.max(0, Math.round(Number(nvRec.nonCitizens || 0))),
+      nonVoters,
+      minors,
+      nonCitizens,
       dem,
       rep,
       ind,
@@ -8823,13 +8829,69 @@ function renderStateVoterRegistrationTable(game) {
     return `${formatted}${badge} <small style="color:var(--text-muted)">(${pct}%)</small>`;
   };
 
+  const natTotals = rowsData.reduce((acc, r) => {
+    acc.totalPop += r.totalPop;
+    acc.totalRep += r.totalRep;
+    acc.nonVoters += r.nonVoters;
+    acc.minors += r.minors;
+    acc.nonCitizens += r.nonCitizens;
+    acc.dem += r.dem;
+    acc.rep += r.rep;
+    acc.ind += r.ind;
+    acc.lib += r.lib;
+    acc.grn += r.grn;
+    acc.con += r.con;
+    acc.soc += r.soc;
+    acc.cust += r.cust;
+    return acc;
+  }, { totalPop: 0, totalRep: 0, nonVoters: 0, minors: 0, nonCitizens: 0, dem: 0, rep: 0, ind: 0, lib: 0, grn: 0, con: 0, soc: 0, cust: 0 });
+
+  const annualConvRate = Number(game?.nonVotingPolicyConfig?.annualNonVoterConversionRate ?? 0.10);
+  const natAnnualInflow = Math.round((natTotals.minors + natTotals.nonCitizens) * annualConvRate);
+  const depletedStateCount = rowsData.filter((r) => r.nonVoters <= 0).length;
+
+  const formatPopCompact = (val) => (val >= 1000000 ? `${(val / 1000000).toFixed(2)}M` : `${(val / 1000).toFixed(1)}K`);
+  const formatPopCell = (val, denom) => {
+    const pct = denom > 0 ? ((val / denom) * 100).toFixed(1) : '0.0';
+    return `<span title="${val.toLocaleString()}">${formatPopCompact(val)} <small style="color:var(--text-muted)">(${pct}%)</small></span>`;
+  };
+  const natPct = (val) => (natTotals.totalPop > 0 ? ((val / natTotals.totalPop) * 100).toFixed(1) : '0.0');
+
   return `
-    <div class="state-reg-table-wrap" style="overflow-x:auto;margin-top:14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px">
+    <div class="v1251-national-pop-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-top:14px;padding:12px 14px;background:rgba(15,23,42,0.6);border:1px solid rgba(255,255,255,0.12);border-radius:8px">
+      <div>
+        <small style="display:block;color:var(--text-muted);font-size:11px;text-transform:uppercase">Total U.S. Population (50 States + DC)</small>
+        <b style="font-size:17px">${natTotals.totalPop.toLocaleString()}</b>
+        <span style="display:block;font-size:11px;color:var(--text-muted)">${(natTotals.totalPop / 1000000).toFixed(2)}M total residents</span>
+      </div>
+      <div>
+        <small style="display:block;color:var(--text-muted);font-size:11px;text-transform:uppercase">Registered Voters</small>
+        <b style="font-size:17px">${natTotals.totalRep.toLocaleString()}</b>
+        <span style="display:block;font-size:11px;color:var(--text-muted)">${natPct(natTotals.totalRep)}% of total pop</span>
+      </div>
+      <div>
+        <small style="display:block;color:${natTotals.nonVoters <= 0 ? '#f87171' : '#86efac'};font-size:11px;text-transform:uppercase">Non-Voters (Recruitable Pool)</small>
+        <b style="font-size:17px;color:${natTotals.nonVoters <= 0 ? '#f87171' : '#86efac'}">${natTotals.nonVoters.toLocaleString()}</b>
+        <span style="display:block;font-size:11px;color:var(--text-muted)">${natPct(natTotals.nonVoters)}% · +${natAnnualInflow.toLocaleString()}/yr inflow${depletedStateCount ? ` · ${depletedStateCount} state${depletedStateCount === 1 ? '' : 's'} depleted` : ''}</span>
+      </div>
+      <div>
+        <small style="display:block;color:#93c5fd;font-size:11px;text-transform:uppercase">Minors (&lt; 18)</small>
+        <b style="font-size:17px;color:#93c5fd">${natTotals.minors.toLocaleString()}</b>
+        <span style="display:block;font-size:11px;color:var(--text-muted)">${natPct(natTotals.minors)}% of total pop</span>
+      </div>
+      <div>
+        <small style="display:block;color:#fcd34d;font-size:11px;text-transform:uppercase">Non-Citizens</small>
+        <b style="font-size:17px;color:#fcd34d">${natTotals.nonCitizens.toLocaleString()}</b>
+        <span style="display:block;font-size:11px;color:var(--text-muted)">${natPct(natTotals.nonCitizens)}% of total pop</span>
+      </div>
+    </div>
+    <div class="state-reg-table-wrap" style="overflow-x:auto;margin-top:12px;border:1px solid rgba(255,255,255,0.12);border-radius:8px">
       <table class="state-reg-table" style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:right">
         <thead>
           <tr style="background:rgba(255,255,255,0.04);border-bottom:2px solid rgba(255,255,255,0.15);color:var(--gold);text-transform:uppercase;font-size:11px">
             <th style="padding:10px 12px;text-align:left;cursor:pointer" data-reg-sort="stateId">State (EV)${sortArrow('stateId')}</th>
-            <th style="padding:10px 12px;cursor:pointer" data-reg-sort="totalRep">Total Voters${sortArrow('totalRep')}</th>
+            <th style="padding:10px 12px;cursor:pointer;color:#e2e8f0" data-reg-sort="totalPop">Total Pop${sortArrow('totalPop')}</th>
+            <th style="padding:10px 12px;cursor:pointer" data-reg-sort="totalRep">Registered Voters${sortArrow('totalRep')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#86efac" data-reg-sort="nonVoters">Non-Voters${sortArrow('nonVoters')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#93c5fd" data-reg-sort="minors">Minors${sortArrow('minors')}</th>
             <th style="padding:10px 12px;cursor:pointer;color:#fcd34d" data-reg-sort="nonCitizens">Non-Citizens${sortArrow('nonCitizens')}</th>
@@ -8857,10 +8919,11 @@ function renderStateVoterRegistrationTable(game) {
               <td style="padding:8px 12px;text-align:left">
                 <b>${safe(row.name)}</b> <small style="color:var(--text-muted)">(${safe(row.stateId)} · ${row.ev} EV)</small>
               </td>
-              <td style="padding:8px 12px;font-weight:600">${totalFormatted}M${formatGainBadge(totalDelta)}</td>
-              <td style="padding:8px 12px;color:${row.nonVoters <= 0 ? '#f87171' : '#86efac'};font-weight:600">${row.nonVoters <= 0 ? '0 (Depleted)' : (row.nonVoters >= 1000000 ? `${(row.nonVoters / 1000000).toFixed(2)}M` : `${Math.round(row.nonVoters / 1000).toLocaleString()}K`)}</td>
-              <td style="padding:8px 12px;color:#93c5fd">${row.minors >= 1000000 ? `${(row.minors / 1000000).toFixed(2)}M` : `${Math.round(row.minors / 1000).toLocaleString()}K`}</td>
-              <td style="padding:8px 12px;color:#fcd34d">${row.nonCitizens >= 1000000 ? `${(row.nonCitizens / 1000000).toFixed(2)}M` : `${Math.round(row.nonCitizens / 1000).toLocaleString()}K`}</td>
+              <td style="padding:8px 12px;color:#e2e8f0;font-weight:600" title="${row.totalPop.toLocaleString()}">${formatPopCompact(row.totalPop)}</td>
+              <td style="padding:8px 12px;font-weight:600" title="${row.totalRep.toLocaleString()}">${totalFormatted}M${formatGainBadge(totalDelta)}</td>
+              <td style="padding:8px 12px;color:${row.nonVoters <= 0 ? '#f87171' : '#86efac'};font-weight:600" title="${row.nonVoters.toLocaleString()}">${row.nonVoters <= 0 ? '0 (Depleted)' : formatPopCell(row.nonVoters, row.totalPop)}</td>
+              <td style="padding:8px 12px;color:#93c5fd">${formatPopCell(row.minors, row.totalPop)}</td>
+              <td style="padding:8px 12px;color:#fcd34d">${formatPopCell(row.nonCitizens, row.totalPop)}</td>
               <td style="padding:8px 12px;color:#9bc7f2">${formatMajorCell(row.dem, row.totalRep, row.isLowPop, row.deltas.people ?? row.deltas.dem ?? 0)}</td>
               <td style="padding:8px 12px;color:#f0989e">${formatMajorCell(row.rep, row.totalRep, row.isLowPop, row.deltas.heritage ?? row.deltas.rep ?? 0)}</td>
               <td style="padding:8px 12px;color:#c8d1db">${formatMajorCell(row.ind, row.totalRep, row.isLowPop, row.deltas.independent ?? row.deltas.ind ?? 0)}</td>
@@ -8872,6 +8935,24 @@ function renderStateVoterRegistrationTable(game) {
             </tr>`;
           }).join('')}
         </tbody>
+        <tfoot>
+          <tr style="background:rgba(255,255,255,0.06);border-top:2px solid rgba(255,255,255,0.18);font-weight:700">
+            <td style="padding:9px 12px;text-align:left;color:var(--gold)">National Total (50 States + DC)</td>
+            <td style="padding:9px 12px;color:#e2e8f0" title="${natTotals.totalPop.toLocaleString()}">${formatPopCompact(natTotals.totalPop)}</td>
+            <td style="padding:9px 12px" title="${natTotals.totalRep.toLocaleString()}">${formatPopCompact(natTotals.totalRep)}</td>
+            <td style="padding:9px 12px;color:${natTotals.nonVoters <= 0 ? '#f87171' : '#86efac'}" title="${natTotals.nonVoters.toLocaleString()}">${formatPopCompact(natTotals.nonVoters)}</td>
+            <td style="padding:9px 12px;color:#93c5fd" title="${natTotals.minors.toLocaleString()}">${formatPopCompact(natTotals.minors)}</td>
+            <td style="padding:9px 12px;color:#fcd34d" title="${natTotals.nonCitizens.toLocaleString()}">${formatPopCompact(natTotals.nonCitizens)}</td>
+            <td style="padding:9px 12px;color:#9bc7f2">${formatMajorCell(natTotals.dem, Math.max(1, natTotals.totalRep), false, 0)}</td>
+            <td style="padding:9px 12px;color:#f0989e">${formatMajorCell(natTotals.rep, Math.max(1, natTotals.totalRep), false, 0)}</td>
+            <td style="padding:9px 12px;color:#c8d1db">${formatMajorCell(natTotals.ind, Math.max(1, natTotals.totalRep), false, 0)}</td>
+            <td style="padding:9px 12px;color:#ebd178">${formatMinorCell(natTotals.lib, Math.max(1, natTotals.totalRep), 0)}</td>
+            <td style="padding:9px 12px;color:#8ce4be">${formatMinorCell(natTotals.grn, Math.max(1, natTotals.totalRep), 0)}</td>
+            <td style="padding:9px 12px;color:#c9714b">${formatMinorCell(natTotals.con, Math.max(1, natTotals.totalRep), 0)}</td>
+            <td style="padding:9px 12px;color:#e86464">${formatMinorCell(natTotals.soc, Math.max(1, natTotals.totalRep), 0)}</td>
+            ${isCustomPlayer ? `<td style="padding:9px 12px;color:${game.player.color || '#8b5cf6'}">${formatMinorCell(natTotals.cust, Math.max(1, natTotals.totalRep), 0)}</td>` : ''}
+          </tr>
+        </tfoot>
       </table>
     </div>
   `;
