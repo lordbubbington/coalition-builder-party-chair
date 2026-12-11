@@ -152,11 +152,11 @@ function createHarness() {
   // 1. Version bump to 1.2.5.1
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const htmlRaw = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.5.1', 'package.json version must be 1.2.5.1');
-  assert.ok(htmlRaw.includes('?v=1.2.5.1'), 'index.html cache-busters updated to 1.2.5.1');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.5.1', 'SAVE_KEY bumped to v1.2.5.1');
+  assert.ok(['1.2.5.1', '1.2.6'].includes(pkg.version), 'package.json version must be 1.2.5.1+');
+  assert.ok(htmlRaw.includes('?v=1.2.6') || htmlRaw.includes('?v=1.2.5.1'), 'index.html cache-busters updated to 1.2.5.1+');
+  assert.ok(['partyChairGame.save.v1.2.5.1', 'partyChairGame.save.v1.2.6'].includes(Engine.SAVE_KEY), 'SAVE_KEY bumped to v1.2.5.1+');
   const game = Engine.createGame({ baseTemplateId: 'people' });
-  assert.strictEqual(game.version, '1.2.5.1', 'createGame().version must be 1.2.5.1');
+  assert.ok(['1.2.5.1', '1.2.6'].includes(game.version), 'createGame().version must be 1.2.5.1+');
   console.log('  PASS [1]: Version 1.2.5.1 verified across package.json, index.html, SAVE_KEY, and createGame()');
 
   // 2. Organizing Phase voter-registration-drive strictly draws from Non-Voters and blocks at 0

@@ -30,6 +30,7 @@
     VANGUARD_CYCLES: 3,
     SEVER_MIN_VOTERS: 2500000,
     SPLIT_MIN_VOTERS: 4000000,
+    HARD_CAP_MAX_VOTERS: 20000000,
     CHAOS_THRESHOLD_MULT: 0.75, // -25% Sever & Split thresholds in 3-Party Chaos
     MERGER_MAX_DISTANCE: 1.8,
     MERGER_SMALL_VOTERS: 2000000,
@@ -992,6 +993,154 @@
     return rand() < 0.5 ? 'people' : 'heritage';
   }
 
+
+  // [v1.2.6] Hard Cap (20M voters) Forced Multi-Way Split with Tighter Ideological Differences
+  function enforceFactionSizeHardCap(game, rng, options = {}) {
+    const rand = resolveRng(rng, game, 'hard-cap-split');
+    const maxVoters = Number(options.hardCapVoters || THRESHOLDS.HARD_CAP_MAX_VOTERS);
+    const capSplits = [];
+    if (!game || !Array.isArray(game.factions)) return capSplits;
+
+    const toRemoveIds = new Set();
+    const toAppend = [];
+    const stateOps = [];
+    const processedIds = new Set();
+
+    for (const parent of game.factions) {
+      if (!parent || toRemoveIds.has(parent.id) || processedIds.has(parent.id)) continue;
+      const pv = getFactionVoters(game, parent);
+      if (pv <= maxVoters) continue;
+      processedIds.add(parent.id);
+
+      // Force split into 2+ children (usually 3+ when very large), guaranteeing every child <= 20M
+      const minForCap = Math.max(2, Math.ceil(pv / Math.max(1_000_000, maxVoters - 500_000)));
+      const organicCount = pv > 24_000_000 ? Math.max(3, Math.ceil(pv / 14_000_000)) : (pv > 21_500_000 && rand() < 0.6 ? 3 : 2);
+      const numChildren = Math.min(Math.max(minForCap, organicCount), Math.max(minForCap, 8));
+
+      // Generate normalized shares with mild jitter, strictly clamping each child <= maxVoters
+      const rawWeights = [];
+      for (let i = 0; i < numChildren; i++) {
+        rawWeights.push(1 + (rand() - 0.5) * 0.14);
+      }
+      const wSum = rawWeights.reduce((a, b) => a + b, 0) || numChildren;
+      const childVoters = rawWeights.map((w) => Math.min(maxVoters, Math.round(pv * (w / wSum))));
+      let diff = pv - childVoters.reduce((a, b) => a + b, 0);
+      let guard = 0;
+      while (diff !== 0 && guard < numChildren * 4) {
+        const idx = guard % numChildren;
+        if (diff > 0) {
+          const room = maxVoters - childVoters[idx];
+          if (room > 0) {
+            const add = Math.min(diff, room);
+            childVoters[idx] += add;
+            diff -= add;
+          }
+        } else {
+          const take = Math.min(-diff, Math.max(0, childVoters[idx] - 1));
+          childVoters[idx] -= take;
+          diff += take;
+        }
+        guard++;
+      }
+
+      const shares = childVoters.map((v) => v / Math.max(1, pv));
+      const baseSliders = parent.sliders || { social: 5.5, economic: 5.5, governance: 5.5 };
+      const parentIssues = Array.isArray(parent.keyIssues) && parent.keyIssues.length >= 2
+        ? parent.keyIssues.slice(0, 2)
+        : pickFreshIssues(game, [], 2, rand);
+      const usedFresh = [...parentIssues];
+      const children = [];
+
+      // Tighter ideological spread than standard splits (standard uses shift 1.0-1.7; cap split uses max +/- 0.45)
+      for (let i = 0; i < numChildren; i++) {
+        const t = numChildren === 1 ? 0 : ((i / (numChildren - 1)) * 2 - 1); // -1 .. +1
+        const tightSoc = clamp(round(Number(baseSliders.social ?? 5.5) + t * (0.30 + rand() * 0.15), 2), 1, 10);
+        const tightEcon = clamp(round(Number(baseSliders.economic ?? 5.5) + t * (0.25 + rand() * 0.12), 2), 1, 10);
+        const tightGov = clamp(round(Number(baseSliders.governance ?? 5.5) + (rand() - 0.5) * 0.35, 2), 1, 10);
+
+        const freshIssue = pickFreshIssues(game, usedFresh, 1, rand)[0];
+        if (freshIssue) usedFresh.push(freshIssue);
+        const childIssues = [parentIssues[i % parentIssues.length], freshIssue || parentIssues[(i + 1) % parentIssues.length]];
+
+        const child = buildChildProfile(game, {
+          birthMode: 'split',
+          parentFaction: parent,
+          partyId: parent.partyId,
+          voters: childVoters[i],
+          sliders: { social: tightSoc, economic: tightEcon, governance: tightGov },
+          forcedIssues: childIssues,
+          siblingIndex: i,
+        }, rand);
+        child.voters = childVoters[i];
+        child.targetVoters = childVoters[i];
+        children.push(child);
+      }
+
+      toRemoveIds.add(parent.id);
+      toAppend.push(...children);
+      stateOps.push({ parentId: parent.id, children, shares });
+
+      // If parent was its party's leading faction, hand off to largest child
+      if (game.leadingFactionByParty && game.leadingFactionByParty[parent.partyId] === parent.id) {
+        const largestChild = [...children].sort((a, b) => (b.voters || 0) - (a.voters || 0))[0];
+        if (largestChild) game.leadingFactionByParty[parent.partyId] = largestChild.id;
+      }
+
+      capSplits.push({
+        mode: 'split-cap',
+        partyId: parent.partyId,
+        parentId: parent.id,
+        parentName: parent.name,
+        parentVoters: pv,
+        childCount: children.length,
+        children,
+      });
+    }
+
+    if (toRemoveIds.size > 0) {
+      game.factions = game.factions.filter((f) => f && !toRemoveIds.has(f.id)).concat(toAppend);
+      const states = game.voterModel?.states;
+      if (Array.isArray(states)) {
+        for (const op of stateOps) {
+          states.forEach((st) => {
+            if (!st?.factions) return;
+            const pSt = Math.max(0, Math.round(Number(st.factions[op.parentId] || 0)));
+            if (pSt > 0) {
+              let rem = pSt;
+              op.children.forEach((ch, idx) => {
+                const slice = idx === op.children.length - 1 ? rem : Math.min(rem, Math.round(pSt * op.shares[idx]));
+                rem -= slice;
+                st.factions[ch.id] = (st.factions[ch.id] || 0) + slice;
+              });
+            }
+            delete st.factions[op.parentId];
+          });
+        }
+      }
+      if (game.voterModel?.factions) {
+        toRemoveIds.forEach((id) => { delete game.voterModel.factions[id]; });
+        toAppend.forEach((f) => { game.voterModel.factions[f.id] = getFactionVoters(game, f); });
+      }
+      if (game.factionHappiness) {
+        toRemoveIds.forEach((id) => { delete game.factionHappiness[id]; });
+        toAppend.forEach((f) => { game.factionHappiness[f.id] = f.happiness ?? 58; });
+      }
+      if (game.factionStandings) {
+        toRemoveIds.forEach((id) => { delete game.factionStandings[id]; });
+        toAppend.forEach((f) => { game.factionStandings[f.id] = f.happiness ?? 58; });
+      }
+      if (Array.isArray(game.caucuses)) {
+        game.caucuses.forEach((c) => {
+          if (Array.isArray(c.memberFactionIds)) {
+            c.memberFactionIds = c.memberFactionIds.filter((id) => !toRemoveIds.has(id));
+          }
+        });
+      }
+    }
+
+    return capSplits;
+  }
+
   function evaluateBirthEvents(game, rng, options = {}) {
     if (!game || !Array.isArray(game.factions)) {
       return { events: [], emerged: [], severed: [], split: [] };
@@ -1024,6 +1173,13 @@
     const emerged = [];
     const severed = [];
     const split = [];
+
+    // [v1.2.6] 0. Hard Cap Split (Any faction > 20M voters MUST split into 2+ tighter child factions)
+    const hardCapSplits = enforceFactionSizeHardCap(game, rand, options);
+    if (hardCapSplits.length > 0) {
+      split.push(...hardCapSplits);
+      events.push(...hardCapSplits);
+    }
     const toRemoveIds = new Set();
     const toAppend = [];
     const stateMutationOps = [];
@@ -1360,6 +1516,7 @@
 
         const vA = getFactionVoters(game, a);
         const vB = getFactionVoters(game, b);
+        if (vA + vB > THRESHOLDS.HARD_CAP_MAX_VOTERS) continue;
         const aShrinking = Number(a.lastCycleGrowthPct || 0) < 0 || a.trend === 'declining' || a.trend === 'collapsing' || Boolean(a.shrinking);
         const bShrinking = Number(b.lastCycleGrowthPct || 0) < 0 || b.trend === 'declining' || b.trend === 'collapsing' || Boolean(b.shrinking);
         const eligibleSizeOrShrink = aShrinking || bShrinking || vA < THRESHOLDS.MERGER_SMALL_VOTERS || vB < THRESHOLDS.MERGER_SMALL_VOTERS;
@@ -1795,6 +1952,11 @@
     const growthDecline = applyCycleGrowthAndDecline(game, { ...options, rng: rand, chaosActive });
     const births = evaluateBirthEvents(game, rand, options);
     const mergers = evaluateFactionMergers(game, rand, options);
+    const postMergerCapSplits = enforceFactionSizeHardCap(game, rand, options);
+    if (postMergerCapSplits.length > 0 && births?.split && births?.events) {
+      births.split.push(...postMergerCapSplits);
+      births.events.push(...postMergerCapSplits);
+    }
     const dissolutions = evaluateCycleDissolutions(game);
 
     const temperamentUpdates = [];
@@ -1843,6 +2005,7 @@
     detectThreePartyChaos,
     getThreePartyChaosDetails,
     applyCycleGrowthAndDecline,
+    enforceFactionSizeHardCap,
     evaluateBirthEvents,
     applyVanguardOvertonPull,
     evaluateFactionMergers,

@@ -1375,14 +1375,17 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       let totalAdded = 0;
       const depletedStates = [];
 
+      const getRecruitModFn = global.PartyChairEngine?.getStateNonVoterRecruitmentModifier || null;
       targetInfo.stateIds.forEach((sid) => {
+        const ideoMod = typeof getRecruitModFn === 'function' ? getRecruitModFn(game, identityId, sid) : null;
+        const scaledStateTarget = ideoMod ? Math.max(1, Math.round(perStateVoters * ideoMod.finalMultiplier)) : perStateVoters;
         let stateAdded = 0;
         if (nextVoterModel && typeof addVotersFn === 'function') {
-          const addRes = addVotersFn(nextVoterModel, sid, perStateVoters, identityId, { factions: game.factions });
+          const addRes = addVotersFn(nextVoterModel, sid, scaledStateTarget, identityId, { factions: game.factions });
           stateAdded = Number(addRes?.added ?? 0);
           if (addRes?.depleted) depletedStates.push(sid);
         } else {
-          stateAdded = perStateVoters;
+          stateAdded = scaledStateTarget;
         }
         totalAdded += stateAdded;
         if (stateAdded > 0) {

@@ -10,7 +10,8 @@ function seededUnit(seedStr) {
 (function PartyChairEngineModule() {
 const { BILLS, CONVENTIONS, EVENTS, FACTIONS, MEMBERS, PARTY_ARCHETYPES, REGIONS, STATES, FACTIONS_CATALOG, FACTION_NAME_TO_ID, FACTION_STATE_MATRIX, FACTION_NATIONAL_TOTALS, getFactionCohesion, getFactionCohesionLabel, getFactionGrowthProfile, calculateFactionRegistrationLift } = (window.PartyChairData || {});
 
-const SAVE_KEY = 'partyChairGame.save.v1.2.5.1';
+const SAVE_KEY = 'partyChairGame.save.v1.2.6';
+const PREVIOUS_SAVE_KEY_V1251 = 'partyChairGame.save.v1.2.5.1';
 const PREVIOUS_SAVE_KEY_V125 = 'partyChairGame.save.v1.2.5';
 const PREVIOUS_SAVE_KEY_V124 = 'partyChairGame.save.v1.2.4';
 const PREVIOUS_SAVE_KEY_V123 = 'partyChairGame.save.v1.2.3';
@@ -988,7 +989,7 @@ const STATE_NON_VOTING_SHARES_2026 = {
   WA: { minorShare: 0.215, nonCitizenShare: 0.074 },
   WV: { minorShare: 0.198, nonCitizenShare: 0.008 },
   WI: { minorShare: 0.215, nonCitizenShare: 0.027 },
-  WY: { minorShare: 0.227, nonCitizenShare: 0.020 },
+  WY: { minorShare: 0.227, nonCitizenShare: 0.020, nonVoterShareOverride: 0.247 },
 };
 
 const DEFAULT_NON_VOTING_POLICY_CONFIG = {
@@ -1018,7 +1019,9 @@ function buildBaselineStateNonVotingRecord(stateModel) {
   const estTotalPop = Math.max(effectiveCvap, Math.round(effectiveCvap / cvapShare));
   const minors = Math.max(0, Math.round(estTotalPop * shares.minorShare));
   const nonCitizens = Math.max(0, Math.round(estTotalPop * shares.nonCitizenShare));
-  const nonVoters = Math.max(0, Math.round(effectiveCvap - represented));
+  const nonVoters = Number.isFinite(Number(shares.nonVoterShareOverride)) && shares.nonVoterShareOverride > 0 && shares.nonVoterShareOverride < 0.95
+    ? Math.max(0, Math.round((represented + minors + nonCitizens) * (shares.nonVoterShareOverride / (1 - shares.nonVoterShareOverride))))
+    : Math.max(0, Math.round(effectiveCvap - represented));
   return {
     minors,
     nonCitizens,
@@ -1161,6 +1164,686 @@ function applyAnnualNonVotingDemographicFlow(voterModel, years = 1, policyConfig
   syncNonVotingPopulationsMap(voterModel);
   return summary;
 }
+
+// ============================================================================
+// [v1.2.6] IDEOLOGICAL LEAN ON NON-VOTER RECRUITMENT
+// ============================================================================
+
+function getV126PartyDisplayName(game, partyId) {
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  if (partyId === 'player' || partyId === playerPid) {
+    return game?.player?.name || 'Your Party';
+  }
+  const rival = (game?.rivals || []).find((r) => r && (r.id === partyId || r.baseTemplateId === partyId));
+  if (rival?.name) return rival.name;
+  const arch = (PARTY_ARCHETYPES || []).find((a) => a && a.id === partyId);
+  if (arch?.name) return arch.name;
+  const fallback = {
+    people: 'Democratic Party',
+    heritage: 'Republican Party',
+    liberty: 'Libertarian Party',
+    green: 'Green Party',
+    constitution: 'Constitution Party',
+    socialist: 'Peace and Freedom Party',
+  };
+  return fallback[partyId] || String(partyId || 'Party');
+}
+
+function getActivePartyIdsForIdeology(game) {
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const dissolved = new Set(Array.isArray(game?.dissolvedParties) ? game.dissolvedParties : []);
+  const ids = new Set(['people', 'heritage', 'liberty', 'green', 'constitution', 'socialist']);
+  if (playerPid) ids.add(playerPid);
+  Object.keys(game?.partyTiers || {}).forEach((pid) => {
+    if (pid && pid !== 'player' && pid !== 'independent' && pid !== 'unaffiliated') ids.add(pid);
+  });
+  return [...ids].filter((pid) => pid && !dissolved.has(pid));
+}
+
+function getStateIdeologicalCenter(game, stateId) {
+  const sid = String(stateId || '').toUpperCase();
+  const vmState = (game?.voterModel?.states || []).find((s) => String(s?.stateId || s?.id || '').toUpperCase() === sid) || null;
+  const liveFactions = (Array.isArray(game?.factions) && game.factions.length) ? game.factions : (getFactionsCatalog() || []);
+  const facById = new Map();
+  liveFactions.forEach((f) => {
+    if (f?.id) facById.set(f.id, f);
+  });
+
+  let wSum = 0;
+  let eSum = 0;
+  let sSum = 0;
+  let gSum = 0;
+  if (vmState?.factions && typeof vmState.factions === 'object') {
+    Object.entries(vmState.factions).forEach(([fid, rawV]) => {
+      if (NON_VOTING_BLOCS.has(fid)) return;
+      const w = Math.max(0, Number(rawV || 0));
+      if (w <= 0) return;
+      const fac = facById.get(fid);
+      if (!fac?.sliders) return;
+      const econ = Number.isFinite(Number(fac.sliders.economic)) ? Number(fac.sliders.economic) : 5.5;
+      const soc = Number.isFinite(Number(fac.sliders.social)) ? Number(fac.sliders.social) : 5.5;
+      const gov = Number.isFinite(Number(fac.sliders.governance)) ? Number(fac.sliders.governance) : 5.5;
+      wSum += w;
+      eSum += econ * w;
+      sSum += soc * w;
+      gSum += gov * w;
+    });
+  }
+
+  if (wSum > 0) {
+    return {
+      economic: round(clamp(eSum / wSum, 1, 10), 2),
+      social: round(clamp(sSum / wSum, 1, 10), 2),
+      governance: round(clamp(gSum / wSum, 1, 10), 2),
+    };
+  }
+
+  const stObj = (STATES || []).find((s) => String(s.id || '').toUpperCase() === sid) || null;
+  const lean = Number(stObj?.lean ?? 0);
+  const axis = clamp(round(5.5 + lean * 4.5, 2), 1, 10);
+  return { economic: axis, social: axis, governance: 5.5 };
+}
+
+function classifyRecruitmentFitFromDistance(distance) {
+  const d = Math.max(0, Number.isFinite(Number(distance)) ? Number(distance) : 5.0);
+  if (d <= 2.0) {
+    return { tier: 'close', label: 'Close Fit', mult: 1.0 };
+  }
+  if (d <= 4.0) {
+    return { tier: 'moderate', label: 'Moderate Fit', mult: 0.5 };
+  }
+  // Hostile Turf (> 4.0 distance): 10% to 20% yield, scaling smoothly down from 20% to 10%
+  const hostileMult = round(clamp(0.20 - ((d - 4.0) / 3.0) * 0.10, 0.10, 0.20), 4);
+  return { tier: 'hostile', label: 'Hostile Turf', mult: hostileMult };
+}
+
+function buildStateIdeologicalCenterMap(game) {
+  const map = {};
+  const allStateIds = (Array.isArray(game?.voterModel?.states) && game.voterModel.states.length
+    ? game.voterModel.states.map((s) => String(s.stateId || s.id || '').toUpperCase())
+    : (STATES || []).map((s) => String(s.id || '').toUpperCase())).filter(Boolean);
+  allStateIds.forEach((stCode) => {
+    map[stCode] = getStateIdeologicalCenter(game, stCode);
+  });
+  return map;
+}
+
+function computePartyStateBaseFit(game, partyId, stateId, sharedCenterMap = null) {
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const resolvedPid = (!partyId || partyId === 'player') ? playerPid : partyId;
+  const sid = String(stateId || '').toUpperCase();
+  const centerMap = sharedCenterMap || buildStateIdeologicalCenterMap(game);
+  const partyAxes = getPartyIdeology3Axis(game, resolvedPid);
+  const stateCenter = centerMap[sid] || getStateIdeologicalCenter(game, sid);
+  const distance = round(Math.hypot(
+    partyAxes.economic - stateCenter.economic,
+    partyAxes.social - stateCenter.social,
+    partyAxes.governance - stateCenter.governance
+  ), 2);
+  const rawFit = classifyRecruitmentFitFromDistance(distance);
+
+  // Guarantee 1: Every party has at least 3 penalty-free states (its 3 ideologically closest states)
+  const allStateIds = Object.keys(centerMap);
+  const stateDists = allStateIds.map((stCode) => {
+    const c = centerMap[stCode];
+    return {
+      stateId: stCode,
+      dist: round(Math.hypot(partyAxes.economic - c.economic, partyAxes.social - c.social, partyAxes.governance - c.governance), 4),
+    };
+  }).sort((a, b) => (a.dist - b.dist) || a.stateId.localeCompare(b.stateId));
+  const top3ClosestIds = new Set(stateDists.slice(0, 3).map((x) => x.stateId));
+  const isTop3Closest = top3ClosestIds.has(sid);
+
+  // Guarantee 2: The ideologically closest party to each state is always treated as a Close Fit there
+  const activePartyIds = getActivePartyIdsForIdeology(game);
+  let minPartyDist = Infinity;
+  activePartyIds.forEach((pid) => {
+    const pAx = getPartyIdeology3Axis(game, pid);
+    const pd = round(Math.hypot(pAx.economic - stateCenter.economic, pAx.social - stateCenter.social, pAx.governance - stateCenter.governance), 4);
+    if (pd < minPartyDist) minPartyDist = pd;
+  });
+  const isClosestPartyToState = distance <= minPartyDist + 0.015;
+
+  const guaranteedCloseFit = (rawFit.tier !== 'close') && (isTop3Closest || isClosestPartyToState);
+  const effectiveFit = (rawFit.tier === 'close' || guaranteedCloseFit)
+    ? { tier: 'close', label: 'Close Fit', mult: 1.0 }
+    : rawFit;
+  const guaranteeReason = isClosestPartyToState && rawFit.tier !== 'close'
+    ? 'closest_party_to_state'
+    : (isTop3Closest && rawFit.tier !== 'close' ? 'top3_closest_states' : null);
+
+  return {
+    stateId: sid,
+    partyId: resolvedPid,
+    stateCenter,
+    partyAxes,
+    distance,
+    rawFitTier: rawFit.tier,
+    rawFitLabel: rawFit.label,
+    effectiveFitTier: effectiveFit.tier,
+    effectiveFitLabel: effectiveFit.label,
+    baseFitMult: effectiveFit.mult,
+    guaranteedCloseFit,
+    guaranteeReason,
+    isTop3Closest,
+    isClosestPartyToState,
+  };
+}
+
+function getStateNonVoterRecruitmentModifier(game, partyId, stateId, sharedCenterMap = null) {
+  const centerMap = sharedCenterMap || buildStateIdeologicalCenterMap(game);
+  const base = computePartyStateBaseFit(game, partyId, stateId, centerMap);
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const resolvedPid = base.partyId;
+  const partyIsMajor = isMajorParty(game, resolvedPid === playerPid ? 'player' : resolvedPid);
+
+  let minorBuffBonus = 0;
+  const minorBuffDetails = [];
+  if (!partyIsMajor) {
+    const activeParties = getActivePartyIdsForIdeology(game);
+    const majorIds = activeParties.filter((pid) => isMajorParty(game, pid === playerPid ? 'player' : pid));
+    majorIds.forEach((majorPid) => {
+      const mFit = computePartyStateBaseFit(game, majorPid, base.stateId, centerMap);
+      const majorName = getV126PartyDisplayName(game, majorPid);
+      if (mFit.effectiveFitTier === 'hostile') {
+        minorBuffBonus += 0.25;
+        minorBuffDetails.push({ partyId: majorPid, partyName: majorName, fitTier: 'hostile', bonus: 0.25, label: `+25% (${majorName} Hostile Turf)` });
+      } else if (mFit.effectiveFitTier === 'moderate') {
+        minorBuffBonus += 0.10;
+        minorBuffDetails.push({ partyId: majorPid, partyName: majorName, fitTier: 'moderate', bonus: 0.10, label: `+10% (${majorName} Moderate Fit)` });
+      }
+    });
+  }
+
+  minorBuffBonus = round(minorBuffBonus, 4);
+  const finalMultiplier = round(base.baseFitMult * (1 + minorBuffBonus), 4);
+  const finalPct = Math.round(finalMultiplier * 100);
+  return {
+    ...base,
+    partyIsMajor,
+    minorBuffBonus,
+    minorBuffPct: Math.round(minorBuffBonus * 100),
+    minorBuffDetails,
+    finalMultiplier,
+    finalPct,
+  };
+}
+
+// ============================================================================
+// [v1.2.6] TIER 3 / 4 / 5 IDEOLOGICAL FACTION REALIGNMENT (ECONOMIC + SOCIAL ONLY)
+// ============================================================================
+
+function computeEconomicSocialDistance(slidersA, slidersB) {
+  const eA = Number.isFinite(Number(slidersA?.economic)) ? Number(slidersA.economic) : 5.5;
+  const sA = Number.isFinite(Number(slidersA?.social)) ? Number(slidersA.social) : 5.5;
+  const eB = Number.isFinite(Number(slidersB?.economic)) ? Number(slidersB.economic) : 5.5;
+  const sB = Number.isFinite(Number(slidersB?.social)) ? Number(slidersB.social) : 5.5;
+  return round(Math.hypot(eA - eB, sA - sB), 4);
+}
+
+function getLiveFactionVoterCount(game, faction) {
+  if (!faction) return 0;
+  if (game?.voterModel?.factions && Number.isFinite(Number(game.voterModel.factions[faction.id]))) {
+    return Math.max(0, Math.round(Number(game.voterModel.factions[faction.id])));
+  }
+  if (Array.isArray(game?.voterModel?.states)) {
+    let sum = 0;
+    let found = false;
+    game.voterModel.states.forEach((st) => {
+      if (st?.factions && Number.isFinite(Number(st.factions[faction.id]))) {
+        sum += Math.max(0, Number(st.factions[faction.id]));
+        found = true;
+      }
+    });
+    if (found) return Math.round(sum);
+  }
+  return Math.max(0, Math.round(Number(faction.voters ?? faction.targetVoters ?? 0)));
+}
+
+function getPartyLeadingFactionObj(game, partyId) {
+  if (!game || !partyId || !Array.isArray(game.factions)) return null;
+  const partyFacs = game.factions.filter((f) => f && f.partyId === partyId && !isUnaffiliatedPartyId(f.partyId));
+  if (!partyFacs.length) return null;
+  const lfs = (typeof window !== 'undefined' && window.LeadingFactionSystem)
+    || (typeof global !== 'undefined' && global.LeadingFactionSystem)
+    || null;
+  let leadId = null;
+  if (lfs && typeof lfs.getCurrentLeadingFactionId === 'function') {
+    leadId = lfs.getCurrentLeadingFactionId(game, partyId, partyFacs);
+  }
+  if (!leadId) leadId = game.leadingFactionByParty?.[partyId] || null;
+  const byId = leadId ? partyFacs.find((f) => f.id === leadId) : null;
+  if (byId) return byId;
+  return [...partyFacs].sort((a, b) => getLiveFactionVoterCount(game, b) - getLiveFactionVoterCount(game, a))[0] || null;
+}
+
+function realignFactionToParty(game, faction, targetPartyId) {
+  if (!game || !faction || !targetPartyId || faction.partyId === targetPartyId) return { moved: false, votersMoved: 0 };
+  const fromPartyId = faction.partyId;
+  const fid = faction.id;
+  faction.partyId = targetPartyId;
+  faction.happiness = 62;
+  if (game.factionHappiness) game.factionHappiness[fid] = 62;
+  if (game.factionStandings) game.factionStandings[fid] = 62;
+
+  let votersMoved = 0;
+  if (Array.isArray(game.voterModel?.states)) {
+    game.voterModel.states.forEach((st) => {
+      const fv = Math.max(0, Math.round(Number(st?.factions?.[fid] || 0)));
+      if (fv <= 0 || !st?.affiliations) return;
+      votersMoved += fv;
+      if (fromPartyId && !isUnaffiliatedPartyId(fromPartyId)) {
+        st.affiliations[fromPartyId] = Math.max(0, Math.round(Number(st.affiliations[fromPartyId] || 0)) - fv);
+      } else {
+        st.affiliations.independent = Math.max(0, Math.round(Number(st.affiliations.independent || 0)) - fv);
+      }
+      st.affiliations[targetPartyId] = Math.max(0, Math.round(Number(st.affiliations[targetPartyId] || 0)) + fv);
+      const tpKeys = Object.keys(st.affiliations).filter((k) => !['people', 'heritage', 'independent', 'thirdParty'].includes(k));
+      st.affiliations.thirdParty = Math.round(tpKeys.reduce((s, k) => s + Math.max(0, Number(st.affiliations[k]) || 0), 0));
+    });
+  }
+  if (votersMoved === 0) votersMoved = getLiveFactionVoterCount(game, faction);
+
+  if (Array.isArray(game.caucuses)) {
+    game.caucuses.forEach((c) => {
+      if (c && c.partyId === fromPartyId && Array.isArray(c.memberFactionIds)) {
+        c.memberFactionIds = c.memberFactionIds.filter((id) => id !== fid);
+      }
+    });
+  }
+  if (typeof synchronizePoliticianPartyWithFaction === 'function') {
+    synchronizePoliticianPartyWithFaction(game);
+  }
+  return { moved: true, fromPartyId, toPartyId: targetPartyId, factionId: fid, factionName: faction.name, votersMoved };
+}
+
+function buildTier3RealignmentEventPayload(game, { thirdPartyId, fromMajorPartyId, faction, votersMoved, year }) {
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const playerIsMajor = isMajorParty(game, 'player');
+  const thirdName = getV126PartyDisplayName(game, thirdPartyId);
+  const majorName = getV126PartyDisplayName(game, fromMajorPartyId);
+  const facName = faction?.name || 'Major Faction';
+  const votersLabel = votersMoved >= 1_000_000 ? `${(votersMoved / 1_000_000).toFixed(2)}M` : `${Math.round(votersMoved / 1000).toLocaleString()}K`;
+
+  let variant = 'player_other_minor_party';
+  let headline = '';
+  let body = '';
+  const eyebrow = `★ Tier 3 Ideological Realignment · ${year}`;
+
+  if (playerPid === thirdPartyId) {
+    variant = 'player_gaining_third_party';
+    headline = `Historic Breakthrough: ${facName} Bolts ${majorName} to Join ${thirdName}!`;
+    body = `Your ascent to Tier 3 has shattered the old two-party monopoly. Finding their economic and social priorities far closer to your leading faction than to ${majorName} leadership, ${facName} (${votersLabel} voters) has formally severed ties with ${majorName} and aligned with ${thirdName}.`;
+  } else if (playerPid === fromMajorPartyId) {
+    variant = 'player_losing_major_party';
+    headline = `Coalition Shock: ${facName} Defects to Surging ${thirdName}!`;
+    body = `With ${thirdName} crossing the Tier 3 national threshold, internal tensions inside your party have erupted into open defection. ${facName} (${votersLabel} voters) concluded that ${thirdName}'s leading faction better reflects its economic and social platform and has bolted your coalition.`;
+  } else if (playerIsMajor) {
+    variant = 'player_other_major_party';
+    headline = `Rival Fracture: ${facName} Bolts ${majorName} for ${thirdName}`;
+    body = `As ${thirdName} rises to Tier 3 status, ${majorName} has suffered a major ideological defection: ${facName} (${votersLabel} voters) has left ${majorName} to join ${thirdName}, reshaping the national balance of power and creating new openings on the electoral map.`;
+  } else {
+    variant = 'player_other_minor_party';
+    headline = `Third-Party Surge: ${thirdName} Peels ${facName} Away from ${majorName}`;
+    body = `A seismic shift has hit the party system: ${thirdName} has broken into Tier 3 and immediately poached ${facName} (${votersLabel} voters) from ${majorName} on economic and social alignment. The two-party duopoly is cracking — and the race to lead the next realignment is underway.`;
+  }
+
+  return {
+    type: 'tier3_realignment',
+    variant,
+    year,
+    thirdPartyId,
+    thirdPartyName: thirdName,
+    fromMajorPartyId,
+    fromMajorPartyName: majorName,
+    factionId: faction?.id || null,
+    factionName: facName,
+    votersMoved,
+    eyebrow,
+    headline,
+    body,
+  };
+}
+
+function evaluateTier3RealignmentMilestone(game, prevPartyTiers = {}, nextPartyTiers = {}, year = null) {
+  const events = [];
+  if (!game || !Array.isArray(game.factions)) return events;
+  const curYear = year || game.year || 2028;
+  if (!game.tier3RealignmentFired || typeof game.tier3RealignmentFired !== 'object') {
+    game.tier3RealignmentFired = {};
+  }
+  const activeIds = getActivePartyIdsForIdeology(game);
+  const majorIds = activeIds.filter((pid) => {
+    const t = Number(nextPartyTiers?.[pid] ?? game.partyTiers?.[pid] ?? (['people', 'heritage'].includes(pid) ? 5 : 0));
+    return t >= 5 || ['people', 'heritage'].includes(pid);
+  });
+
+  for (const pid of activeIds) {
+    if (majorIds.includes(pid)) continue;
+    if (game.tier3RealignmentFired[pid]) continue;
+    const prevT = Number(prevPartyTiers?.[pid] ?? 0);
+    const nextT = Number(nextPartyTiers?.[pid] ?? game.partyTiers?.[pid] ?? 0);
+    if (prevT >= 3 || nextT < 3) continue;
+
+    const thirdLeading = getPartyLeadingFactionObj(game, pid);
+    if (!thirdLeading?.sliders) continue;
+
+    let bestCandidate = null;
+    for (const majorPid of majorIds) {
+      const majorLeading = getPartyLeadingFactionObj(game, majorPid);
+      if (!majorLeading?.sliders) continue;
+      const majorFacs = game.factions.filter((f) => f && f.partyId === majorPid && f.id !== majorLeading.id && f.sliders);
+      for (const fac of majorFacs) {
+        const voters = getLiveFactionVoterCount(game, fac);
+        if (voters < 2_000_000) continue;
+        const distOwn = computeEconomicSocialDistance(fac.sliders, majorLeading.sliders);
+        const distThird = computeEconomicSocialDistance(fac.sliders, thirdLeading.sliders);
+        if (distThird < distOwn - 0.001) {
+          const advantage = distOwn - distThird;
+          if (!bestCandidate || advantage > bestCandidate.advantage || (Math.abs(advantage - bestCandidate.advantage) < 0.001 && voters > bestCandidate.voters)) {
+            bestCandidate = { faction: fac, fromMajorPartyId: majorPid, distOwn, distThird, advantage, voters };
+          }
+        }
+      }
+    }
+
+    game.tier3RealignmentFired[pid] = curYear;
+    if (bestCandidate) {
+      const moveRes = realignFactionToParty(game, bestCandidate.faction, pid);
+      if (moveRes.moved) {
+        const payload = buildTier3RealignmentEventPayload(game, {
+          thirdPartyId: pid,
+          fromMajorPartyId: bestCandidate.fromMajorPartyId,
+          faction: bestCandidate.faction,
+          votersMoved: moveRes.votersMoved,
+          year: curYear,
+        });
+        events.push(payload);
+        if (!Array.isArray(game.realignmentHistory)) game.realignmentHistory = [];
+        game.realignmentHistory.push(payload);
+        if (!game.pendingTier3RealignmentModal) {
+          game.pendingTier3RealignmentModal = payload;
+        }
+      }
+    }
+  }
+  return events;
+}
+
+function evaluateTier45PerCycleRealignment(game, year = null) {
+  const transfers = [];
+  if (!game || !Array.isArray(game.factions)) return transfers;
+  const curYear = year || game.year || 2028;
+  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || game?.player?.id || 'people');
+  const activeIds = getActivePartyIdsForIdeology(game);
+  const tier45Ids = activeIds.filter((pid) => getPartyInstitutionalTier(game, pid === playerPid ? 'player' : pid) >= 4);
+  if (tier45Ids.length < 2) return transfers;
+
+  const MAX_PASSES = 5;
+  for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+    const leadingByParty = {};
+    const leadingIds = new Set();
+    tier45Ids.forEach((pid) => {
+      const lf = getPartyLeadingFactionObj(game, pid);
+      if (lf?.sliders) {
+        leadingByParty[pid] = lf;
+        leadingIds.add(lf.id);
+      }
+    });
+    const eligiblePartyIds = Object.keys(leadingByParty);
+    if (eligiblePartyIds.length < 2) break;
+
+    let movedThisPass = false;
+    for (const fac of game.factions) {
+      if (!fac || !fac.sliders || !eligiblePartyIds.includes(fac.partyId)) continue;
+      if (leadingIds.has(fac.id)) continue;
+      const voters = getLiveFactionVoterCount(game, fac);
+      if (voters < 2_000_000) continue;
+
+      const curParty = fac.partyId;
+      const curLead = leadingByParty[curParty];
+      if (!curLead) continue;
+      const curDist = computeEconomicSocialDistance(fac.sliders, curLead.sliders);
+
+      let bestParty = curParty;
+      let bestDist = curDist;
+      for (const candPid of eligiblePartyIds) {
+        if (candPid === curParty) continue;
+        const d = computeEconomicSocialDistance(fac.sliders, leadingByParty[candPid].sliders);
+        if (d < bestDist - 0.001) {
+          bestDist = d;
+          bestParty = candPid;
+        }
+      }
+
+      if (bestParty !== curParty) {
+        const res = realignFactionToParty(game, fac, bestParty);
+        if (res.moved) {
+          movedThisPass = true;
+          const record = {
+            type: 'tier45_per_cycle_realignment',
+            year: curYear,
+            factionId: fac.id,
+            factionName: fac.name,
+            fromPartyId: curParty,
+            toPartyId: bestParty,
+            votersMoved: res.votersMoved,
+            prevDist: curDist,
+            newDist: bestDist,
+          };
+          transfers.push(record);
+          if (!Array.isArray(game.realignmentHistory)) game.realignmentHistory = [];
+          game.realignmentHistory.push(record);
+        }
+      }
+    }
+    if (!movedThisPass) break;
+  }
+  return transfers;
+}
+
+// ============================================================================
+// [v1.2.6] ORGANIC NON-EXTREMIST FACTION IDEOLOGICAL DRIFT
+// ============================================================================
+
+const ORGANIC_DRIFT_MAGNITUDES = [
+  { mag: 0.1, weight: 40 },
+  { mag: 0.2, weight: 28 },
+  { mag: 0.3, weight: 17 },
+  { mag: 0.4, weight: 10 },
+  { mag: 0.5, weight: 5 },
+];
+
+function applyOrganicFactionIdeologicalDrift(game, rng = null) {
+  const drifts = [];
+  if (!game || !Array.isArray(game.factions)) return drifts;
+  const axes = ['governance', 'economic', 'social'];
+  const totalWeight = ORGANIC_DRIFT_MAGNITUDES.reduce((s, item) => s + item.weight, 0);
+  const yearTag = Number(game.year || 2028);
+  const seedBase = Number(game.seed || 2028);
+
+  game.factions.forEach((f, idx) => {
+    if (!f || !f.sliders) return;
+    const isExt = Boolean(f.isExtremist || f.extremist || EXTREMIST_FACTION_IDS.has(f.id));
+    if (isExt) return;
+
+    const rAxis = typeof rng === 'function' ? rng() : seededUnit(`drift-axis:${seedBase}:${yearTag}:${f.id}:${idx}`);
+    const rDir = typeof rng === 'function' ? rng() : seededUnit(`drift-dir:${seedBase}:${yearTag}:${f.id}:${idx}`);
+    const rMag = typeof rng === 'function' ? rng() : seededUnit(`drift-mag:${seedBase}:${yearTag}:${f.id}:${idx}`);
+
+    const axis = axes[Math.min(axes.length - 1, Math.floor(rAxis * axes.length))];
+    const dir = rDir < 0.5 ? -1 : 1;
+    let roll = rMag * totalWeight;
+    let mag = 0.1;
+    for (const entry of ORGANIC_DRIFT_MAGNITUDES) {
+      roll -= entry.weight;
+      if (roll <= 0) {
+        mag = entry.mag;
+        break;
+      }
+    }
+
+    const before = Number.isFinite(Number(f.sliders[axis])) ? Number(f.sliders[axis]) : 5.5;
+    const after = clamp(round(before + dir * mag, 2), 1, 10);
+    f.sliders[axis] = after;
+    drifts.push({
+      factionId: f.id,
+      factionName: f.name,
+      axis,
+      delta: round(after - before, 2),
+      rawDelta: round(dir * mag, 2),
+      before,
+      after,
+    });
+  });
+
+  return drifts;
+}
+
+// ============================================================================
+// [v1.2.6] STATIC PARTY METRIC — "LEGITIMACY"
+// ============================================================================
+
+function getStateTotalPopulationForLegitimacy(game, stateId) {
+  const sid = String(stateId || '').toUpperCase();
+  const vmSt = (game?.voterModel?.states || []).find((s) => String(s?.stateId || s?.id || '').toUpperCase() === sid);
+  if (vmSt) {
+    const nv = vmSt.nonVotingPopulations || getStateNonVotingPopulations(game, sid) || {};
+    const total = Math.max(0, Math.round(
+      Number(vmSt.representedVoters || 0)
+      + Number(nv.nonVoters || 0)
+      + Number(nv.minors || 0)
+      + Number(nv.nonCitizens || 0)
+    ));
+    if (total > 0) return total;
+    if (Number(vmSt.cvap || 0) > 0) return Math.round(Number(vmSt.cvap) * 1.32);
+    if (Number(vmSt.representedVoters || 0) > 0) return Math.round(Number(vmSt.representedVoters) * 1.9);
+  }
+  const census = window.PartyChairData?.CENSUS_DECENNIAL_POPULATIONS_2030 || {};
+  if (Number(census[sid] || 0) > 0) return Number(census[sid]);
+  return 1_000_000;
+}
+
+function computePartyLegitimacy(game, partyId = 'player') {
+  if (!game) {
+    return { legitimacy: 0, heldOfficeCount: 0, totalPeopleRepresented: 0, breakdown: { presidency: 0, senate: 0, house: 0, governors: 0, statewideExec: 0, stateHouse: 0, stateSenate: 0 } };
+  }
+  const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+  const pid = (!partyId || partyId === 'player') ? playerPid : partyId;
+
+  const statePopMap = {};
+  const allSids = (STATES || []).map((s) => s.id);
+  let totalUsPop = 0;
+  allSids.forEach((sid) => {
+    const p = getStateTotalPopulationForLegitimacy(game, sid);
+    statePopMap[sid] = p;
+    totalUsPop += p;
+  });
+
+  const districtCountByState = {};
+  (STATES || []).forEach((s) => {
+    districtCountByState[s.id] = Math.max(1, Number(game?.federalReforms?.houseSeatsByState?.[s.id] ?? s.districtCount ?? Math.max(1, Number(s.ev || 3) - 2)));
+  });
+
+  let heldOfficeCount = 0;
+  const breakdown = { presidency: 0, senate: 0, house: 0, governors: 0, statewideExec: 0, stateHouse: 0, stateSenate: 0 };
+
+  // 1. Presidency
+  const govParty = game.governingParty || game.lastElection?.presidentialWinner || null;
+  if (govParty === pid) {
+    heldOfficeCount += 1;
+    breakdown.presidency += totalUsPop;
+  }
+
+  // 2. Sitting Members (Senate, House, Governors, Statewide Executive)
+  const countedGovStates = new Set();
+  (game.sittingMembers || []).forEach((m) => {
+    if (!m || m.vacant) return;
+    const mParty = m.caucus || m.party;
+    if (mParty !== pid && m.party !== pid) return;
+    const sid = String(m.stateId || '').toUpperCase();
+    const sPop = statePopMap[sid] || getStateTotalPopulationForLegitimacy(game, sid);
+    if (m.office === 'senate') {
+      heldOfficeCount += 1;
+      breakdown.senate += sPop;
+    } else if (m.office === 'house') {
+      heldOfficeCount += 1;
+      breakdown.house += sPop / Math.max(1, districtCountByState[sid] || 1);
+    } else if (m.office === 'governor') {
+      if (!countedGovStates.has(sid)) {
+        countedGovStates.add(sid);
+        heldOfficeCount += 1;
+        breakdown.governors += sPop;
+      }
+    } else if (m.office === 'statewide_executive' || m.office === 'minorStatewide') {
+      heldOfficeCount += 1;
+      breakdown.statewideExec += sPop;
+    }
+  });
+
+  Object.entries(game.governorships || {}).forEach(([sid, gParty]) => {
+    const uSid = String(sid || '').toUpperCase();
+    if (gParty === pid && !countedGovStates.has(uSid)) {
+      countedGovStates.add(uSid);
+      heldOfficeCount += 1;
+      breakdown.governors += (statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid));
+    }
+  });
+
+  // 3. State House Seats
+  Object.entries(game.stateHouseSeatCounts || {}).forEach(([sid, rec]) => {
+    if (!rec || typeof rec !== 'object') return;
+    const seats = Math.max(0, Number(rec[pid] || 0));
+    const total = Math.max(1, Number(rec.total || 0));
+    if (seats > 0) {
+      heldOfficeCount += seats;
+      const uSid = String(sid || '').toUpperCase();
+      const sPop = statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid);
+      breakdown.stateHouse += sPop * (seats / total);
+    }
+  });
+
+  // 4. State Senate Seats
+  Object.entries(game.stateSenateSeatCounts || {}).forEach(([sid, rec]) => {
+    if (!rec || typeof rec !== 'object') return;
+    const seats = Math.max(0, Number(rec[pid] || 0));
+    const total = Math.max(1, Number(rec.total || 0));
+    if (seats > 0) {
+      heldOfficeCount += seats;
+      const uSid = String(sid || '').toUpperCase();
+      const sPop = statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid);
+      breakdown.stateSenate += sPop * (seats / total);
+    }
+  });
+
+  const totalPeopleRepresented = Math.round(
+    breakdown.presidency + breakdown.senate + breakdown.house + breakdown.governors + breakdown.statewideExec + breakdown.stateHouse + breakdown.stateSenate
+  );
+  const rawLegitimacy = totalPeopleRepresented / 100_000;
+  const legitimacy = heldOfficeCount > 0 ? Math.max(0.01, round(rawLegitimacy, 2)) : 0;
+
+  return {
+    partyId: pid,
+    legitimacy,
+    heldOfficeCount,
+    totalPeopleRepresented,
+    breakdown: Object.fromEntries(Object.entries(breakdown).map(([k, v]) => [k, Math.round(v)])),
+  };
+}
+
+function syncAllPartyLegitimacy(game) {
+  if (!game) return game;
+  const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
+  const activeIds = getActivePartyIdsForIdeology(game);
+  const map = {};
+  activeIds.forEach((pid) => {
+    map[pid] = computePartyLegitimacy(game, pid).legitimacy;
+  });
+  game.partyLegitimacy = map;
+  game.legitimacy = map[playerPid] ?? computePartyLegitimacy(game, 'player').legitimacy;
+  return game;
+}
+
 
 const ensureThirdPartyAffiliations = initializeVoterModelBaselines;
 
@@ -7612,7 +8295,7 @@ function createGame(options = {}) {
   }
   let game = {
     schema: 7,
-    version: '1.2.5.1',
+    version: '1.2.6',
     // [v1.1.0 DISTRICT-MAP-LIBRARY] Conditional statehood boolean flags (triggers to be wired later)
     dcStatehood: false,
     prStatehood: false,
@@ -7632,6 +8315,11 @@ function createGame(options = {}) {
     enteringPartyTiers: { ...initialPartyTiers },
     ascensionGauntletCompleted: {},
     pendingAscensionGauntletModal: null,
+    tier3RealignmentFired: {},
+    pendingTier3RealignmentModal: null,
+    realignmentHistory: [],
+    partyLegitimacy: {},
+    legitimacy: 0,
     leadingFactionByParty: {
       people: 'dem_liberal_establishment',
       heritage: 'gop_maga',
@@ -7835,7 +8523,7 @@ function createGame(options = {}) {
   if (window.PartyChairV07) {
     game = window.PartyChairV07.hydrateV07GameState(game);
   }
-  game.version = '1.2.5.1';
+  game.version = '1.2.6';
   // [v0.18.4 MEDIA-SHOCKS]
   const _msInit = (typeof window !== 'undefined' && window.MediaShocksSystem) || (typeof global !== 'undefined' && global.MediaShocksSystem);
   if (_msInit && typeof _msInit.initializeState === 'function') game = _msInit.initializeState(game);
@@ -8303,6 +8991,9 @@ function createGame(options = {}) {
   game.startingNationalVoteShare = Number(game.player?.lastPresidentialShare ?? game.player?.baseShare ?? 1.0);
   game.startingPartyApproval = Number(game.partyApprovals?.[_initPid]?.approval ?? game.partyApprovals?.player?.approval ?? 40);
   game = syncStatePartyBench(game, { year: game.year || 2028, skipPrune: true });
+  if (!game.tier3RealignmentFired || typeof game.tier3RealignmentFired !== 'object') game.tier3RealignmentFired = {};
+  if (!Array.isArray(game.realignmentHistory)) game.realignmentHistory = [];
+  syncAllPartyLegitimacy(game);
   const _v185Init = getV0185Fixes();
   if (_v185Init?.generateCycleAutoCandidates) {
     game = _v185Init.generateCycleAutoCandidates(game, getPartyInstitutionalTier);
@@ -8322,7 +9013,7 @@ function createGame(options = {}) {
     game = fcsInit.initializeStartingCaucuses(game);
   }
 
-  game.version = '1.2.5.1';
+  game.version = '1.2.6';
   if (!Number.isFinite(Number(game.politicalPower))) {
     game.politicalPower = getStartingPoliticalPowerForTier(getPartyInstitutionalTier(game, 'player'));
   }
@@ -8335,6 +9026,9 @@ function createGame(options = {}) {
     delete game._customAnchorFallbackNote;
   }
   game = syncStatePartyBench(game, { year: game.year || 2028, skipPrune: true });
+  if (!game.tier3RealignmentFired || typeof game.tier3RealignmentFired !== 'object') game.tier3RealignmentFired = {};
+  if (!Array.isArray(game.realignmentHistory)) game.realignmentHistory = [];
+  syncAllPartyLegitimacy(game);
   game = backfillAllPoliticianFactions(game);
   game = initializeSeatAndControlHistory(game);
   return game;
@@ -18878,7 +19572,7 @@ function startCampaignPhase(game) {
     ..._preFundGame,
     ...fundingInit,
     phase: 'general-campaign',
-    version: '1.2.5.1',
+    version: '1.2.6',
     primariesResolved: true,
   };
   // Bug #13: Guarantee Presidential nominee & ticket exist for third parties and Custom Parties in presidential cycles
@@ -23883,7 +24577,7 @@ function startNextCycleInternal(game) {
 
   let refreshed = {
     ...game,
-    version: '1.2.5.1',
+    version: '1.2.6',
     federalReforms: game.federalReforms
       ? {
           ...game.federalReforms,
@@ -24272,10 +24966,17 @@ function startNextCycleInternal(game) {
   let identityDigest = null;
   let caucusDigest = null;
 
+  // [v1.2.6] Organic Non-Extremist Faction Ideological Drift (0.1 to 0.5 weighted, 1 random axis per cycle)
+  applyOrganicFactionIdeologicalDrift(finalCycle);
   if (dflCycle && typeof dflCycle.runDynamicFactionCycle === 'function') {
     // [QA-BATCH2-FIX] B2-01 & B2-06: Enforce strict 155M conservation across organic faction shifts
     lifecycleDigest = dflCycle.runDynamicFactionCycle(finalCycle, { strictConservation: true });
   }
+  // [v1.2.6] Tier 3 Milestone Realignment Event & Tier 4/5 Per-Cycle Realignment (Economic + Social ONLY)
+  evaluateTier3RealignmentMilestone(finalCycle, game.partyTiers || {}, nextPartyTiers || finalCycle.partyTiers || {}, nextYear);
+  evaluateTier45PerCycleRealignment(finalCycle, nextYear);
+  // [v1.2.6] Recompute static Legitimacy metric across all parties
+  syncAllPartyLegitimacy(finalCycle);
   const fcCycle = getFactionCore();
   if (fcCycle && typeof fcCycle.evaluateDynamicFactionEmergence === 'function' && (!lifecycleDigest?.births?.events || lifecycleDigest.births.events.length === 0)) {
     const fcEmerg = fcCycle.evaluateDynamicFactionEmergence(finalCycle);
@@ -25040,7 +25741,7 @@ function resolveVersion01GeneralElection(game) {
     ...questRewardedResult,
     closeRaceSpoilerApplied: {},
     _electionCloseRaceMarks: undefined,
-    version: '1.2.5.1',
+    version: '1.2.6',
     phase: 'complete',
     primariesResolved: true,
     generalElectionResolved: true,
@@ -29953,6 +30654,9 @@ function takeActionInternal(game, actionId, payload = {}) {
   if (actionId === 'dismiss-tier-up-modal') {
     return { ...game, pendingTierUpModal: null };
   }
+  if (actionId === 'dismiss-tier3-realignment-modal') {
+    return { ...game, pendingTier3RealignmentModal: null };
+  }
   if (actionId === 'dismiss-pp-milestones') {
     return { ...game, pendingMilestonePopups: [] };
   }
@@ -30651,8 +31355,10 @@ function takeActionInternal(game, actionId, payload = {}) {
       if (!next.stateRegistrationBoosts) next.stateRegistrationBoosts = { ...(game.stateRegistrationBoosts || {}) };
 
       sampleStates.forEach((stCode, idx) => {
-        const rawShare = idx === sampleStates.length - 1 ? remainingGain : Math.round(rawVoterGain * (lifts[idx] / totalLift));
-        remainingGain -= rawShare;
+        const rawShareBase = idx === sampleStates.length - 1 ? remainingGain : Math.round(rawVoterGain * (lifts[idx] / totalLift));
+        remainingGain -= rawShareBase;
+        const ideoMod = getStateNonVoterRecruitmentModifier(next, identityId, stCode);
+        const rawShare = rawShareBase > 0 ? Math.max(1, Math.round(rawShareBase * ideoMod.finalMultiplier)) : 0;
         const prevUsed = Math.max(0, Math.round(Number(nextOutreachByState[stCode] || 0)));
         const stateCapRemaining = Math.max(0, getMaxStateOutreachVotersPerCycle(next, stCode) - prevUsed);
         const stateShare = Math.min(rawShare, stateCapRemaining);
@@ -30683,10 +31389,12 @@ function takeActionInternal(game, actionId, payload = {}) {
             : (window.PartyChairData?.calculateFactionRegistrationLift ? window.PartyChairData.calculateFactionRegistrationLift(drivingFactionId, stId) : 1.0))
         : 1.0;
 
+      const ideoModSingle = getStateNonVoterRecruitmentModifier(next, identityId, stId);
+      const scaledSingleGain = rawVoterGain > 0 ? Math.max(1, Math.round(rawVoterGain * ideoModSingle.finalMultiplier)) : 0;
       const prevUsed = Math.max(0, Math.round(Number(nextOutreachByState[stId] || 0)));
       const stCap = getMaxStateOutreachVotersPerCycle(next, stId);
       const stateCapRemaining = Math.max(0, stCap - prevUsed);
-      appliedVoterGain = Math.min(rawVoterGain, stateCapRemaining);
+      appliedVoterGain = Math.min(scaledSingleGain, stateCapRemaining);
       nextOutreachByState[stId] = prevUsed + appliedVoterGain;
 
       let _singleRegRes = null;
@@ -31254,7 +31962,7 @@ function advanceYear(game) {
     const closed = ready.offCycle ? { ...ready.offCycle, active: false } : null;
     return startNextCycle({ ...ready, offCycle: closed });
   }
-  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
+  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1', '1.2.6'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
   const conventionsComplete = game.year % 4 !== 0 || CONVENTIONS.every((convention) => game.conventionResolutions?.[convention.region]);
   if (game.actionsLeft > 0 || !game.eventResolved || !conventionsComplete) return game;
   const rivalUpdate = advanceRivalOrganizations(game);
@@ -31537,7 +32245,7 @@ function normalizeGame(parsed) {
   const normalized = {
     ...parsed,
     schema: 9,
-    version: '1.2.5.1',
+    version: '1.2.6',
     activeTab: parsed.activeTab || 'actions',
     turnStep: clamp(Number(parsed.turnStep || 1), 1, 5),
     phase: parsed.phase || (parsed.primariesResolved ? 'general-campaign' : 'organizing'),
@@ -31969,6 +32677,19 @@ function normalizeGame(parsed) {
   // [v1.2.5] Persist & safely backfill per-state Non-Voting Populations (Minors, Non-Citizens, Non-Voters) on older saves
   ready.nonVotingPolicyConfig = buildDefaultNonVotingPolicyConfig(parsed.nonVotingPolicyConfig || null);
   ready.nonVotingPopulations = ensureNonVotingPopulations(ready.voterModel, parsed.nonVotingPopulations || null);
+  // [v1.2.6] Persist & safely backfill Legitimacy and Tier 3/4/5 realignment history on older saves
+  ready.tier3RealignmentFired = (parsed.tier3RealignmentFired && typeof parsed.tier3RealignmentFired === 'object') ? { ...parsed.tier3RealignmentFired } : {};
+  ready.pendingTier3RealignmentModal = parsed.pendingTier3RealignmentModal || null;
+  ready.realignmentHistory = Array.isArray(parsed.realignmentHistory) ? [...parsed.realignmentHistory] : [];
+  if (parsed.partyLegitimacy && typeof parsed.partyLegitimacy === 'object' && Object.keys(parsed.partyLegitimacy).length > 0) {
+    ready.partyLegitimacy = { ...parsed.partyLegitimacy };
+    const _lPid = ready.player?.custom ? 'player' : (ready.player?.baseTemplateId || ready.player?.id || 'people');
+    ready.legitimacy = Number.isFinite(Number(parsed.legitimacy))
+      ? Number(parsed.legitimacy)
+      : Number(ready.partyLegitimacy[_lPid] ?? computePartyLegitimacy(ready, 'player').legitimacy);
+  } else {
+    syncAllPartyLegitimacy(ready);
+  }
   ready.demographicMigrationDrift = parsed.demographicMigrationDrift || {};
   ready.organizingFootprintDrift = parsed.organizingFootprintDrift || {};
   ready.stateChapterStreaks = parsed.stateChapterStreaks || {};
@@ -33312,6 +34033,19 @@ window.PartyChairEngine = {
   getStateNonVotingPopulations,
   syncNonVotingPopulationsMap,
   applyAnnualNonVotingDemographicFlow,
+  // [v1.2.6] Ideological Non-Voter Recruitment, Tier 3/4/5 Realignment, Organic Drift & Legitimacy
+  buildStateIdeologicalCenterMap,
+  getStateIdeologicalCenter,
+  getStateNonVoterRecruitmentModifier,
+  computeEconomicSocialDistance,
+  getPartyLeadingFactionObj,
+  realignFactionToParty,
+  buildTier3RealignmentEventPayload,
+  evaluateTier3RealignmentMilestone,
+  evaluateTier45PerCycleRealignment,
+  applyOrganicFactionIdeologicalDrift,
+  computePartyLegitimacy,
+  syncAllPartyLegitimacy,
 };
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = window.PartyChairEngine;

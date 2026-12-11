@@ -161,10 +161,10 @@ function createHarness() {
   // -------------------------------------------------------------------------
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const htmlRaw = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.ok(['1.2.5', '1.2.5.1'].includes(pkg.version), 'package.json version is 1.2.5+');
-  assert((htmlRaw.includes('?v=1.2.5.1') || htmlRaw.includes('?v=1.2.5')) && !htmlRaw.includes('?v=1.2.4'), 'index.html cache-busters updated to 1.2.5+');
+  assert.ok(['1.2.5', '1.2.5.1', '1.2.6'].includes(pkg.version), 'package.json version is 1.2.5+');
+  assert((htmlRaw.includes('?v=1.2.6') || htmlRaw.includes('?v=1.2.5.1') || htmlRaw.includes('?v=1.2.5')) && !htmlRaw.includes('?v=1.2.4'), 'index.html cache-busters updated to 1.2.5+');
   let g = Engine.createGame('people', { seed: 202850 });
-  assert.ok(['1.2.5', '1.2.5.1'].includes(g.version), 'New game state version is 1.2.5+');
+  assert.ok(['1.2.5', '1.2.5.1', '1.2.6'].includes(g.version), 'New game state version is 1.2.5+');
   console.log('  PASS [1]: Version bump to 1.2.5 verified across metadata, assets, and game state.');
 
   // -------------------------------------------------------------------------

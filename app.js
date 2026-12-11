@@ -3741,19 +3741,38 @@ function step4WorkMarkup() {
           const regNonVotersAvail = Number(regNvRec?.nonVoters ?? 0);
           const regNonVotersDepleted = regNvRec !== null && regNonVotersAvail <= 0;
           const regDisabled = disabled || !canAffordPp(regPpCost) || regAtStateCap || regNonVotersDepleted;
+          const _regCenterMap = window.PartyChairEngine?.buildStateIdeologicalCenterMap
+            ? window.PartyChairEngine.buildStateIdeologicalCenterMap(game)
+            : null;
+          const getRecruitMod = (sid) => (window.PartyChairEngine?.getStateNonVoterRecruitmentModifier
+            ? window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', sid, _regCenterMap)
+            : null);
+          const regMod = getRecruitMod(regStateId);
+          const regEffYield = regMod ? Math.max(1, Math.round(regSpec.yield * regMod.finalMultiplier)) : regSpec.yield;
+          const fitColor = regMod?.effectiveFitTier === 'close' ? '#86efac' : (regMod?.effectiveFitTier === 'moderate' ? '#fcd34d' : '#f87171');
+          const regFitHtml = regMod ? `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin:4px 0 8px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid ${fitColor}55;line-height:1.45">
+            <span style="color:${fitColor};font-weight:700">${safe(regMod.effectiveFitLabel)} (${Math.round(regMod.baseFitMult * 100)}%)</span>
+            <span style="color:var(--text-muted)"> · Dist ${regMod.distance.toFixed(2)}</span>
+            ${regMod.guaranteedCloseFit ? `<span style="color:#93c5fd"> · ★ Penalty-Free Guarantee</span>` : ''}
+            ${regMod.minorBuffDetails?.length ? `<div style="color:#a7f3d0;margin-top:2px">Multi-Party Buff: <b>+${regMod.minorBuffPct}%</b> (${safe(regMod.minorBuffDetails.map((b) => b.label).join(', '))})</div>` : ''}
+            <div style="color:#e2e8f0;margin-top:2px">Effective Yield: <b>+${regEffYield.toLocaleString()} voters</b> (${regMod.finalPct}% of ${regSpec.yield.toLocaleString()} base)</div>
+          </div>` : '';
           return `
         <div class="action-card v164-registration-card">
           <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>${regPpCost} PP · Free ($0M)</span></div>
-          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regSpec.yield.toLocaleString()} registered voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
-          ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 8px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be registered here until annual replenishment.' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
+          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (Base +${regSpec.yield.toLocaleString()} · Effective +${regEffYield.toLocaleString()} voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
+          ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 4px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be registered here until annual replenishment.' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
+          ${regFitHtml}
           <div class="inline-controls">
             <select id="reg-state">${STATES.map((s) => {
               const sUsed = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[s.id] || 0)));
               const sCap = getCap(s.id);
               const sCapK = `${Math.round(sCap / 1000)}k`;
               const sNv = getNvRec(s.id);
+              const sMod = getRecruitMod(s.id);
+              const fitTag = sMod ? ` · ${sMod.effectiveFitLabel} ${sMod.finalPct}%` : '';
               const depTag = (sNv && Number(sNv.nonVoters || 0) <= 0) ? ' · Non-Voters Depleted' : '';
-              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${depTag})</option>`;
+              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${fitTag}${depTag})</option>`;
             }).join('')}</select>
             <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regNonVotersDepleted ? 'Non-Voters Depleted (0)' : regAtStateCap ? `${Math.round(regStateCap / 1000)}k Cycle Cap` : `Register (${regPpCost} PP)`}</button>
           </div>
@@ -6632,6 +6651,28 @@ function campaignDashboardMarkup() {
         }
       }
       const recruitDepleted = isRecruitAction && nvAvailTotal !== null && nvAvailTotal <= 0;
+      let campFitHtml = '';
+      if (isRecruitAction && window.PartyChairEngine?.getStateNonVoterRecruitmentModifier) {
+        if (scope === 'region' && !regionGateLocked) {
+          const rObj = availRegions.find((r) => r.id === selRegion);
+          const rMods = (rObj?.states || []).map((sid) => window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', sid));
+          if (rMods.length) {
+            const avgPct = Math.round(rMods.reduce((s, m) => s + m.finalPct, 0) / rMods.length);
+            const avgBuff = Math.round(rMods.reduce((s, m) => s + m.minorBuffPct, 0) / rMods.length);
+            campFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.3)">Region Avg Recruitment Yield: <b>${avgPct}%</b>${avgBuff > 0 ? ` <span style="color:#a7f3d0">(incl. +${avgBuff}% avg Multi-Party Buff)</span>` : ''}</div>`;
+          }
+        } else {
+          const cMod = window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', selState);
+          const cCol = cMod.effectiveFitTier === 'close' ? '#86efac' : (cMod.effectiveFitTier === 'moderate' ? '#fcd34d' : '#f87171');
+          campFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid ${cCol}55;line-height:1.4">
+            <span style="color:${cCol};font-weight:700">${safe(cMod.effectiveFitLabel)} (${Math.round(cMod.baseFitMult * 100)}%)</span>
+            <span style="color:var(--text-muted)"> · Dist ${cMod.distance.toFixed(2)}</span>
+            ${cMod.guaranteedCloseFit ? `<span style="color:#93c5fd"> · ★ Penalty-Free</span>` : ''}
+            ${cMod.minorBuffDetails?.length ? `<div style="color:#a7f3d0">Multi-Party Buff: <b>+${cMod.minorBuffPct}%</b> (${safe(cMod.minorBuffDetails.map((b) => b.label).join(', '))})</div>` : ''}
+            <div style="color:#e2e8f0">Effective Modifier: <b>${cMod.finalPct}%</b></div>
+          </div>`;
+        }
+      }
       return `
         <div class="v08-action-card">
           <div>
@@ -6639,6 +6680,7 @@ function campaignDashboardMarkup() {
             <h3>${safe(title)}</h3>
             <p>${safe(description)}</p>
             ${isRecruitAction && nvAvailTotal !== null ? `<div style="font-size:11.5px;margin-top:4px;color:${recruitDepleted ? '#f87171' : '#86efac'}">${recruitDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — cannot recruit new voters until annual replenishment.' : `Recruitable Non-Voters available: <b>${nvAvailTotal.toLocaleString()}</b>`}</div>` : ''}
+            ${campFitHtml}
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
             <div style="display:flex;gap:6px">
@@ -9801,9 +9843,49 @@ function partyInfoTabMarkup() {
     </article>`;
   }).join('');
 
+  // [v1.2.6] Static Party Metric — Legitimacy Panel
+  const legData = window.PartyChairEngine?.computePartyLegitimacy
+    ? window.PartyChairEngine.computePartyLegitimacy(game, 'player')
+    : { legitimacy: Number(game?.legitimacy || 0), heldOfficeCount: 0, totalPeopleRepresented: 0, breakdown: {} };
+  const legMap = game?.partyLegitimacy || {};
+  const legEntries = Object.entries(legMap).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
+  const legitimacyPanelMarkup = `
+    <section class="panel section-panel v126-legitimacy-panel" style="border-color:rgba(226,189,112,0.45)">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow">Institutional Standing · Static Party Metric</div>
+          <h2>Party Legitimacy</h2>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:26px;font-weight:800;color:var(--gold)">${Number(legData.legitimacy || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          <small style="color:var(--text-muted)">1.00 per 100,000 represented (min 0.01 per office)</small>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-top:10px;font-size:12px">
+        <div style="padding:8px 10px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08)">
+          <small style="display:block;color:var(--text-muted)">Offices &amp; Seats Held</small>
+          <b>${Number(legData.heldOfficeCount || 0).toLocaleString()}</b>
+        </div>
+        <div style="padding:8px 10px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08)">
+          <small style="display:block;color:var(--text-muted)">Total Represented</small>
+          <b>${Number(legData.totalPeopleRepresented || 0).toLocaleString()}</b>
+        </div>
+        <div style="padding:8px 10px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08)">
+          <small style="display:block;color:var(--text-muted)">Federal (Pres/Sen/House)</small>
+          <b>${(((legData.breakdown?.presidency || 0) + (legData.breakdown?.senate || 0) + (legData.breakdown?.house || 0)) / 100000).toFixed(2)}</b>
+        </div>
+        <div style="padding:8px 10px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08)">
+          <small style="display:block;color:var(--text-muted)">State Exec &amp; Legislatures</small>
+          <b>${(((legData.breakdown?.governors || 0) + (legData.breakdown?.statewideExec || 0) + (legData.breakdown?.stateHouse || 0) + (legData.breakdown?.stateSenate || 0)) / 100000).toFixed(2)}</b>
+        </div>
+      </div>
+      ${legEntries.length > 1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--text-muted)">${legEntries.map(([pid, val]) => `<span style="padding:3px 8px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1)">${safe(templateForDisplay(pid))}: <b style="color:var(--text)">${Number(val || 0).toFixed(2)}</b></span>`).join('')}</div>` : ''}
+    </section>`;
+
   // [v0.18.9 STAGE 3] Leadership & Rules/Bylaws now live in Step 1; Party Platform now lives here in Party Information
   return `
     <div class="v07-forecast-layout">
+      ${legitimacyPanelMarkup}
       ${step1IssuesMarkup()}
       ${/* [v0.18.4 MEDIA-SHOCKS] */ window.MediaShocksSystem ? window.MediaShocksSystem.renderMediaBalanceBar(game) : ''}
       ${window.CoalitionPoliticsSystem ? window.CoalitionPoliticsSystem.renderPatronageGridPanel(game) : ''}
@@ -11714,6 +11796,7 @@ function campaignMarkup() {
           ${game?.minorityGovernments?.active ? '<span class="v07-happiness-pill" style="border-color:#94a3b8;color:#cbd5e1">Minority Gov · No Party Control</span>' : ''}
           ${window.PartySystemsUI?.renderCoalitionStabilityHud ? window.PartySystemsUI.renderCoalitionStabilityHud(game) : ''}
           <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPpDisplay}/9,999 PP</b></span>
+            <span class="v07-happiness-pill" data-hud-pill="legitimacy" title="Static Party Legitimacy (1.00 per 100,000 represented)">Legitimacy: <b>${Number(game?.legitimacy ?? 0).toFixed(2)}</b></span>
           <span class="v07-happiness-pill">Sitting Member Happiness: <b>${Math.round(game.sittingMemberHappiness ?? 70)}/100</b></span>
           ${game.campaign?.active
             ? `<span class="v07-happiness-pill">Campaign Actions: <b>${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8}</b></span>
@@ -11771,11 +11854,21 @@ function campaignMarkup() {
           </div>
         </div>
       ` : ''}
+      ${game?.pendingTier3RealignmentModal ? `
+        <div class="modal-backdrop" id="tier3-realignment-modal-overlay" style="position:fixed;inset:0;background:rgba(5,10,18,0.82);z-index:9998;display:flex;align-items:center;justify-content:center;padding:20px">
+          <div class="panel" style="max-width:560px;width:100%;border:2px solid var(--gold);padding:22px;background:#0e1726">
+            <div class="eyebrow" style="color:var(--gold)">${safe(game.pendingTier3RealignmentModal.eyebrow || '★ Tier 3 Ideological Realignment')}</div>
+            <h2 style="margin:6px 0 10px">${safe(game.pendingTier3RealignmentModal.headline || 'Major Faction Realignment')}</h2>
+            <p style="font-size:13.5px;color:var(--text);line-height:1.6;margin:0 0 16px">${safe(game.pendingTier3RealignmentModal.body || '')}</p>
+            <button type="button" class="button button-gold" id="btn-dismiss-tier3-realignment-modal" style="width:100%;font-weight:700">Acknowledge Realignment →</button>
+          </div>
+        </div>
+      ` : ''}
       ${/* [v0.18.4 LEADING-FACTION] */ (window.LeadingFactionSystem && game?.pendingLeadingFactionChallenge ? window.LeadingFactionSystem.renderLeadingFactionChallengeModal(game, safe) : '')}
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.5</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.6</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -14628,6 +14721,10 @@ function bind() {
   }));
   document.querySelector('#btn-dismiss-tier-up-modal')?.addEventListener('click', () => {
     dispatchAction('dismiss-tier-up-modal', {});
+    render();
+  });
+  document.querySelector('#btn-dismiss-tier3-realignment-modal')?.addEventListener('click', () => {
+    dispatchAction('dismiss-tier3-realignment-modal', {});
     render();
   });
   document.querySelector('#btn-dismiss-pp-milestones')?.addEventListener('click', () => {
