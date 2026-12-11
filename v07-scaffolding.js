@@ -487,11 +487,19 @@
       constitution: 235600,
       socialist: 241200,
     };
+    const totalElectorateVoters = (game?.voterModel?.states || []).reduce((sum, st) => {
+      const aff = st?.affiliations;
+      if (!aff) return sum;
+      return sum + Object.keys(aff).reduce((s, k) => (k === 'thirdParty' ? s : s + Math.max(0, Number(aff[k] || 0))), 0);
+    }, 0);
+    const popScale = totalElectorateVoters > 165000000 ? (totalElectorateVoters / 158000000) : 1.0;
     const startingBaseline = Number(
       game?.startingPartyVoters?.[resolvedKey]
       ?? (isCustomPlayer ? (game?.player?.customStartVoters ?? 100000) : (tier0Baselines[resolvedKey] ?? 100000))
     );
-    const netVoterGrowth = voters - startingBaseline;
+    const scaledStartingBaseline = Math.round(startingBaseline * popScale);
+    const netVoterGrowth = voters - scaledStartingBaseline;
+    const scaledAbsoluteThreshold = Math.round(500000 * popScale);
     const startingBallotCount = Number(
       game?.startingPresBallotCount?.[resolvedKey]
       ?? (isCustomPlayer ? 1 : 0)
@@ -499,7 +507,7 @@
     const newBallotStates = Math.max(0, presBallotStates - startingBallotCount);
 
     // [v0.18.9 STAGE 2] Tier 0 -> 1: 3 paths (Grassroots Base, >= 1 state leg seat, >= 1.0% national Pres vote)
-    const path1Voters = (netVoterGrowth >= 150000) || (voters >= 500000);
+    const path1Voters = (netVoterGrowth >= 150000) || (voters >= scaledAbsoluteThreshold);
     const path2Statehouse = stateLegSeats >= 1;
     const path4PopularVote = lastPresShare >= 1.0;
 

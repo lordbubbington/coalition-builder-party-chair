@@ -10,6 +10,7 @@
   const SAVE_SCHEMA_VERSION = 9;
 
   const LEGACY_STORAGE_KEYS = [
+    'partyChairGame.save.v1.2.6.2',
     'partyChairGame.save.v1.2.6.1',
     'partyChairGame.save.v1.2.6',
     'partyChairGame.save.v1.2.5.1',

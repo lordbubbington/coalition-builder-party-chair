@@ -48,13 +48,13 @@ const batSrc = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
 
 assert.ok(styleGuide.includes('Fourth-Digit Patch / Hotfix Versions'), 'GAME_STYLE_GUIDE.md must document fourth-digit version rule');
 assert.ok(geminiRules.includes('Fourth-Digit Patch Rule'), 'GEMINI.md must document fourth-digit version rule');
-assert.strictEqual(pkg.version, '1.2.6.2', 'package.json internal version must be 1.2.6.2');
-assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6.2', 'Engine.SAVE_KEY must be v1.2.6.2');
-assert.ok(batSrc.includes('v1.2.6.2'), 'BUILD_EXE.bat must print v1.2.6.2');
-assert.ok(indexSrc.includes('?v=1.2.6.2'), 'index.html cache-busters must use 1.2.6.2');
+assert.strictEqual(pkg.version, '1.2.6.3', 'package.json internal version must be 1.2.6.3');
+assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6.3', 'Engine.SAVE_KEY must be v1.2.6.3');
+assert.ok(batSrc.includes('v1.2.6.3'), 'BUILD_EXE.bat must print v1.2.6.3');
+assert.ok(indexSrc.includes('?v=1.2.6.3'), 'index.html cache-busters must use 1.2.6.3');
 // Player-facing UI must NEVER show 4th digit!
-assert.ok(!appSrc.includes('1.2.6.1') && !appSrc.includes('1.2.6.2'), 'app.js player-facing UI must NOT display 4th version digit');
-assert.ok(!setupSrc.includes('1.2.6.1') && !setupSrc.includes('1.2.6.2'), 'ui-setup-views.js player-facing UI must NOT display 4th version digit');
+assert.ok(!appSrc.includes('1.2.6.1') && !appSrc.includes('1.2.6.2') && !appSrc.includes('1.2.6.3'), 'app.js player-facing UI must NOT display 4th version digit');
+assert.ok(!setupSrc.includes('1.2.6.1') && !setupSrc.includes('1.2.6.2') && !setupSrc.includes('1.2.6.3'), 'ui-setup-views.js player-facing UI must NOT display 4th version digit');
 console.log('  PASS [1]: Style guide fourth-digit rule + internal 1.2.6.2 / player-facing 1.2.6 split verified');
 
 // -------------------------------------------------------------------------

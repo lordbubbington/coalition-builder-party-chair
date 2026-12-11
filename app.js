@@ -801,9 +801,34 @@ function getStatePollingBreakdown(stateObj, districtObj = null, raceId = null) {
     };
   });
 
-  if (districtObj && typeof districtObj.lean === 'number' && fullState) {
+  const hasDistLean = districtObj && fullState && (
+    (typeof districtObj.leanPercent === 'number' && Number.isFinite(districtObj.leanPercent))
+    || (typeof districtObj.lean === 'number' && Number.isFinite(districtObj.lean))
+  );
+  if (hasDistLean) {
     const stateBaseLean = fullState.leanPercent !== undefined ? fullState.leanPercent : (fullState.lean !== undefined ? -fullState.lean * 100 : 0);
-    const delta = (districtObj.lean - stateBaseLean) * 0.5;
+    const distLean = (typeof districtObj.leanPercent === 'number' && Number.isFinite(districtObj.leanPercent))
+      ? districtObj.leanPercent
+      : (Math.abs(districtObj.lean) > 0 && Math.abs(districtObj.lean) < 1 ? -districtObj.lean * 100 : districtObj.lean);
+    let delta = (distLean - stateBaseLean) * 0.5;
+    if (districtObj.id && Array.isArray(game?.representatives)) {
+      const normDistId = (val) => String(val || '').trim().toUpperCase().replace(/-0*(\d+)$/, '-$1');
+      const targetDistKey = normDistId(districtObj.id);
+      const houseInc = game.representatives.find((r) => r && normDistId(r.districtId || r.district) === targetDistKey);
+      if (houseInc) {
+        const rawIncParty = houseInc.partyId || houseInc.party;
+        const playerIdentityId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
+        const incParty = (rawIncParty === 'player' && !game?.player?.custom) ? playerIdentityId : rawIncParty;
+        if (incParty === 'people' || incParty === 'heritage') {
+          const incQual = Number(houseInc.quality ?? 6);
+          const qualFn = window.PartyChairEngine?.getQualityIncumbencyModifier;
+          const qualMod = typeof qualFn === 'function'
+            ? qualFn(incQual)
+            : Math.max(0.8, Math.min(4.5, (incQual - 3) * 0.55));
+          delta += (incParty === 'people' ? 1 : -1) * (qualMod * 0.5);
+        }
+      }
+    }
     const demRow = rows.find((r) => r.canonicalId === 'people');
     const repRow = rows.find((r) => r.canonicalId === 'heritage');
     if (demRow && repRow) {
@@ -15572,6 +15597,7 @@ window.PartyChairApp = {
   renderDonorBlocsDossierMarkup,
   renderFinanceTab,
   renderElectoralSystemsMap,
+  getStatePollingBreakdown,
 };
 
 window.renderFinanceTab = renderFinanceTab;

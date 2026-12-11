@@ -168,7 +168,8 @@ async function runTests() {
 
     App.setGame(fresh);
     const campHtml = App.campaignMarkup();
-    assert(campHtml.includes(fresh.version), `App header & footer display Version ${fresh.version}`);
+    const displayVersion = String(fresh.version).split('.').slice(0, 3).join('.');
+    assert(campHtml.includes(displayVersion), `App header & footer display Version ${displayVersion} (internal ${fresh.version})`);
   }
 
   // ------------------------------------------------------------------

@@ -10,7 +10,10 @@ function seededUnit(seedStr) {
 (function PartyChairEngineModule() {
 const { BILLS, CONVENTIONS, EVENTS, FACTIONS, MEMBERS, PARTY_ARCHETYPES, REGIONS, STATES, FACTIONS_CATALOG, FACTION_NAME_TO_ID, FACTION_STATE_MATRIX, FACTION_NATIONAL_TOTALS, getFactionCohesion, getFactionCohesionLabel, getFactionGrowthProfile, calculateFactionRegistrationLift } = (window.PartyChairData || {});
 
-const SAVE_KEY = 'partyChairGame.save.v1.2.6.2';
+const SAVE_KEY = 'partyChairGame.save.v1.2.6.3';
+const PREVIOUS_SAVE_KEY_V1262 = 'partyChairGame.save.v1.2.6.2';
+const PREVIOUS_SAVE_KEY_V1261 = 'partyChairGame.save.v1.2.6.1';
+const PREVIOUS_SAVE_KEY_V126 = 'partyChairGame.save.v1.2.6';
 const PREVIOUS_SAVE_KEY_V1251 = 'partyChairGame.save.v1.2.5.1';
 const PREVIOUS_SAVE_KEY_V125 = 'partyChairGame.save.v1.2.5';
 const PREVIOUS_SAVE_KEY_V124 = 'partyChairGame.save.v1.2.4';
@@ -8457,7 +8460,7 @@ function createGame(options = {}) {
   }
   let game = {
     schema: 7,
-    version: '1.2.6.2',
+    version: '1.2.6.3',
     // [v1.1.0 DISTRICT-MAP-LIBRARY] Conditional statehood boolean flags (triggers to be wired later)
     dcStatehood: false,
     prStatehood: false,
@@ -8685,7 +8688,7 @@ function createGame(options = {}) {
   if (window.PartyChairV07) {
     game = window.PartyChairV07.hydrateV07GameState(game);
   }
-  game.version = '1.2.6.2';
+  game.version = '1.2.6.3';
   // [v0.18.4 MEDIA-SHOCKS]
   const _msInit = (typeof window !== 'undefined' && window.MediaShocksSystem) || (typeof global !== 'undefined' && global.MediaShocksSystem);
   if (_msInit && typeof _msInit.initializeState === 'function') game = _msInit.initializeState(game);
@@ -9175,9 +9178,10 @@ function createGame(options = {}) {
     game = fcsInit.initializeStartingCaucuses(game);
   }
 
-  game.version = '1.2.6.2';
-  if (!Number.isFinite(Number(game.politicalPower))) {
-    game.politicalPower = getStartingPoliticalPowerForTier(getPartyInstitutionalTier(game, 'player'));
+  game.version = '1.2.6.3';
+  const finalStartingTierPp = getStartingPoliticalPowerForTier(getPartyInstitutionalTier(game, 'player'));
+  if (!Number.isFinite(Number(game.politicalPower)) || (game.player?.custom && Number(game.politicalPower) < finalStartingTierPp)) {
+    game.politicalPower = finalStartingTierPp;
   }
   game = ensurePartyStates(game);
   game.ppMilestonesAchieved = buildInitialPpMilestones(game);
@@ -13223,6 +13227,10 @@ function assembleNationalHouseMap(apportionedSeats, year, decennialPops, game = 
     const avgLean = oldStateDistricts.length
       ? oldStateDistricts.reduce((sum, d) => sum + (d.lean || 0), 0) / oldStateDistricts.length
       : 0;
+    const sortedOldLeans = oldStateDistricts
+      .map((d) => Number(d.baselineLean ?? d.lean ?? 0))
+      .filter((v) => Number.isFinite(v))
+      .sort((a, b) => a - b);
 
     slices.forEach((slice, idx) => {
       const dNum = slice.districtNumber || (idx + 1);
@@ -13231,9 +13239,25 @@ function assembleNationalHouseMap(apportionedSeats, year, decennialPops, game = 
       // [Patch 1.2.1] Use real-geography slice.lean when seatCount changes (or no 1:1 baseline district exists);
       // when seatCount matches baseline 2026, districts are now 1:1 geographically aligned so oldD matches real-world location.
       const hasGeoLean = Number.isFinite(Number(slice.lean));
-      const baseLean = (oldD && seatCount === oldStateDistricts.length)
-        ? Number(oldD.baselineLean ?? oldD.lean ?? 0)
-        : (hasGeoLean ? Number(slice.lean) : (oldD ? Number(oldD.baselineLean ?? oldD.lean ?? 0) : Math.round((avgLean + ((idx % 3) - 1) * 3.5) * 100) / 100));
+      let baseLean;
+      if (oldD && seatCount === oldStateDistricts.length) {
+        baseLean = Number(oldD.baselineLean ?? oldD.lean ?? 0);
+      } else if (hasGeoLean) {
+        baseLean = Number(slice.lean);
+      } else if (seatCount !== oldStateDistricts.length && sortedOldLeans.length > 0) {
+        if (sortedOldLeans.length === 1 || seatCount <= 1) {
+          baseLean = sortedOldLeans[0];
+        } else {
+          const t = clamp(idx / (seatCount - 1), 0, 1);
+          const pos = t * (sortedOldLeans.length - 1);
+          const lo = Math.floor(pos);
+          const hi = Math.min(sortedOldLeans.length - 1, Math.ceil(pos));
+          const frac = pos - lo;
+          baseLean = Math.round((sortedOldLeans[lo] * (1 - frac) + sortedOldLeans[hi] * frac) * 100) / 100;
+        }
+      } else {
+        baseLean = oldD ? Number(oldD.baselineLean ?? oldD.lean ?? 0) : Math.round((avgLean + ((idx % 3) - 1) * 3.5) * 100) / 100;
+      }
 
       assembledModelDistricts.push({
         id: districtId,
@@ -17718,7 +17742,10 @@ function computeStateLegislatureVoteShares(game, stateId, options = {}) {
         ? Number(apprRec.approval ?? apprRec.leaderPopularity ?? 0)
         : Number(apprRec ?? 0);
       const fallbackShare = Number(rawShares[id] ?? (id === playerIdentity ? rawShares.player : 0) ?? 0);
-      const w = computeStateLegIndependentPopWeight(game, id, playerIdentity, rawPop, fallbackShare, regPct);
+      const anchoredPop = (fallbackShare > 0 && Number.isFinite(rawPop) && rawPop > 0)
+        ? (fallbackShare * 0.65 + rawPop * 0.35)
+        : (fallbackShare > 0 ? fallbackShare : rawPop);
+      const w = computeStateLegIndependentPopWeight(game, id, playerIdentity, anchoredPop, fallbackShare, regPct);
       popWeights[id] = w;
       totalPopWeight += w;
     });
@@ -18545,8 +18572,13 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
       || (game?.sittingMembers || []).find((m) => m && m.office === 'senate' && (m.stateId || m.state) === stateId);
     const senIncQual = senSitting?.quality ?? (incumbentParty === 'people' ? dem?.quality : incumbentParty === 'heritage' ? rep?.quality : 6) ?? 6;
     const senQualIncMod = getQualityIncumbencyModifier(senIncQual);
-    const happinessFactor = ((game.sittingMemberHappiness ?? 70) - 70) * 0.025;
-    const incumbentLift = (incumbentParty === 'people' ? senQualIncMod : incumbentParty === 'heritage' ? -senQualIncMod : 0) + (incumbentParty ? playerSign * happinessFactor : 0);
+    const indSenHappiness = Number(senSitting?.happiness ?? game.sittingMemberHappiness ?? 70);
+    const happinessFactor = (indSenHappiness - 70) * 0.025;
+    const incumbentLift = incumbentParty === 'people'
+      ? (senQualIncMod + happinessFactor)
+      : incumbentParty === 'heritage'
+        ? -(senQualIncMod + happinessFactor)
+        : 0;
 
     // [MC-BALANCE-TUNE] MC-04: +2.4 Senate structural rebalance & tightened coattail pass-through
     const senPresCoattail = (Number(game?.year || 2028) % 4 === 0) ? clamp(nationalMargin * 0.25, -2.5, 2.5) : 0;
@@ -19734,7 +19766,7 @@ function startCampaignPhase(game) {
     ..._preFundGame,
     ...fundingInit,
     phase: 'general-campaign',
-    version: '1.2.6.2',
+    version: '1.2.6.3',
     primariesResolved: true,
   };
   // Bug #13: Guarantee Presidential nominee & ticket exist for third parties and Custom Parties in presidential cycles
@@ -24737,9 +24769,30 @@ function startNextCycleInternal(game) {
     sittingMembers: updatedSittingMembers,
   }, 0);
 
+  const prunedElections = Array.isArray(game.elections)
+    ? game.elections.map((el, idx, arr) => {
+        if (!el || typeof el !== 'object' || idx >= arr.length - 2) return el;
+        const slim = { ...el };
+        if (Array.isArray(el.houseResults)) {
+          slim.houseResults = el.houseResults.map((h) => (h && typeof h === 'object'
+            ? { id: h.id, districtId: h.districtId, stateId: h.stateId, party: h.party, winner: h.winner, margin: h.margin }
+            : h));
+        }
+        if (Array.isArray(el.statewideResults)) {
+          slim.statewideResults = el.statewideResults.map((s) => (s && typeof s === 'object'
+            ? { officeId: s.officeId, stateId: s.stateId, winner: s.winner, party: s.party, margin: s.margin }
+            : s));
+        }
+        delete slim.districtPolls;
+        delete slim.detailedByState;
+        return slim;
+      })
+    : game.elections;
+
   let refreshed = {
     ...game,
-    version: '1.2.6.2',
+    elections: prunedElections,
+    version: '1.2.6.3',
     federalReforms: game.federalReforms
       ? {
           ...game.federalReforms,
@@ -24817,6 +24870,7 @@ function startNextCycleInternal(game) {
     contestedStateLegSlates: nextSlates,
     contestedStateSlates: Object.keys(nextSlates).filter((k) => nextSlates[k]),
     primaryFields: {},
+    simulatedPrimaries: {},
     primaryEndorsements: {},
     raceEndorsements: {},
     generalCampaigns: {},
@@ -25305,11 +25359,13 @@ function resolveVersion01GeneralElection(game) {
     const support = version01IdentityShare(game, state, 'people') - version01IdentityShare(game, state, 'heritage');
     let incumbentParty = null;
     let incumbentQuality = 6;
+    let senSitting = null;
     if (raceId.startsWith('senate:')) {
       const senObj = (Array.isArray(senateRaces) ? senateRaces : []).find((race) => (race?.state || race?.stateId) === state.id);
       incumbentParty = senObj?.party || senObj?.incumbentParty || null;
       const sitSen = (game.sittingMembers || []).find((m) => m && m.office === 'senate' && (m.stateId || m.state) === state.id && Number(m.senateClass || m.class) === Number(activeSenateClass))
         || (game.sittingMembers || []).find((m) => m && m.office === 'senate' && (m.stateId || m.state) === state.id);
+      senSitting = sitSen || null;
       if (!incumbentParty && sitSen) incumbentParty = sitSen.party || sitSen.partyId || null;
       incumbentQuality = Number(sitSen?.quality ?? (incumbentParty === 'people' ? dem?.quality : incumbentParty === 'heritage' ? rep?.quality : 6) ?? 6);
     } else if (raceId.startsWith('governor:')) {
@@ -25334,8 +25390,11 @@ function resolveVersion01GeneralElection(game) {
     }
     const qualIncMod = incumbentParty ? getQualityIncumbencyModifier(incumbentQuality) : 0;
     const scaledQualIncMod = (raceId.startsWith('governor:')) ? qualIncMod * 0.6 : (raceId.startsWith('stateLeg:') || raceId.startsWith('state-leg:')) ? qualIncMod * 0.4 : qualIncMod;
-    const happinessFactor = ((game.sittingMemberHappiness ?? 70) - 70) * 0.025;
-    const incumbentLift = (incumbentParty === 'people' ? scaledQualIncMod : incumbentParty === 'heritage' ? -scaledQualIncMod : 0) + (raceId.startsWith('senate:') ? playerSign * happinessFactor : 0);
+    const indSenHappiness = Number(senSitting?.happiness ?? game.sittingMemberHappiness ?? 70);
+    const happinessFactor = (indSenHappiness - 70) * 0.025;
+    const incumbentLift = raceId.startsWith('senate:')
+      ? (incumbentParty === 'people' ? (scaledQualIncMod + happinessFactor) : incumbentParty === 'heritage' ? -(scaledQualIncMod + happinessFactor) : 0)
+      : (incumbentParty === 'people' ? scaledQualIncMod : incumbentParty === 'heritage' ? -scaledQualIncMod : 0);
     const presMargin = presidentialStateMargin(game, state.id);
     // [MC-BALANCE-TUNE] MC-04: Tighten presidential-year coattail pass-through (+1.5%..+2.5%) & rebalance Senate/Governor baselines
     const coattailWeight = raceId.startsWith('senate:') ? 0.28 : raceId.startsWith('governor:') ? 0.25 : 0.25;
@@ -25954,7 +26013,7 @@ function resolveVersion01GeneralElection(game) {
     ...questRewardedResult,
     closeRaceSpoilerApplied: {},
     _electionCloseRaceMarks: undefined,
-    version: '1.2.6.2',
+    version: '1.2.6.3',
     phase: 'complete',
     primariesResolved: true,
     generalElectionResolved: true,
@@ -32184,7 +32243,7 @@ function advanceYear(game) {
     const closed = ready.offCycle ? { ...ready.offCycle, active: false } : null;
     return startNextCycle({ ...ready, offCycle: closed });
   }
-  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1', '1.2.6', '1.2.6.1', '1.2.6.2'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
+  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1', '1.2.6', '1.2.6.1', '1.2.6.2', '1.2.6.3'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
   const conventionsComplete = game.year % 4 !== 0 || CONVENTIONS.every((convention) => game.conventionResolutions?.[convention.region]);
   if (game.actionsLeft > 0 || !game.eventResolved || !conventionsComplete) return game;
   const rivalUpdate = advanceRivalOrganizations(game);
@@ -32467,7 +32526,7 @@ function normalizeGame(parsed) {
   const normalized = {
     ...parsed,
     schema: 9,
-    version: '1.2.6.2',
+    version: '1.2.6.3',
     activeTab: parsed.activeTab || 'actions',
     turnStep: clamp(Number(parsed.turnStep || 1), 1, 5),
     phase: parsed.phase || (parsed.primariesResolved ? 'general-campaign' : 'organizing'),
@@ -32683,7 +32742,7 @@ function normalizeGame(parsed) {
   // [OFF-CYCLE] Preserve offCycle interlude & pendingBellwetherBonus across save/reload
   if (parsed.offCycle && typeof parsed.offCycle === 'object') ready.offCycle = parsed.offCycle;
   if (parsed.pendingBellwetherBonus && typeof parsed.pendingBellwetherBonus === 'object') ready.pendingBellwetherBonus = parsed.pendingBellwetherBonus;
-  ready.version = '1.2.6.2';
+  ready.version = '1.2.6.3';
   ready.dcStatehood = Boolean(parsed.dcStatehood);
   ready.prStatehood = Boolean(parsed.prStatehood);
   ready.focusesLocked = Boolean(parsed.focusesLocked);
@@ -33148,7 +33207,7 @@ function normalizeGame(parsed) {
     window.CampaignOverhaul.initializeDynamicCorruptTrait(ready);
   }
   ready.grassrootsMultiplier = computeGrassrootsMultiplier(ready);
-  ready.version = '1.2.6.2';
+  ready.version = '1.2.6.3';
   ready = syncFederalReformsUiAliases(ready);
   if (ready.federalReforms && ready.federalReforms.mandatoryNonpartisanRedistricting) {
     ready.redistrictingCommissions = Object.fromEntries(STATES.filter((s) => s.id !== 'DC').map((s) => [s.id, true]));
@@ -33463,7 +33522,7 @@ function loadGame() {
     return pc.loadGame({ normalizeGame, migrateSave });
   }
   try {
-    const keys = [SAVE_KEY, PREVIOUS_SAVE_KEY_V125,
+    const keys = [SAVE_KEY, PREVIOUS_SAVE_KEY_V1262, PREVIOUS_SAVE_KEY_V1261, PREVIOUS_SAVE_KEY_V126, PREVIOUS_SAVE_KEY_V1251, PREVIOUS_SAVE_KEY_V125,
   PREVIOUS_SAVE_KEY_V124, PREVIOUS_SAVE_KEY_V123, PREVIOUS_SAVE_KEY_V122, PREVIOUS_SAVE_KEY_V121, PREVIOUS_SAVE_KEY_V120, PREVIOUS_SAVE_KEY_V111, PREVIOUS_SAVE_KEY_V110, PREVIOUS_SAVE_KEY_V103, PREVIOUS_SAVE_KEY_V102, PREVIOUS_SAVE_KEY_V101, PREVIOUS_SAVE_KEY_V100, PREVIOUS_SAVE_KEY_V193, PREVIOUS_SAVE_KEY_V192, PREVIOUS_SAVE_KEY_V190, PREVIOUS_SAVE_KEY_V1911, PREVIOUS_SAVE_KEY_V1894, PREVIOUS_SAVE_KEY, PREVIOUS_SAVE_KEY_V188, PREVIOUS_SAVE_KEY_V187, PREVIOUS_SAVE_KEY_V186, PREVIOUS_SAVE_KEY_V185, PREVIOUS_SAVE_KEY_V184, PREVIOUS_SAVE_KEY_V183, PREVIOUS_SAVE_KEY_V182, PREVIOUS_SAVE_KEY_V162, PREVIOUS_SAVE_KEY_V161, PREVIOUS_SAVE_KEY_V160, PREVIOUS_SAVE_KEY_V159, PREVIOUS_SAVE_KEY_V158, PREVIOUS_SAVE_KEY_V157, PREVIOUS_SAVE_KEY_V156, PREVIOUS_SAVE_KEY_V155, PREVIOUS_SAVE_KEY_V154, PREVIOUS_SAVE_KEY_V153, PREVIOUS_SAVE_KEY_V152, PREVIOUS_SAVE_KEY_V151, PREVIOUS_SAVE_KEY_V150, 'partyChairGame.save.v14.6', 'partyChairGame.save.v14.5', 'partyChairGame.save.v14.4', 'partyChairGame.save.v14.3', 'partyChairGame.save.v14.2', 'partyChairGame.save.v14.1', 'partyChairGame.save.v14', 'partyChairGame.save.v13', 'partyChairGame.save.v12', 'partyChairGame.save.v11', 'partyChairGame.save.v10', 'partyChairGame.save.v9', 'partyChairGame.save.v8', 'partyChairGame.save.v7', 'partyChairGame.save.v6', 'partyChairGame.save.v5', 'partyChairGame.save.v4', 'partyChairGame.save.v3', 'partyChairGame.save.v2', LEGACY_SAVE_KEY];
     for (let i = 0; i < keys.length; i++) {
       const value = localStorage.getItem(keys[i]);
