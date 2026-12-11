@@ -1181,12 +1181,14 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
     }
     const rawStateId = payload.stateId || 'PA';
     const stObj = allStates.find((st) => st.id === rawStateId) || allStates[0] || { id: 'PA', name: 'Pennsylvania' };
+    // [v1.2.6.2] Remove 3x state multiplier for Tier 0, 1, and 2 parties (Tier 3+ retains 3x State Focus vs 1x/State Region)
+    const stateScopeMult = playerTier >= 3 ? 3.0 : 1.0;
     return {
       blocked: false,
       reason: null,
       playerTier,
       targetScope: 'state',
-      scopeMult: 3.0,
+      scopeMult: stateScopeMult,
       stateIds: [stObj.id],
       regionId: null,
       label: `${stObj.name || stObj.id} (${stObj.id})`,
@@ -1381,7 +1383,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
         const scaledStateTarget = ideoMod ? Math.max(1, Math.round(perStateVoters * ideoMod.finalMultiplier)) : perStateVoters;
         let stateAdded = 0;
         if (nextVoterModel && typeof addVotersFn === 'function') {
-          const addRes = addVotersFn(nextVoterModel, sid, scaledStateTarget, identityId, { factions: game.factions });
+          const addRes = addVotersFn(nextVoterModel, sid, scaledStateTarget, identityId, { factions: game.factions, factionFitWeights: ideoMod?.factionFitWeights });
           stateAdded = Number(addRes?.added ?? 0);
           if (addRes?.depleted) depletedStates.push(sid);
         } else {
@@ -1420,7 +1422,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           monthlyActionsLeft: remAct,
           weeklyActionsLeft: remAct,
         },
-        lastNote: `Recruitment Drive (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) converted +${totalAdded.toLocaleString()} Non-Voters into registered party voters (+${memGain} memberships).${depletedTag}`,
+        lastNote: `Recruitment Drive (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · ${targetInfo.scopeMult > 1 ? '3x ' : ''}State Focus` : `${targetInfo.label} · Regional`}) converted +${totalAdded.toLocaleString()} Non-Voters into registered party voters (+${memGain} memberships).${depletedTag}`,
       };
     }
 
@@ -1453,11 +1455,11 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           stateTurnoutBoosts: nextTurnoutBoosts,
           playerStateSpendLastMonth: nextSpend,
         },
-        lastNote: `Get Out The Vote (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) boosted turnout by +${perStateTurnout.toFixed(2)}%${targetInfo.targetScope === 'region' ? '/state' : ''}.`,
+        lastNote: `Get Out The Vote (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · ${targetInfo.scopeMult > 1 ? '3x ' : ''}State Focus` : `${targetInfo.label} · Regional`}) boosted turnout by +${perStateTurnout.toFixed(2)}%${targetInfo.targetScope === 'region' ? '/state' : ''}.`,
       };
     }
 
-    // New Local Action 3: Barnstorming (Swaying Undecideds — $0.5M, 1 Action, 3x on State vs 1x per State in Region; Tier 3+ for Region)
+    // New Local Action 3: Barnstorming (Swaying Undecideds — $0.5M, 1 Action, 3x on State for Tier 3+ vs 1x per State; tier & turf fit scaled)
     if (actionId === 'campaign-barnstorming') {
       const cost = 0.5;
       const targetInfo = resolveLocalCampaignTargets(game, payload);
@@ -1471,20 +1473,35 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       if (traits.includes('Polished')) traitMult += 0.25;
       else if (traits.includes('Rising Star')) traitMult += 0.20;
       else if (traits.includes('Undisciplined')) traitMult -= 0.20;
-      const tierMult = Math.max(0.35, 0.35 + targetInfo.playerTier * 0.13);
-      const normalSway = round(0.55 * eff.persuasion * tierMult * traitMult, 2);
-      const perStateSway = round(normalSway * targetInfo.scopeMult, 2);
+      // [v1.2.6.2] Barnstorming tier effectiveness: Tier 5=100%, Tier 4=75%, Tier 3=60%, Tier 2=40%, Tier 1/0=20%
+      const BARNSTORM_TIER_MULT = { 5: 1.0, 4: 0.75, 3: 0.60, 2: 0.40, 1: 0.20, 0: 0.20 };
+      const BARNSTORM_TURF_MULT = { close: 1.25, moderate: 0.75, hostile: 0.50 };
+      const tierMult = BARNSTORM_TIER_MULT[targetInfo.playerTier] ?? (targetInfo.playerTier >= 5 ? 1.0 : 0.20);
+      const baseSway = 0.55 * eff.persuasion * tierMult * traitMult * targetInfo.scopeMult;
+      const getRecruitModFn = global.PartyChairEngine?.getStateNonVoterRecruitmentModifier || null;
       const nextGenPers = { ...(c.generalPersuasionStateBoosts || {}) };
       const nextBarnUndecided = { ...(c.barnstormingUndecidedBoosts || {}) };
       const nextSpend = { ...(c.playerStateSpendLastMonth || {}) };
       const spendPerState = round(cost / Math.max(1, targetInfo.stateIds.length), 2);
+      const stateSways = [];
+      let singleStateFitLabel = '';
 
       targetInfo.stateIds.forEach((sid) => {
-        nextGenPers[sid] = round(Number(nextGenPers[sid] || 0) + perStateSway, 2);
-        nextBarnUndecided[sid] = round(Number(nextBarnUndecided[sid] || 0) + perStateSway, 2);
+        const ideoMod = typeof getRecruitModFn === 'function' ? getRecruitModFn(game, pId, sid) : null;
+        const fitTier = ideoMod?.effectiveFitTier || 'moderate';
+        const turfMult = BARNSTORM_TURF_MULT[fitTier] ?? 1.0;
+        const stateSway = round(baseSway * turfMult, 2);
+        stateSways.push(stateSway);
+        if (targetInfo.stateIds.length === 1 && ideoMod?.effectiveFitLabel) {
+          singleStateFitLabel = ideoMod.effectiveFitLabel;
+        }
+        nextGenPers[sid] = round(Number(nextGenPers[sid] || 0) + stateSway, 2);
+        nextBarnUndecided[sid] = round(Number(nextBarnUndecided[sid] || 0) + stateSway, 2);
         nextSpend[sid] = round(Number(nextSpend[sid] || 0) + spendPerState, 2);
       });
 
+      const avgSway = stateSways.length ? round(stateSways.reduce((s, v) => s + v, 0) / stateSways.length, 2) : 0;
+      const fitNote = singleStateFitLabel ? ` · ${singleStateFitLabel}` : '';
       const remAct = Math.max(0, (c.monthlyActionsLeft ?? 1) - 1);
       return {
         ...game,
@@ -1497,7 +1514,7 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
           barnstormingUndecidedBoosts: nextBarnUndecided,
           playerStateSpendLastMonth: nextSpend,
         },
-        lastNote: `Barnstorming (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · 3x State Focus` : `${targetInfo.label} · Regional`}) swayed +${perStateSway.toFixed(2)}% undecideds${targetInfo.targetScope === 'region' ? '/state' : ''}.`,
+        lastNote: `Barnstorming (${targetInfo.targetScope === 'state' ? `${targetInfo.label} · ${targetInfo.scopeMult > 1 ? '3x ' : ''}State Focus${fitNote}` : `${targetInfo.label} · Regional`}) swayed +${avgSway.toFixed(2)}% undecideds${targetInfo.targetScope === 'region' ? '/state avg' : ''}.`,
       };
     }
 

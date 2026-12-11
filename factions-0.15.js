@@ -1402,15 +1402,15 @@
   },
   {
     "id": "grn_yimby",
-    "name": "YIMBYs",
+    "name": "Hippies",
     "partyId": "green",
     "type": "ideological",
     "status": "fringe",
     "targetVoters": 114100,
     "sliders": {
-      "social": 2.8,
-      "economic": 3.1,
-      "governance": 5
+      "social": 1.7,
+      "economic": 2.1,
+      "governance": 10
     },
     "keyIssues": [
       "NIMBYism and Housing Development",
@@ -1683,6 +1683,7 @@
   "Ancaps": "lib_ancaps",
   "Classical Liberals & Civil Libertarians": "lib_classical_liberals",
   "Eco-Socialist Vanguard": "grn_eco_socialist_vanguard",
+  "Hippies": "grn_yimby",
   "YIMBYs": "grn_yimby",
   "Christian Dominionists & Theocrats": "con_christian_dominionists",
   "Socialists": "soc_socialists",

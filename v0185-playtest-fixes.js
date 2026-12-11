@@ -400,18 +400,45 @@
       });
     }
 
-    // Normalize electedCandidates list from senate, governor, and house outcomes
+    // Normalize electedCandidates list from senate, governor, and house outcomes (enriched with traits/fame)
+    const polPool = [
+      ...(game?.sittingMembers || []),
+      ...(game?.candidates || []),
+      ...(game?.politicians || []),
+    ].filter(Boolean);
+    const lookupPolMeta = (office, stateId, districtId, winnerName, party) => {
+      const match = polPool.find((m) =>
+        (winnerName && m.name === winnerName)
+        || (office === 'house' && districtId && (m.districtId === districtId || m.district === districtId))
+        || (office !== 'house' && m.office === office && (m.stateId === stateId || m.state === stateId) && (!party || m.party === party || m.caucus === party))
+      );
+      return {
+        name: winnerName || match?.name || '',
+        traits: Array.isArray(match?.traits) ? match.traits : [],
+        fame: Number(match?.fame ?? 0),
+      };
+    };
     const electedCandidates = Array.isArray(outcome.electedCandidates) ? [...outcome.electedCandidates] : [];
     if (!electedCandidates.length) {
       (outcome.senate || []).forEach((r) => {
-        if (r?.winner) electedCandidates.push({ raceId: r.raceKey || `senate:${r.stateId}`, stateId: r.stateId, office: 'senate', party: r.winner, caucus: r.winner });
+        if (r?.winner) {
+          const meta = lookupPolMeta('senate', r.stateId, null, r.winnerName || r.candidateName, r.winner);
+          electedCandidates.push({ raceId: r.raceKey || `senate:${r.stateId}`, stateId: r.stateId, office: 'senate', party: r.winner, caucus: r.winner, ...meta });
+        }
       });
       (outcome.governors || outcome.governorResults || []).forEach((r) => {
-        if (r?.winner) electedCandidates.push({ raceId: r.raceKey || `governor:${r.stateId}`, stateId: r.stateId, office: 'governor', party: r.winner, caucus: r.winner });
+        if (r?.winner) {
+          const meta = lookupPolMeta('governor', r.stateId, null, r.winnerName || r.candidateName, r.winner);
+          electedCandidates.push({ raceId: r.raceKey || `governor:${r.stateId}`, stateId: r.stateId, office: 'governor', party: r.winner, caucus: r.winner, ...meta });
+        }
       });
       (outcome.districts || outcome.legislature?.districts || []).forEach((d) => {
         const w = d?.winner || d?.party || d?.partyId;
-        if (w) electedCandidates.push({ raceId: `house:${d.districtId || d.id}`, stateId: d.stateId, office: 'house', party: w, caucus: w });
+        if (w) {
+          const distId = d.districtId || d.id;
+          const meta = lookupPolMeta('house', d.stateId, distId, d.winnerName || d.candidateName, w);
+          electedCandidates.push({ raceId: `house:${distId}`, stateId: d.stateId, office: 'house', party: w, caucus: w, ...meta });
+        }
       });
     }
 

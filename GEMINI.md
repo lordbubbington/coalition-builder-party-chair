@@ -27,6 +27,7 @@ Whenever you are **explicitly instructed to edit game code files** (`.js`, `.css
    - Bump `version` and `description` in `package.json`.
    - Bump `SAVE_KEY` (e.g., `partyChairGame.save.v15.5` -> `partyChairGame.save.v15.6`) while preserving backward-compatible migration from prior save keys in `engine.js`.
    - Bump version strings in `engine.js` (`createGame`, `normalizeGame`, `startNextCycle`, version check arrays) and UI version badges in `app.js`.
+   - **Fourth-Digit Patch Rule (`X.Y.Z.W`):** Never display the fourth version number to the player in UI badges, headers, footers, or setup text (keep showing `X.Y.Z`, e.g., `1.2.6`). Use the fourth number internally only (`package.json`, `SAVE_KEY`, `game.version`, build scripts, cache-busters, and tests); fourth-digit releases are typically bug fixes and minor changes that do not require a design document.
 2. **Follow Minor Version Changelog & Doc Protocols:**
    - Record the shipped minor version and its changes in `PRIOR_UPDATES.md`.
    - Update `DESIGN.md` and `DESIGN_BACKLOG.md` where relevant to keep active design records synchronized with the live codebase.

@@ -6207,7 +6207,7 @@
     registerEvolutionSplinterParty(working, centristDef, { tier: 5, treasury: 95 });
     const centristXfer = transferFactionsAndVotersToParty(working, BLUE_DOGS_RIOT_CENTRIST_FACTIONS, 'centrist', { resetHappiness: 74, resetFriction: true });
 
-    // 2. Girlypops and YIMBYs join the Democratic Party ('people')
+    // 2. Girlypops and Hippies join the Democratic Party ('people')
     const demXfer = transferFactionsAndVotersToParty(working, BLUE_DOGS_RIOT_DEM_JOIN_FACTIONS, 'people', { resetHappiness: 72, resetFriction: true });
 
     // 3. Podcast Bros renamed "Roganites", join the Republican Party ('heritage'), and gain 5 million members
@@ -6258,7 +6258,7 @@
 
     appendSeventhSystemLog(
       working,
-      `THE BLUE DOGS RIOT (${yr}): Seven centrist/populist factions formed the Centrist Party, Girlypops & YIMBYs joined Democrats, Podcast Bros rebranded as Roganites (+5M members) in the GOP, and Joe Rogan entered GOP politics!`
+      `THE BLUE DOGS RIOT (${yr}): Seven centrist/populist factions formed the Centrist Party, Girlypops & Hippies joined Democrats, Podcast Bros rebranded as Roganites (+5M members) in the GOP, and Joe Rogan entered GOP politics!`
     );
     return working;
   }
@@ -6512,7 +6512,7 @@
         engineControlled: true,
         dormantUntilTriggered: true,
         ideologySumThreshold: 6,
-        description: 'Dormant unless Democrats elect a president whose faction ideology sums to <= 6; on the next election, forms the Centrist Party, shifts Girlypops/YIMBYs to Democrats, turns Podcast Bros into 5M+ GOP Roganites, and activates Joe Rogan at 90 fame / 30% GOP primary start.',
+        description: 'Dormant unless Democrats elect a president whose faction ideology sums to <= 6; on the next election, forms the Centrist Party, shifts Girlypops/Hippies to Democrats, turns Podcast Bros into 5M+ GOP Roganites, and activates Joe Rogan at 90 fame / 30% GOP primary start.',
         checkTrigger(game, sysState = {}, ctx = {}) {
           const spl = ensureSeventhSplinterState(game);
           if (spl.blueDogsRiot.executed || sysState.flags?.blueDogsRiotFired) return { triggered: false, alreadyFired: true };

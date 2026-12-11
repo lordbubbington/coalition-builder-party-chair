@@ -351,12 +351,12 @@ const catalog = [
   },
   {
     id: 'grn_yimby',
-    name: 'YIMBYs',
+    name: 'Hippies',
     partyId: 'green',
     type: 'ideological',
     status: 'fringe',
     targetVoters: 109600,
-    sliders: { social: 2.8, economic: 3.1, governance: 5.0 },
+    sliders: { social: 1.7, economic: 2.1, governance: 10.0 },
     keyIssues: ['NIMBYism and Housing Development', 'Affordability and the Cost of Living'],
     flavor: 'These leftie voters left the democrats over housing issues - now they’re in an uncomfortable alliance with the greens'
   },
@@ -461,6 +461,7 @@ const CSV_NAME_TO_ID = {
   'True Libertarians': 'lib_true_libertarians',
   'Ancaps': 'lib_ancaps',
   'Eco-Socialist Vanguard': 'grn_eco_socialist_vanguard',
+  'Hippies': 'grn_yimby',
   'YIMBYs': 'grn_yimby',
   'YIMBY’s': 'grn_yimby',
   'Christian Dominionists & Theocrats': 'con_christian_dominionists',

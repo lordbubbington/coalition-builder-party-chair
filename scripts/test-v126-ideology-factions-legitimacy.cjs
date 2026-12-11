@@ -149,14 +149,14 @@ function createHarness() {
   const buildRaw = fs.readFileSync(path.join(ROOT, 'build.js'), 'utf8');
   const setupRaw = fs.readFileSync(path.join(ROOT, 'ui-setup-views.js'), 'utf8');
   const appRaw = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.6', 'package.json version must be 1.2.6');
+  assert.ok(/^1\.2\.6(\.\d+)?$/.test(pkg.version), 'package.json version must be 1.2.6+');
   assert.ok(htmlRaw.includes('?v=1.2.6') && !htmlRaw.includes('?v=1.2.5.1'), 'index.html cache-busters updated to 1.2.6');
   assert.ok(buildRaw.includes('v1.2.6'), 'build.js version updated to v1.2.6');
   assert.ok(setupRaw.includes('VERSION 1.2.6') && setupRaw.includes('Version 1.2.6'), 'ui-setup-views.js updated to 1.2.6');
   assert.ok(appRaw.includes('V1.2.6'), 'app.js footer updated to V1.2.6');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6', 'Engine.SAVE_KEY must be v1.2.6');
+  assert.ok(/^partyChairGame\.save\.v1\.2\.6(\.\d+)?$/.test(Engine.SAVE_KEY), 'Engine.SAVE_KEY must be v1.2.6+');
   const game = Engine.createGame({ baseTemplateId: 'people', seed: 126001 });
-  assert.strictEqual(game.version, '1.2.6', 'createGame().version must be 1.2.6');
+  assert.ok(/^1\.2\.6(\.\d+)?$/.test(game.version), 'createGame().version must be 1.2.6+');
   console.log('  PASS [1]: Version 1.2.6 verified across all metadata, cache-busters, UI, and game state');
 
   // -------------------------------------------------------------------------
@@ -212,7 +212,7 @@ function createHarness() {
 
   // Verify UI visibility markers in app.js
   assert.ok(appRaw.includes('v126-recruit-fit-box'), 'Recruitment UI must display ideological fit box');
-  assert.ok(appRaw.includes('Multi-Party Buff'), 'Recruitment UI must display minor-party multi-party buff');
+  assert.ok(appRaw.includes('Projected Recruitment:'), 'Recruitment UI must display projected total voters');
   console.log(`  PASS [3]: Ideological non-voter recruitment lean, 3-state & closest-party guarantees, minor-party buffs (VT Green=${vtGreenMod.finalPct}% vs NH=${nhGreenMod.finalPct}%), and UI visibility verified`);
 
   // -------------------------------------------------------------------------

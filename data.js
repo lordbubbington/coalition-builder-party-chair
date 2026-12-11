@@ -1997,9 +1997,12 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const targetState = st.id;
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const stateMargin = outcome?.presidentialResults?.[targetState]?.margin ?? outcome?.legislature?.states?.[targetState]?.margin ?? 0;
       const stateOrg = game.stateOrganizations?.[targetState]?.[pid];
-      return (stateOrg?.chapters || 1) >= 2 || (game.stateRegistrationBoosts?.[targetState] || 0) > 0 || Math.abs(stateMargin) > 0;
+      const deltaVoters = Number(game.stateVoterDeltas?.[targetState]?.[pid] || 0);
+      const curShare = Number(outcome?.stateVoteShares?.[targetState]?.[pid] ?? outcome?.popularVoteByState?.[targetState]?.[pid] ?? 0);
+      const prevShare = Number(game.lastElection?.stateVoteShares?.[targetState]?.[pid] ?? game.lastElection?.popularVoteByState?.[targetState]?.[pid] ?? 0);
+      const grewVoteShare = curShare > 0 && (curShare - prevShare) >= 1.0;
+      return (stateOrg?.chapters || 1) >= 2 || (game.stateRegistrationBoosts?.[targetState] || 0) > 0 || deltaVoters > 0 || grewVoteShare;
     },
   })),
   {
@@ -2045,8 +2048,9 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: () => true,
     checkCompletion: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const current = game.partyApprovals?.[pid]?.approval ?? game.partyApprovals?.player?.approval ?? 44;
-      const start = game.startingPartyApproval ?? current;
+      const rawCur = game.partyApprovals?.[pid] ?? game.partyApprovals?.player;
+      const current = Number((rawCur && typeof rawCur === 'object') ? (rawCur.approval ?? 44) : (rawCur ?? 44));
+      const start = Number(game.startingPartyApproval ?? current);
       return (current - start) >= 6.0;
     },
   },
@@ -2233,7 +2237,7 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
     },
   },
@@ -2274,7 +2278,7 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 50;
     },
   },
@@ -2298,7 +2302,7 @@ const OVERALL_PRIORITY_QUESTS = [
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return houseSeats >= 218 && senateSeats >= 50;
     },
   },
@@ -2325,7 +2329,7 @@ const OVERALL_PRIORITY_QUESTS = [
       const wonPres = outcome?.presidentialWinner === pid || (outcome?.ev?.[pid] || 0) >= 270;
       const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return wonPres && houseSeats >= 218 && senateSeats >= 50;
     },
   },
@@ -2342,16 +2346,23 @@ const OVERALL_PRIORITY_QUESTS = [
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       const hasMajorLeg = legChambers.includes(pid);
+      const shCounts = game.stateHouseSeatCounts || {};
+      const ssCounts = game.stateSenateSeatCounts || {};
+      const hasAnyLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1)
+        || Object.values(ssCounts).some((st) => Number(st?.[pid] || 0) >= 1);
       const houseSeats = game.seats || 0;
-      return !hasMajorLeg && houseSeats === 0;
+      return !hasMajorLeg && !hasAnyLegSeat && houseSeats === 0;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
+      const legChambers = Object.values(outcome?.stateLegislatures || game.stateLegislatures || {}).flat();
       const shCounts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
-      const hasLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1);
+      const ssCounts = outcome?.stateSenateSeatCounts || game.stateSenateSeatCounts || {};
+      const hasLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1)
+        || Object.values(ssCounts).some((st) => Number(st?.[pid] || 0) >= 1);
+      const hasSittingStateLeg = (game.sittingMembers || []).some((m) => m && (m.party === pid || m.caucus === pid) && ['stateleg', 'state_leg', 'state-leg', 'statehouse', 'statesenate'].includes(String(m.office || '').toLowerCase()));
       const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
-      return hasLegSeat || legChambers.includes(pid) || houseSeats >= 1;
+      return hasLegSeat || hasSittingStateLeg || legChambers.includes(pid) || houseSeats >= 1;
     },
   },
   {
@@ -2394,8 +2405,9 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
-      return senateSeats >= 1;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const wonSenRace = (outcome?.senate || []).some((r) => r && (r.winner === pid || r.winner === 'player'));
+      return senateSeats >= 1 || wonSenRace;
     },
   },
   {
@@ -2415,8 +2427,10 @@ const OVERALL_PRIORITY_QUESTS = [
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const govCount = Object.values(game.governorships || {}).filter((w) => w === pid).length;
-      return govCount >= 1;
+      const govs = outcome?.governorships || game.governorships || {};
+      const govCount = Object.values(govs).filter((w) => w === pid || w === 'player').length;
+      const wonGovRace = (outcome?.governors || []).some((r) => r && (r.winner === pid || r.winner === 'player'));
+      return govCount >= 1 || wonGovRace;
     },
   },
   {
@@ -2432,12 +2446,16 @@ const OVERALL_PRIORITY_QUESTS = [
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const legChambers = Object.values(game.stateLegislatures || {}).flat();
       const sitting = game.sittingMembers || [];
-      const hasAnySeat = legChambers.includes(pid) || sitting.some((m) => m.party === pid);
+      const shCounts = game.stateHouseSeatCounts || {};
+      const ssCounts = game.stateSenateSeatCounts || {};
+      const hasLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1)
+        || Object.values(ssCounts).some((st) => Number(st?.[pid] || 0) >= 1);
+      const hasAnySeat = legChambers.includes(pid) || hasLegSeat || sitting.some((m) => m.party === pid);
       return !legChambers.includes(pid) && hasAnySeat;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
+      const legChambers = Object.values(outcome?.stateLegislatures || game.stateLegislatures || {}).flat();
       return legChambers.includes(pid);
     },
   },
@@ -2478,7 +2496,7 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       return senateSeats >= 60;
     },
   },
@@ -2503,9 +2521,9 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
-      const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
+      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       const govParty = game.governingParty || 'heritage';
-      const govSenateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === govParty || m.caucus === govParty)).length;
+      const govSenateSeats = outcome?.senateSeats?.[govParty] ?? sitting.filter((m) => m.office === 'senate' && (m.party === govParty || m.caucus === govParty)).length;
       const govHouseSeats = outcome?.seats?.[govParty] ?? outcome?.legislature?.seats?.[govParty] ?? 0;
       return senateSeats >= 60 && govSenateSeats <= 66 && govHouseSeats < 218;
     },
@@ -2599,20 +2617,20 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const counts = game.stateHouseSeatCounts || {};
+      const hCounts = game.stateHouseSeatCounts || {};
+      const sCounts = game.stateSenateSeatCounts || {};
       let totalSeats = 0;
-      for (const st in counts) {
-        totalSeats += counts[st]?.[pid] || 0;
-      }
+      for (const st in hCounts) totalSeats += Number(hCounts[st]?.[pid] || 0);
+      for (const st in sCounts) totalSeats += Number(sCounts[st]?.[pid] || 0);
       return isMinor && totalSeats >= 1 && totalSeats <= 14;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const counts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
+      const hCounts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
+      const sCounts = outcome?.stateSenateSeatCounts || game.stateSenateSeatCounts || {};
       let totalSeats = 0;
-      for (const st in counts) {
-        totalSeats += counts[st]?.[pid] || 0;
-      }
+      for (const st in hCounts) totalSeats += Number(hCounts[st]?.[pid] || 0);
+      for (const st in sCounts) totalSeats += Number(sCounts[st]?.[pid] || 0);
       return totalSeats >= 15;
     },
   },
@@ -2635,10 +2653,11 @@ const OVERALL_PRIORITY_QUESTS = [
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const stateVotes = outcome?.stateVoteShares || outcome?.popularVoteByState || {};
-      const counts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
+      const hCounts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
+      const sCounts = outcome?.stateSenateSeatCounts || game.stateSenateSeatCounts || {};
       for (const st of STATES) {
         const vote = stateVotes[st.id]?.[pid] || 0;
-        const seats = counts[st.id]?.[pid] || 0;
+        const seats = Number(hCounts[st.id]?.[pid] || 0) + Number(sCounts[st.id]?.[pid] || 0);
         if (vote >= 20.0 && seats >= 5) return true;
       }
       return false;
@@ -2774,7 +2793,7 @@ const OVERALL_PRIORITY_QUESTS = [
       const myVote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? 0;
       const demVote = outcome?.presidentialPopularVoteShare?.people ?? outcome?.popularVoteShare?.people ?? 0;
       const gopVote = outcome?.presidentialPopularVoteShare?.heritage ?? outcome?.popularVoteShare?.heritage ?? 0;
-      return (myVote > demVote || myVote > gopVote);
+      return myVote > 0 && (myVote > demVote || myVote > gopVote);
     },
   },
   {

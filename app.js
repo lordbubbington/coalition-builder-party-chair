@@ -3749,18 +3749,16 @@ function step4WorkMarkup() {
             : null);
           const regMod = getRecruitMod(regStateId);
           const regEffYield = regMod ? Math.max(1, Math.round(regSpec.yield * regMod.finalMultiplier)) : regSpec.yield;
-          const fitColor = regMod?.effectiveFitTier === 'close' ? '#86efac' : (regMod?.effectiveFitTier === 'moderate' ? '#fcd34d' : '#f87171');
-          const regFitHtml = regMod ? `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin:4px 0 8px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid ${fitColor}55;line-height:1.45">
-            <span style="color:${fitColor};font-weight:700">${safe(regMod.effectiveFitLabel)} (${Math.round(regMod.baseFitMult * 100)}%)</span>
-            <span style="color:var(--text-muted)"> · Dist ${regMod.distance.toFixed(2)}</span>
-            ${regMod.guaranteedCloseFit ? `<span style="color:#93c5fd"> · ★ Penalty-Free Guarantee</span>` : ''}
-            ${regMod.minorBuffDetails?.length ? `<div style="color:#a7f3d0;margin-top:2px">Multi-Party Buff: <b>+${regMod.minorBuffPct}%</b> (${safe(regMod.minorBuffDetails.map((b) => b.label).join(', '))})</div>` : ''}
-            <div style="color:#e2e8f0;margin-top:2px">Effective Yield: <b>+${regEffYield.toLocaleString()} voters</b> (${regMod.finalPct}% of ${regSpec.yield.toLocaleString()} base)</div>
-          </div>` : '';
+          const regProjectedVoters = regNonVotersDepleted
+            ? 0
+            : Math.min(regEffYield, regNvRec ? regNonVotersAvail : regEffYield, Math.max(0, regStateCap - regUsedInState));
+          const regFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin:4px 0 8px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.35);line-height:1.45">
+            <div style="color:#e2e8f0">Projected Recruitment: <b>+${regProjectedVoters.toLocaleString()} voters</b></div>
+          </div>`;
           return `
         <div class="action-card v164-registration-card">
           <div class="action-head"><i>📋</i><b>Statewide Voter Registration &amp; Outreach</b><span>${regPpCost} PP · Free ($0M)</span></div>
-          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (Base +${regSpec.yield.toLocaleString()} · Effective +${regEffYield.toLocaleString()} voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
+          <p>Target demographic communities or unaligned Independents inside a state to permanently expand your party's registered voter base (+${regProjectedVoters.toLocaleString()} voters · ${regUsedInState.toLocaleString()}/${regStateCap.toLocaleString()} cycle state limit).</p>
           ${regNvRec ? `<div style="font-size:11.5px;margin:4px 0 4px;color:${regNonVotersDepleted ? '#f87171' : '#86efac'}">${regNonVotersDepleted ? '⚠ Non-Voters pool depleted (0 remaining) — no new voters can be registered here until annual replenishment.' : `Recruitable Non-Voters in ${safe(regStateId)}: <b>${regNonVotersAvail.toLocaleString()}</b>`}</div>` : ''}
           ${regFitHtml}
           <div class="inline-controls">
@@ -3770,9 +3768,12 @@ function step4WorkMarkup() {
               const sCapK = `${Math.round(sCap / 1000)}k`;
               const sNv = getNvRec(s.id);
               const sMod = getRecruitMod(s.id);
-              const fitTag = sMod ? ` · ${sMod.effectiveFitLabel} ${sMod.finalPct}%` : '';
+              const sRawYield = sMod ? Math.max(1, Math.round(regSpec.yield * sMod.finalMultiplier)) : regSpec.yield;
+              const sAvail = sNv ? Math.max(0, Number(sNv.nonVoters || 0)) : sRawYield;
+              const sProj = Math.min(sRawYield, sAvail, Math.max(0, sCap - sUsed));
+              const votersTag = ` · +${sProj.toLocaleString()} voters`;
               const depTag = (sNv && Number(sNv.nonVoters || 0) <= 0) ? ' · Non-Voters Depleted' : '';
-              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${fitTag}${depTag})</option>`;
+              return `<option value="${s.id}" ${s.id === regStateId ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${sUsed.toLocaleString()}/${sCapK}${votersTag}${depTag})</option>`;
             }).join('')}</select>
             <button type="button" class="button button-small button-gold" data-action="voter-registration-drive" ${regDisabled ? 'disabled' : ''}>${regNonVotersDepleted ? 'Non-Voters Depleted (0)' : regAtStateCap ? `${Math.round(regStateCap / 1000)}k Cycle Cap` : `Register (${regPpCost} PP)`}</button>
           </div>
@@ -6653,25 +6654,30 @@ function campaignDashboardMarkup() {
       const recruitDepleted = isRecruitAction && nvAvailTotal !== null && nvAvailTotal <= 0;
       let campFitHtml = '';
       if (isRecruitAction && window.PartyChairEngine?.getStateNonVoterRecruitmentModifier) {
-        if (scope === 'region' && !regionGateLocked) {
-          const rObj = availRegions.find((r) => r.id === selRegion);
-          const rMods = (rObj?.states || []).map((sid) => window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', sid));
-          if (rMods.length) {
-            const avgPct = Math.round(rMods.reduce((s, m) => s + m.finalPct, 0) / rMods.length);
-            const avgBuff = Math.round(rMods.reduce((s, m) => s + m.minorBuffPct, 0) / rMods.length);
-            campFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.3)">Region Avg Recruitment Yield: <b>${avgPct}%</b>${avgBuff > 0 ? ` <span style="color:#a7f3d0">(incl. +${avgBuff}% avg Multi-Party Buff)</span>` : ''}</div>`;
-          }
-        } else {
-          const cMod = window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', selState);
-          const cCol = cMod.effectiveFitTier === 'close' ? '#86efac' : (cMod.effectiveFitTier === 'moderate' ? '#fcd34d' : '#f87171');
-          campFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid ${cCol}55;line-height:1.4">
-            <span style="color:${cCol};font-weight:700">${safe(cMod.effectiveFitLabel)} (${Math.round(cMod.baseFitMult * 100)}%)</span>
-            <span style="color:var(--text-muted)"> · Dist ${cMod.distance.toFixed(2)}</span>
-            ${cMod.guaranteedCloseFit ? `<span style="color:#93c5fd"> · ★ Penalty-Free</span>` : ''}
-            ${cMod.minorBuffDetails?.length ? `<div style="color:#a7f3d0">Multi-Party Buff: <b>+${cMod.minorBuffPct}%</b> (${safe(cMod.minorBuffDetails.map((b) => b.label).join(', '))})</div>` : ''}
-            <div style="color:#e2e8f0">Effective Modifier: <b>${cMod.finalPct}%</b></div>
-          </div>`;
-        }
+        const pTierCamp = window.PartyChairEngine?.getPartyInstitutionalTier
+          ? window.PartyChairEngine.getPartyInstitutionalTier(game, 'player')
+          : 5;
+        const tierMultCamp = Math.max(0.25, 0.25 + pTierCamp * 0.15);
+        const eligRegMultCamp = window.CoalitionPoliticsSystem?.getEligibilityVoterRegMultiplier
+          ? Number(window.CoalitionPoliticsSystem.getEligibilityVoterRegMultiplier(game, 'player') || 1.0)
+          : 1.0;
+        const normalPerStateCamp = Math.max(300, Math.round(2500 * tierMultCamp * eligRegMultCamp));
+        const isRegionMode = scope === 'region' && !regionGateLocked;
+        const perStateBaseCamp = Math.round(normalPerStateCamp * (isRegionMode || pTierCamp < 3 ? 1 : 3));
+        const targetStateIdsCamp = isRegionMode
+          ? (availRegions.find((r) => r.id === selRegion)?.states || [])
+          : [selState];
+        let projectedTotalVotersCamp = 0;
+        targetStateIdsCamp.forEach((sid) => {
+          const cMod = window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', sid);
+          const scaledTarget = Math.max(1, Math.round(perStateBaseCamp * (cMod?.finalMultiplier ?? 1.0)));
+          const stNvRec = getNv(sid);
+          const availNv = stNvRec ? Math.max(0, Number(stNvRec.nonVoters || 0)) : scaledTarget;
+          projectedTotalVotersCamp += Math.min(scaledTarget, availNv);
+        });
+        campFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.35);line-height:1.4">
+          <div style="color:#e2e8f0">Projected Recruitment: <b>+${projectedTotalVotersCamp.toLocaleString()} voters</b></div>
+        </div>`;
       }
       return `
         <div class="v08-action-card">
@@ -6684,7 +6690,7 @@ function campaignDashboardMarkup() {
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
             <div style="display:flex;gap:6px">
-              <button type="button" class="button button-small ${scope === 'state' ? 'button-gold' : ''}" data-local-scope="${actionId}:state" style="flex:1">State (3x Effect)</button>
+              <button type="button" class="button button-small ${scope === 'state' ? 'button-gold' : ''}" data-local-scope="${actionId}:state" style="flex:1">${regionGateLocked ? 'State (1x Effect)' : 'State (3x Effect)'}</button>
               <button type="button" class="button button-small ${scope === 'region' ? 'button-gold' : ''}" data-local-scope="${actionId}:region" style="flex:1" ${regionGateLocked ? 'disabled title="Requires Tier 3+ to target Regions"' : ''}>${regionGateLocked ? 'Region (Tier 3+ Locked)' : 'Region (1x/State)'}</button>
             </div>
             ${scope === 'region' && !regionGateLocked ? `
@@ -6761,7 +6767,7 @@ function campaignDashboardMarkup() {
             actionId: 'campaign-recruitment-drive',
             title: 'Recruitment Drive',
             badge: 'COST: $0M · 1 ACTION · REGISTRATION',
-            description: 'Register new party voters in the targeted State (3x effect) or across an entire Region (1x per state).',
+            description: regionGateLocked ? 'Register new party voters in the targeted State (1x effect).' : 'Register new party voters in the targeted State (3x effect) or across an entire Region (1x per state).',
             cashCost: 0,
             stateSelectId: 'local-recruit-state',
             regionSelectId: 'local-recruit-region',
@@ -6772,7 +6778,7 @@ function campaignDashboardMarkup() {
             actionId: 'campaign-get-out-the-vote',
             title: 'Get Out The Vote',
             badge: 'COST: $0.5M · 1 ACTION · TURNOUT',
-            description: 'Mobilize supporters to boost turnout in the targeted State (3x effect) or across an entire Region (1x per state).',
+            description: regionGateLocked ? 'Mobilize supporters to boost turnout in the targeted State (1x effect).' : 'Mobilize supporters to boost turnout in the targeted State (3x effect) or across an entire Region (1x per state).',
             cashCost: 0.5,
             stateSelectId: 'local-gotv-state',
             regionSelectId: 'local-gotv-region',
@@ -6783,7 +6789,7 @@ function campaignDashboardMarkup() {
             actionId: 'campaign-barnstorming',
             title: 'Barnstorming',
             badge: 'COST: $0.5M · 1 ACTION · SWAY UNDECIDEDS',
-            description: 'Hit the trail to sway undecided voters toward your party in the targeted State (3x effect) or Region (1x per state).',
+            description: regionGateLocked ? 'Hit the trail to sway undecided voters toward your party in the targeted State (1x effect). Scales by party tier and turf fit (+25% Close, -25% Moderate, -50% Hostile).' : 'Hit the trail to sway undecided voters toward your party in the targeted State (3x effect) or Region (1x per state). Scales by party tier and turf fit (+25% Close, -25% Moderate, -50% Hostile).',
             cashCost: 0.5,
             stateSelectId: 'local-barnstorm-state',
             regionSelectId: 'local-barnstorm-region',

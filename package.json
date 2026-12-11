@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.2.6",
-  "description": "Coalition Builder: Party Chair — Version 1.2.6 (5-Step Campaign Phase, Low-Happiness Faction Management, Bolt Curves & Tier 4+ Repair Balance)",
+  "version": "1.2.6.2",
+  "description": "Coalition Builder: Party Chair — Version 1.2.6.2 (Faction-Based Turf Recruitment, Clean Voter-Count UI, & Priority Quest Fixes)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",
