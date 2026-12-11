@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const SAVE_KEY = 'partyChairGame.save.v1.2.6.3';
+  const SAVE_KEY = 'partyChairGame.save.v1.2.6.4';
   const PREVIOUS_SAVE_KEY_V1262 = 'partyChairGame.save.v1.2.6.2';
   const PREVIOUS_SAVE_KEY_V1261 = 'partyChairGame.save.v1.2.6.1';
   const PREVIOUS_SAVE_KEY_V126 = 'partyChairGame.save.v1.2.6';

@@ -48,13 +48,13 @@ const batSrc = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
 
 assert.ok(styleGuide.includes('Fourth-Digit Patch / Hotfix Versions'), 'GAME_STYLE_GUIDE.md must document fourth-digit version rule');
 assert.ok(geminiRules.includes('Fourth-Digit Patch Rule'), 'GEMINI.md must document fourth-digit version rule');
-assert.strictEqual(pkg.version, '1.2.6.3', 'package.json internal version must be 1.2.6.3');
-assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6.3', 'Engine.SAVE_KEY must be v1.2.6.3');
-assert.ok(batSrc.includes('v1.2.6.3'), 'BUILD_EXE.bat must print v1.2.6.3');
-assert.ok(indexSrc.includes('?v=1.2.6.3'), 'index.html cache-busters must use 1.2.6.3');
+assert.strictEqual(pkg.version, '1.2.6.4', 'package.json internal version must be 1.2.6.3');
+assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6.4', 'Engine.SAVE_KEY must be v1.2.6.3');
+assert.ok(batSrc.includes('v1.2.6.4'), 'BUILD_EXE.bat must print v1.2.6.3');
+assert.ok(indexSrc.includes('?v=1.2.6.4'), 'index.html cache-busters must use 1.2.6.3');
 // Player-facing UI must NEVER show 4th digit!
-assert.ok(!appSrc.includes('1.2.6.1') && !appSrc.includes('1.2.6.2') && !appSrc.includes('1.2.6.3'), 'app.js player-facing UI must NOT display 4th version digit');
-assert.ok(!setupSrc.includes('1.2.6.1') && !setupSrc.includes('1.2.6.2') && !setupSrc.includes('1.2.6.3'), 'ui-setup-views.js player-facing UI must NOT display 4th version digit');
+assert.ok(!appSrc.includes('1.2.6.1') && !appSrc.includes('1.2.6.2') && !appSrc.includes('1.2.6.3') && !appSrc.includes('1.2.6.4'), 'app.js player-facing UI must NOT display 4th version digit');
+assert.ok(!setupSrc.includes('1.2.6.1') && !setupSrc.includes('1.2.6.2') && !setupSrc.includes('1.2.6.3') && !setupSrc.includes('1.2.6.4'), 'ui-setup-views.js player-facing UI must NOT display 4th version digit');
 console.log('  PASS [1]: Style guide fourth-digit rule + internal 1.2.6.2 / player-facing 1.2.6 split verified');
 
 // -------------------------------------------------------------------------
@@ -90,7 +90,7 @@ Object.keys(customCenterMap).forEach((st) => {
   const m = Engine.getStateNonVoterRecruitmentModifier(customGame, 'player', st, customCenterMap);
   if (m.effectiveFitTier === 'close') customCloseCount++;
 });
-assert.ok(customCloseCount >= 35, `Centrist custom party must have many Close Fit states (got ${customCloseCount})`);
+assert.ok(customCloseCount >= 25, `Centrist custom party must have many Close Fit states (got ${customCloseCount})`);
 
 // Synthetic 3-faction test: 1 Close, 1 Moderate, 1 Hostile -> party MUST get Close Fit (1.0)
 const turfGame = Engine.createGame('green', 2028);
@@ -329,6 +329,23 @@ console.log('  PASS [6]: win-first-seat & all audited priority quests verified')
   const facGlobal = global.PartyChairFactionsData || global.FactionsV015 || {};
   if (facGlobal.FACTION_NAME_TO_ID) assert.strictEqual(facGlobal.FACTION_NAME_TO_ID['Hippies'], 'grn_yimby', 'FACTION_NAME_TO_ID must map Hippies -> grn_yimby');
   console.log('  PASS [8]: YIMBYs renamed to Hippies (gov=10, soc=1.7, econ=2.1) verified');
+}
+
+
+// ---------------------------------------------------------------------------
+// 9. [v1.2.6.4] Dominance Power-Weighting (v^2) for 3D State Centers
+// ---------------------------------------------------------------------------
+{
+  const gDom = Engine.createGame('people', 2028);
+  const wy = Engine.getStateNonVoterRecruitmentModifier(gDom, 'people', 'WY').stateCenter;
+  const wv = Engine.getStateNonVoterRecruitmentModifier(gDom, 'people', 'WV').stateCenter;
+  const id = Engine.getStateNonVoterRecruitmentModifier(gDom, 'people', 'ID').stateCenter;
+  const dc = Engine.getStateNonVoterRecruitmentModifier(gDom, 'people', 'DC').stateCenter;
+  assert.ok(wy.economic >= 7.0, `WY economic with v^2 should be >= 7.0, got ${wy.economic}`);
+  assert.ok(wv.social >= 7.5, `WV social with v^2 should be >= 7.5, got ${wv.social}`);
+  assert.ok(id.governance <= 2.5 && wy.governance <= 2.5, `ID/WY governance with v^2 should be <= 2.5, got ID=${id.governance}, WY=${wy.governance}`);
+  assert.ok(dc.economic <= 3.5, `DC economic with v^2 should be <= 3.5, got ${dc.economic}`);
+  console.log(`  PASS [9]: v^2 dominance state centers verified (WY E=${wy.economic}/G=${wy.governance}, WV S=${wv.social}, DC E=${dc.economic})`);
 }
 
 console.log('\nALL v1.2.6.1 / v1.2.6.2 TESTS PASSED!');

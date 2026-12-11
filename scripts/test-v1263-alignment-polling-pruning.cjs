@@ -137,12 +137,12 @@ function loadScript(relPath) {
   const batRaw = fs.readFileSync(path.join(ROOT, 'BUILD_EXE.bat'), 'utf8');
   const htmlRaw = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const appSrc = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  assert.strictEqual(pkg.version, '1.2.6.3');
-  assert.strictEqual(Engine.SAVE_KEY, 'partyChairGame.save.v1.2.6.3');
-  assert.ok(batRaw.includes('(v1.2.6.3)'));
+  assert.ok(['1.2.6.3', '1.2.6.4'].includes(pkg.version));
+  assert.ok(['partyChairGame.save.v1.2.6.3', 'partyChairGame.save.v1.2.6.4'].includes(Engine.SAVE_KEY));
+  assert.ok(batRaw.includes('(v1.2.6.3)') || batRaw.includes('(v1.2.6.4)'));
   assert.ok(batRaw.includes('\r\n') && !/(?<!\r)\n/.test(batRaw), 'BUILD_EXE.bat must preserve strict CRLF');
-  assert.ok(htmlRaw.includes('?v=1.2.6.3'));
-  assert.ok(!appSrc.includes('1.2.6.3'), 'Player-facing app.js UI continues displaying 1.2.6 only');
+  assert.ok(htmlRaw.includes('?v=1.2.6.3') || htmlRaw.includes('?v=1.2.6.4'));
+  assert.ok(!appSrc.includes('1.2.6.3') && !appSrc.includes('1.2.6.4'), 'Player-facing app.js UI continues displaying 1.2.6 only');
   console.log('  PASS [1]: Version 1.2.6.3 internal metadata, CRLF BUILD_EXE.bat, and player-facing 1.2.6 UI verified');
 
   // 2. State Legislature Map Alignment (65% local supportByState + 35% national approval)

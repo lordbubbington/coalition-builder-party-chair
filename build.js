@@ -1,7 +1,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-console.log('Building Coalition Builder: Party Chair (v1.2.6.3)...');
+console.log('Building Coalition Builder: Party Chair (v1.2.6.4)...');
 
 const psScript = path.join(__dirname, 'build.ps1');
 const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScript], {

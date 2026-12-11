@@ -10,7 +10,7 @@ function seededUnit(seedStr) {
 (function PartyChairEngineModule() {
 const { BILLS, CONVENTIONS, EVENTS, FACTIONS, MEMBERS, PARTY_ARCHETYPES, REGIONS, STATES, FACTIONS_CATALOG, FACTION_NAME_TO_ID, FACTION_STATE_MATRIX, FACTION_NATIONAL_TOTALS, getFactionCohesion, getFactionCohesionLabel, getFactionGrowthProfile, calculateFactionRegistrationLift } = (window.PartyChairData || {});
 
-const SAVE_KEY = 'partyChairGame.save.v1.2.6.3';
+const SAVE_KEY = 'partyChairGame.save.v1.2.6.4';
 const PREVIOUS_SAVE_KEY_V1262 = 'partyChairGame.save.v1.2.6.2';
 const PREVIOUS_SAVE_KEY_V1261 = 'partyChairGame.save.v1.2.6.1';
 const PREVIOUS_SAVE_KEY_V126 = 'partyChairGame.save.v1.2.6';
@@ -1203,6 +1203,9 @@ function getActivePartyIdsForIdeology(game) {
   return [...ids].filter((pid) => pid && !dissolved.has(pid));
 }
 
+// [v1.2.6.4] Power-weight dominant factions (v^2) so state centers reflect defining coalitions rather than collapsing to 5.5
+const STATE_IDEOLOGY_DOMINANCE_POWER = 2.0;
+
 function getStateIdeologicalCenter(game, stateId) {
   const sid = String(stateId || '').toUpperCase();
   const vmState = (game?.voterModel?.states || []).find((s) => String(s?.stateId || s?.id || '').toUpperCase() === sid) || null;
@@ -1219,8 +1222,9 @@ function getStateIdeologicalCenter(game, stateId) {
   if (vmState?.factions && typeof vmState.factions === 'object') {
     Object.entries(vmState.factions).forEach(([fid, rawV]) => {
       if (NON_VOTING_BLOCS.has(fid)) return;
-      const w = Math.max(0, Number(rawV || 0));
-      if (w <= 0) return;
+      const v = Math.max(0, Number(rawV || 0));
+      if (v <= 0) return;
+      const w = Math.pow(v, STATE_IDEOLOGY_DOMINANCE_POWER);
       const fac = facById.get(fid);
       if (!fac?.sliders) return;
       const econ = Number.isFinite(Number(fac.sliders.economic)) ? Number(fac.sliders.economic) : 5.5;
@@ -8460,7 +8464,7 @@ function createGame(options = {}) {
   }
   let game = {
     schema: 7,
-    version: '1.2.6.3',
+    version: '1.2.6.4',
     // [v1.1.0 DISTRICT-MAP-LIBRARY] Conditional statehood boolean flags (triggers to be wired later)
     dcStatehood: false,
     prStatehood: false,
@@ -8688,7 +8692,7 @@ function createGame(options = {}) {
   if (window.PartyChairV07) {
     game = window.PartyChairV07.hydrateV07GameState(game);
   }
-  game.version = '1.2.6.3';
+  game.version = '1.2.6.4';
   // [v0.18.4 MEDIA-SHOCKS]
   const _msInit = (typeof window !== 'undefined' && window.MediaShocksSystem) || (typeof global !== 'undefined' && global.MediaShocksSystem);
   if (_msInit && typeof _msInit.initializeState === 'function') game = _msInit.initializeState(game);
@@ -9178,7 +9182,7 @@ function createGame(options = {}) {
     game = fcsInit.initializeStartingCaucuses(game);
   }
 
-  game.version = '1.2.6.3';
+  game.version = '1.2.6.4';
   const finalStartingTierPp = getStartingPoliticalPowerForTier(getPartyInstitutionalTier(game, 'player'));
   if (!Number.isFinite(Number(game.politicalPower)) || (game.player?.custom && Number(game.politicalPower) < finalStartingTierPp)) {
     game.politicalPower = finalStartingTierPp;
@@ -19766,7 +19770,7 @@ function startCampaignPhase(game) {
     ..._preFundGame,
     ...fundingInit,
     phase: 'general-campaign',
-    version: '1.2.6.3',
+    version: '1.2.6.4',
     primariesResolved: true,
   };
   // Bug #13: Guarantee Presidential nominee & ticket exist for third parties and Custom Parties in presidential cycles
@@ -24792,7 +24796,7 @@ function startNextCycleInternal(game) {
   let refreshed = {
     ...game,
     elections: prunedElections,
-    version: '1.2.6.3',
+    version: '1.2.6.4',
     federalReforms: game.federalReforms
       ? {
           ...game.federalReforms,
@@ -26013,7 +26017,7 @@ function resolveVersion01GeneralElection(game) {
     ...questRewardedResult,
     closeRaceSpoilerApplied: {},
     _electionCloseRaceMarks: undefined,
-    version: '1.2.6.3',
+    version: '1.2.6.4',
     phase: 'complete',
     primariesResolved: true,
     generalElectionResolved: true,
@@ -32243,7 +32247,7 @@ function advanceYear(game) {
     const closed = ready.offCycle ? { ...ready.offCycle, active: false } : null;
     return startNextCycle({ ...ready, offCycle: closed });
   }
-  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1', '1.2.6', '1.2.6.1', '1.2.6.2', '1.2.6.3'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
+  if (['0.1', '0.2', '0.2.1', '0.2.2', '0.3', '0.4', '0.4.1', '0.4.2', '0.4.3', '0.5', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1', '0.14.2', '0.14.3', '0.14.4', '0.14.5', '0.14.6', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.15.6', '0.15.7', '0.15.8', '0.15.9', '0.16.0', '0.16.1', '0.16.2', '0.16.3', '0.16.4', '0.16.9', '0.17.0', '0.18.2', '0.18.3', '0.18.4', '0.18.5', '0.18.6', '0.18.7', '0.18.8', '0.18.9', '0.18.9.1', '0.18.9.2', '0.18.9.3', '0.18.9.4', '0.19.0', '0.19.2', '0.19.6.4', '0.19.7.1', '0.19.7.2', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.1.0', '1.1.1', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.5.1', '1.2.6', '1.2.6.1', '1.2.6.2', '1.2.6.3', '1.2.6.4'].includes(game.version) || game.version?.startsWith('0.') || game.version?.startsWith('1.') || game.phase || game.campaign?.active) return advanceChairTurn(game);
   const conventionsComplete = game.year % 4 !== 0 || CONVENTIONS.every((convention) => game.conventionResolutions?.[convention.region]);
   if (game.actionsLeft > 0 || !game.eventResolved || !conventionsComplete) return game;
   const rivalUpdate = advanceRivalOrganizations(game);
@@ -32526,7 +32530,7 @@ function normalizeGame(parsed) {
   const normalized = {
     ...parsed,
     schema: 9,
-    version: '1.2.6.3',
+    version: '1.2.6.4',
     activeTab: parsed.activeTab || 'actions',
     turnStep: clamp(Number(parsed.turnStep || 1), 1, 5),
     phase: parsed.phase || (parsed.primariesResolved ? 'general-campaign' : 'organizing'),
@@ -32742,7 +32746,7 @@ function normalizeGame(parsed) {
   // [OFF-CYCLE] Preserve offCycle interlude & pendingBellwetherBonus across save/reload
   if (parsed.offCycle && typeof parsed.offCycle === 'object') ready.offCycle = parsed.offCycle;
   if (parsed.pendingBellwetherBonus && typeof parsed.pendingBellwetherBonus === 'object') ready.pendingBellwetherBonus = parsed.pendingBellwetherBonus;
-  ready.version = '1.2.6.3';
+  ready.version = '1.2.6.4';
   ready.dcStatehood = Boolean(parsed.dcStatehood);
   ready.prStatehood = Boolean(parsed.prStatehood);
   ready.focusesLocked = Boolean(parsed.focusesLocked);
@@ -33207,7 +33211,7 @@ function normalizeGame(parsed) {
     window.CampaignOverhaul.initializeDynamicCorruptTrait(ready);
   }
   ready.grassrootsMultiplier = computeGrassrootsMultiplier(ready);
-  ready.version = '1.2.6.3';
+  ready.version = '1.2.6.4';
   ready = syncFederalReformsUiAliases(ready);
   if (ready.federalReforms && ready.federalReforms.mandatoryNonpartisanRedistricting) {
     ready.redistrictingCommissions = Object.fromEntries(STATES.filter((s) => s.id !== 'DC').map((s) => [s.id, true]));
