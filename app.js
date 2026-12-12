@@ -11826,6 +11826,7 @@ function campaignMarkup() {
     { id: 'actions', label: 'Actions', eyebrow: 'The Recruitment Phase' },
     { id: 'map', label: 'Map', eyebrow: 'National Landscape' },
     { id: 'states', label: 'States', eyebrow: '50-State Directory' },
+    { id: 'governing', label: 'Governing', eyebrow: 'Conditions & Statutes' },
     { id: 'forecast', label: 'Forecast', eyebrow: 'Election Projections & Forecasts' },
     { id: 'party-info', label: 'Party Information', eyebrow: 'Party Standing & Metrics' },
     { id: 'politicians', label: 'Politicians', eyebrow: 'Party Rosters & Officeholders' },
@@ -11840,6 +11841,7 @@ function campaignMarkup() {
   let viewportContent = '';
   if (tab === 'map') viewportContent = mapTabMarkup();
   else if (tab === 'states') viewportContent = statesTabMarkup();
+  else if (tab === 'governing') viewportContent = window.GovernmentUI.render(game);
   else if (tab === 'forecast') viewportContent = forecastTabMarkup();
   else if (tab === 'party-info') viewportContent = partyInfoTabMarkup();
   else if (tab === 'politicians') viewportContent = window.PoliticiansDirectoryUI ? window.PoliticiansDirectoryUI.renderPoliticiansDirectoryTab(game) : '';
@@ -11914,7 +11916,7 @@ function campaignMarkup() {
       <nav class="v07-tabbar" role="tablist" aria-label="Main Game Views">
         ${tabs.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}" data-main-tab="${t.id}" class="v07-tab-btn ${tab === t.id ? 'selected' : ''}">
           <small>${safe(t.eyebrow)}</small>
-          <b>${safe(t.label)}</b>
+          <b>${safe(t.label)}${t.id === 'governing' ? window.GovernmentUI.badge(game) : ''}</b>
         </button>`).join('')}
       </nav>
 
@@ -13512,6 +13514,7 @@ function dispatchAction(actionId, payload = {}) {
 }
 
 function bind() {
+  window.GovernmentUI.bind(game, next => { game = next; render(); });
   const nameInput = document.querySelector('#custom-party-name');
   const leaderInput = document.querySelector('#custom-leader-name');
   const colorInput = document.querySelector('#custom-party-color');

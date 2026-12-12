@@ -177,7 +177,7 @@
           : candidates.sort((a, b) => row.allShares[b.id] - row.allShares[a.id])[0].id;
         gain += Number(canonical(game, winner) === partyId) - Number(canonical(game, row.partyId) === partyId);
       }
-      return gain > 1 ? gain / total : 0;
+      return gain > 0 ? gain / total : 0;
     }
 
     function reluctant(game, id, law, tier, stateId) {

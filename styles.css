@@ -7428,3 +7428,20 @@ table, td, th, output,
   .fw-stage-body { grid-template-columns: 1fr; }
   .fw-inspector-drawer { border-left: 0; border-top: 1px solid var(--line); max-height: 360px; }
 }
+
+/* Governing dashboard and legislative floor */
+.gov-panel { font-size: 16px; font-variant-numeric: tabular-nums; }
+.gov-panel .gov-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 12px 0; }
+.gov-panel .gov-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.gov-panel article, .gov-grid > div { background: #101923; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.gov-panel h2, .gov-panel h3 { margin: 4px 0; font-size: 21px; }
+.gov-panel small, .gov-panel label { display: block; font-size: 13px; color: var(--muted); max-width: 100%; }
+.gov-panel select { display: block; margin-top: 4px; max-width: 100%; background: var(--panel2); padding: 6px 12px; font-weight: 600; font-size: 15px; }
+.gov-panel .button { white-space: normal; font-size: 15px; }
+.gov-panel p { margin: 8px 0; color: #b9cadb; font-size: 15px; }
+.gov-panel progress { width: 100%; height: 9px; display: block; margin: 6px 0; accent-color: var(--green); }
+.gov-panel progress[aria-label="Federal Debt"] { accent-color: var(--gold); }
+.gov-badge { display: inline-block; border-radius: 20px; padding: 2px 9px; background: var(--gold); color: #111b26; font-size: 13px; vertical-align: middle; }
+.gov-panel dialog { width: min(900px, 95vw); max-height: 90vh; overflow: auto; margin: auto; color: var(--text); background: var(--panel); }
+.gov-panel dialog::backdrop { background: #050912cf; }
+.gov-panel [role="alert"] { color: var(--red); }

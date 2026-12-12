@@ -24968,13 +24968,17 @@ function applyCycleSeatWinRewards(game) {
   return rewardedGame;
 }
 
-function startNextCycle(game) {
-  let next = enforceGameTrustCaps(startNextCycleInternal(game));
+function advanceGovernmentCycle(game, next) {
   if (next.year > game.year) {
     next.government = normalizeGovernment(next, game.government, 1);
     if (legislature) next = legislature.finishLegislativeCycle(game, next);
     if (effects) next = effects.finishGovernmentCycle(next, game);
   }
+  return next;
+}
+
+function startNextCycle(game) {
+  let next = advanceGovernmentCycle(game, enforceGameTrustCaps(startNextCycleInternal(game)));
   // [v0.18.5 PLAYTEST-FIXES] Generate deterministic tier-based auto-candidates at start of each new cycle
   const _v185Next = getV0185Fixes();
   if (next && next.phase === 'organizing' && Number(next.autoCandidatesGeneratedYear || 0) !== Number(next.year || 2028) && _v185Next?.generateCycleAutoCandidates) {
@@ -34684,6 +34688,7 @@ const legislature = _tryLoadCoreModule("LegislativeEngine", "legislative-engine.
 });
 window.PartyChairEngine = {
   ...legislature,
+  advanceGovernmentCycle,
   getGovernmentModifiers: effects?.getGovernmentModifiers,
   getNationalIdeologicalCenter: effects?.getNationalIdeologicalCenter,
   getGoverningCrisis: effects?.getGoverningCrisis,

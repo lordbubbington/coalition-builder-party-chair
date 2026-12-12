@@ -2537,34 +2537,12 @@
     const tabs = `
       <nav class="panel section-panel" aria-label="Governing Phase">
         <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Off-Cycle Actions</button>
-        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing${crisis ? ' • Crisis' : ''}</button>
+        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing${crisis ? ' • Crisis' : ''}${window.GovernmentUI.badge(working)}</button>
       </nav>`;
     if (governing) {
-      const engine = getEngine();
-      const offers = engine.getIncomingOffers(working);
-      const incoming = offers.map(offer => {
-        const { offerId, sponsor, stateId, lawId, tier, reward } = offer;
-        const law = engine.lawsCatalog.find(l => l.id === lawId);
-        const button = (choice, label, disabled = false) =>
-          '<button class="button" type="button" data-oc-action="oc-offer" data-offer="' + safeHtml(offerId) +
-          '" data-choice="' + choice + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
-        const terms = reward.type === 'pp' ? reward.amount + ' PP' : reward.type === 'voteTrade'
-          ? 'Support for one of your bills here' : 'Neither party contests the other’s current House districts next election';
-        let controls = button('decline', 'Decline');
-        try {
-          const quote = engine.previewIncomingOffer(working, offer);
-          controls += button('accept', 'Accept • ' + quote.cost + ' PP to whip', !quote.canAccept);
-          if (quote.canBlock) controls += button('block', 'Block');
-        } catch (err) {
-          // A later crisis response may have exhausted the federal debt ceiling.
-          controls += ' Unavailable • ' + safeHtml(err.message);
-        }
-        return '<p><strong>' + safeHtml(stateId || 'Congress') + ' • ' + safeHtml(law?.name || lawId) +
-          ' (' + safeHtml(tier) + ')</strong><br>' + safeHtml(working.parties[sponsor]?.name || sponsor) +
-          ' offers ' + safeHtml(terms) + '<br>' + controls + '</p>';
-      }).join('');
       return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
-        <section class="panel section-panel"><h2>Governing</h2>
+        ${window.GovernmentUI.render(working)}
+        <section class="panel section-panel" ${crisis ? "" : "hidden"}>
           ${crisis ? `<h3>${safeHtml(crisis.title)}</h3>
             <p>Choose a response before resolving the phase. Without action, ${formatMeterChanges(crisis.unanswered)}.</p>
             ${crisis.responses.map(r => {
@@ -2572,8 +2550,6 @@
               data-crisis="${safeHtml(crisis.id)}" data-response="${safeHtml(r.id)}">${safeHtml(r.label)} (${safeHtml(r.ideology)})</button>
               <small>${formatMeterChanges(r.conditions)}</small></p>`;
           }).join('')}` : ''}
-          <h3>Incoming offers</h3>
-          ${incoming || '<p>No pending offers.</p>'}
         </section></main>`;
     }
     if (oc.resolved) {

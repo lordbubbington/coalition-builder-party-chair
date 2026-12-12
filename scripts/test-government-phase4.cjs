@@ -159,7 +159,7 @@ function price(gains, count) {
     allShares: i < gains ? { player: 41, heritage: 40, constitution: 19 } : { player: 60, heritage: 40 } }));
   return preview({ ...reform, representatives }, ranked).cost;
 }
-assert.equal(price(1, 5), 30);
+assert.equal(price(1, 5), 15);
 assert.equal(price(2, 21), 30);
 assert.equal(price(2, 20), 15);
 assert.throws(() => preview(reform, { ...ranked, offers: [{ partyId: 'heritage', type: 'voteTrade' }] }), /voting reform/);
