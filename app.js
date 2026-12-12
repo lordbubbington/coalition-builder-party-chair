@@ -3857,7 +3857,7 @@ function step4WorkMarkup() {
                 ${optionsHtml || '<option value="" disabled>[ No Eligible Lawmakers Available ]</option>'}
               </select>
               ${roleOptions}
-              <div style="font-size:11.5px;color:#7df2da;margin-bottom:4px">ℹ Costs 50 PP during Recruitment (or use an Off-Cycle Interlude action with no Bolt discount).</div>
+              <div style="font-size:11.5px;color:#7df2da;margin-bottom:4px">ℹ Costs 50 PP during Recruitment (or use an Off-Cycle action during the Governing Phase with no Bolt discount).</div>
               <button type="button" class="button button-small" style="border-color:#1abc9c;color:#7df2da" data-action="persuade-independent-caucus" ${disabled || !canAffordPp(50) || !eligibleTargets.length ? 'disabled' : ''}>Court Defection (50 PP)</button>
             </div>`;
           })()}
@@ -7333,7 +7333,7 @@ function actionsTabMarkup() {
         <p class="section-intro">Inspect final maps in the <b>Map</b> tab, state results in <b>States</b>, or Electoral College & Forecaster history in <b>Forecast</b>.</p>
         <div class="inline-controls" style="margin-top:14px">
           <button type="button" class="button button-gold" id="btn-view-autopsy-report">View Post-Election Autopsy Report →</button>
-          <button type="button" class="button button-gold" id="start-off-cycle-interlude">Proceed to ${(game.year || 2028) + 1} Off-Cycle Interlude →</button><!-- [OFF-CYCLE] -->
+          <button type="button" class="button button-gold" id="start-off-cycle-interlude">Proceed to ${(game.year || 2028) + 1} Governing Phase →</button><!-- [OFF-CYCLE] -->
           <button type="button" class="button button-gold" id="btn-show-final-maps">Show Final Maps →</button>
           <button type="button" class="button" data-main-tab="forecast">Review Election Forecast →</button>
         </div>
@@ -13394,7 +13394,7 @@ function renderSaveSlotsModalMarkup() {
               <div>
                 <b>Slot ${s.slot}: ${s.empty ? 'Empty Slot' : safe(s.partyName)}</b>
                 <div style="font-size:12px;color:var(--muted)">
-                  ${s.empty ? 'No campaign saved yet.' : `${s.year} · ${safe(s.phase)} · Saved ${safe(ts)}${sizeLabel}`}
+                  ${s.empty ? 'No campaign saved yet.' : `${s.year} · ${safe(s.phase === 'off-cycle-interlude' ? 'Governing Phase' : s.phase)} · Saved ${safe(ts)}${sizeLabel}`}
                 </div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">

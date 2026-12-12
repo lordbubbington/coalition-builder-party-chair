@@ -1345,7 +1345,69 @@ function pickDeterministicFromList(list, seedStr) {
   return list[Math.max(0, Math.min(list.length - 1, idx))];
 }
 
-function getAllActiveStateCodesForTurf(game) {
+// Government inputs are saved once. Read effective values through getConditionMeters.
+const CORE_BASELINE = Object.freeze({
+  economy: 55, publicServices: 52, publicSafetyStability: 60,
+  environment: 50, civilLibertiesInstitutions: 58,
+});
+const FEDERAL_BASELINE = { ...CORE_BASELINE, federalDebt: 50 };
+
+function normalizeMeters(raw, baseline) {
+  return Object.fromEntries(Object.entries(baseline).map(([key, fallback]) => [
+    key, Number.isFinite(raw?.[key]) ? Math.max(0, Math.min(100, raw[key])) : fallback,
+  ]));
+}
+
+function getConditionMeters(game, stateId = null) {
+  const inputs = game.government?.conditions;
+  const federal = normalizeMeters(inputs?.federal, FEDERAL_BASELINE);
+  // Each two debt points over 70 cost one point of effective economy, up to 15.
+  federal.economy = Math.max(0, federal.economy - Math.max(0, federal.federalDebt - 70) / 2);
+  if (stateId === null) return federal;
+  const local = normalizeMeters(inputs?.local?.[stateId], CORE_BASELINE);
+  return Object.fromEntries(Object.keys(local).map(key => [key, (federal[key] + local[key]) / 2]));
+}
+
+// Check proposed spending before clamping so excess debt cannot disappear at 100.
+function canAffordFederalDebtChange(game, delta) {
+  return Number.isFinite(delta) && getConditionMeters(game).federalDebt + delta <= 100;
+}
+
+// Passage cycle uses the election year. Ramp progress counts completed two-year
+// cycles since passage, matching afterCycles in lawsCatalog.js.
+function normalizeStatutes(entries, elapsedCycles) {
+  if (!Array.isArray(entries)) return [];
+  const active = new Map();
+  for (const law of entries) {
+    if (typeof law?.id !== 'string' || !law.id.trim() ||
+        !['moderate', 'standard', 'bold'].includes(law.tier) ||
+        !Number.isSafeInteger(law.passageCycle) || law.passageCycle < 0) continue;
+    const progress = Number.isSafeInteger(law.rampProgress) ? Math.max(0, law.rampProgress) : 0;
+    active.set(law.id, {
+      id: law.id, tier: law.tier, passageCycle: law.passageCycle,
+      rampProgress: progress + elapsedCycles,
+    });
+  }
+  return [...active.values()];
+}
+
+function normalizeGovernment(game, saved = game.government, elapsedCycles = 0) {
+  const conditions = saved?.conditions;
+  const book = saved?.statuteBook;
+  const states = getActiveStateCodes(game);
+  return {
+    conditions: {
+      federal: normalizeMeters(conditions?.federal, FEDERAL_BASELINE),
+      local: Object.fromEntries(states.map(id => [id, normalizeMeters(conditions?.local?.[id], CORE_BASELINE)])),
+    },
+    statuteBook: {
+      federal: normalizeStatutes(book?.federal, elapsedCycles),
+      states: Object.fromEntries(states.map(id => [id, normalizeStatutes(book?.states?.[id], elapsedCycles)])),
+    },
+  };
+}
+
+function getActiveStateCodes(game) {
   const base = (STATES || []).map((s) => String(s.id || '').toUpperCase()).filter((id) => id && id !== 'DC' && id !== 'PR');
   if (game?.prStatehood && !base.includes('PR')) base.push('PR');
   if (game?.dcStatehood && !base.includes('DC')) base.push('DC');
@@ -1358,7 +1420,7 @@ function syncFactionTurfProgression(game, tiersOverride = null) {
   const tiers = tiersOverride || game.partyTiers || {};
   const catalog = (Array.isArray(game.factions) && game.factions.length) ? game.factions : (getFactionsCatalog() || []);
   const seedBase = game.seed || 2028;
-  const allStates = getAllActiveStateCodesForTurf(game);
+  const allStates = getActiveStateCodes(game);
 
   const promoteOneModerateToClose = (st, key) => {
     const candidates = st.moderate.filter((code) => !st.close.includes(code));
@@ -9962,6 +10024,7 @@ function createGame(options = {}) {
   syncAllPartyLegitimacy(game);
   game = backfillAllPoliticianFactions(game);
   game = initializeSeatAndControlHistory(game);
+  game.government = normalizeGovernment(game);
   return game;
 }
 
@@ -24828,6 +24891,7 @@ function applyCycleSeatWinRewards(game) {
 
 function startNextCycle(game) {
   let next = enforceGameTrustCaps(startNextCycleInternal(game));
+  if (next.year > game.year) next.government = normalizeGovernment(next, game.government, 1);
   // [v0.18.5 PLAYTEST-FIXES] Generate deterministic tier-based auto-candidates at start of each new cycle
   const _v185Next = getV0185Fixes();
   if (next && next.phase === 'organizing' && Number(next.autoCandidatesGeneratedYear || 0) !== Number(next.year || 2028) && _v185Next?.generateCycleAutoCandidates) {
@@ -34061,6 +34125,10 @@ function normalizeGame(parsed) {
   ready = backfillAllPoliticianFactions(ready);
   ready = initializeSeatAndControlHistory(ready);
   migrateV127Save(ready);
+  ready.government = normalizeGovernment(ready, parsed.government);
+  if (ready.phase === 'off-cycle-interlude' && typeof ready.lastNote === 'string') {
+    ready.lastNote = ready.lastNote.replace(/off-cycle interlude/gi, 'Governing Phase');
+  }
 
   return ready;
 }
@@ -34499,6 +34567,9 @@ function executeRegistrationDrive(game, options = {}) {
 }
 
 window.PartyChairEngine = {
+  getConditionMeters,
+  canAffordFederalDebtChange,
+  lawsCatalog: _tryLoadCoreModule("LawsCatalog", "lawsCatalog.js") || [],
   SAVE_KEY,
   ACTIONS_PER_YEAR,
   advanceCampaignWeek,

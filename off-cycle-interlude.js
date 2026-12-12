@@ -1,5 +1,5 @@
 // ============================================================================
-// Coalition Builder: Party Chair — Off-Cycle Interlude Turn System
+// Coalition Builder: Party Chair — Governing Phase Turn System
 // Target Module: off-cycle-interlude.js (window.OffCycleInterludeSystem / module.exports)
 // Integration Tag: // [OFF-CYCLE]
 // ============================================================================
@@ -599,11 +599,11 @@
   }
 
   // --------------------------------------------------------------------------
-  // Section 4.1 & 4.2: Initialize Off-Cycle Interlude
+  // Section 4.1 & 4.2: Initialize Governing Phase
   // --------------------------------------------------------------------------
 
   function initializeOffCycleInterlude(game, oddYear = null) {
-    // [PERF-STRESS-FIX] B3-02: do not enter off-cycle interlude if party has already collapsed
+    // [PERF-STRESS-FIX] B3-02: do not enter the Governing Phase if party has already collapsed
     if (!game || typeof game !== 'object' || game.gameOver) return game;
     const fromYear = Number(game.year || 2028);
     const resolvedOddYear = (oddYear != null && Number.isFinite(Number(oddYear)) && Number(oddYear) > 0) ? Number(oddYear) : (fromYear + 1);
@@ -652,7 +652,7 @@
       activeAutopsyModal: false,
       ...(baseWithRewards.redistrictingWarRoom ? { redistrictingWarRoom: { ...baseWithRewards.redistrictingWarRoom, active: false } } : {}),
       offCycle,
-      lastNote: `${resolvedOddYear} Off-Cycle Interlude begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
+      lastNote: `${resolvedOddYear} Governing Phase begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
     };
   }
 
@@ -692,7 +692,7 @@
   function checkActionBudgetAndPosture(game, track, cashCost) {
     const oc = game?.offCycle;
     if (!oc || !oc.active || oc.resolved) {
-      return { ok: false, reason: 'Off-Cycle Interlude is not active or is already resolved.' };
+      return { ok: false, reason: 'Governing Phase is not active or is already resolved.' };
     }
     if ((oc.actionsRemaining || 0) < 1) {
       return { ok: false, reason: 'No off-cycle actions remaining.' };
@@ -1903,7 +1903,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // Section 2 & 4.2: Complete Interlude & Hand Off Cleanly to year + 2
+  // Section 2 & 4.2: Complete Governing Phase & Hand Off Cleanly to year + 2
   // --------------------------------------------------------------------------
 
   function applyBellwetherBonusToCycleState(game) {
@@ -2148,6 +2148,7 @@
   // --------------------------------------------------------------------------
 
   const _uiState = {
+    tab: 'actions',
     oddYear: null,
     selectedRaceId: null,
     chapterStateId: null,
@@ -2413,6 +2414,7 @@
     const races = oc.races || [];
     if (_uiState.oddYear !== oc.oddYear) {
       _uiState.oddYear = oc.oddYear;
+      _uiState.tab = 'actions';
       _uiState.selectedRaceId = null;
       _uiState.chapterStateId = null;
       _uiState.scoutStateId = null;
@@ -2473,7 +2475,7 @@
         <div class="top-status">
           <span style="--party:${safeHtml(playerMeta.color)}" class="status-party">${safeHtml(playerMeta.name)}</span>
           <span class="status-divider"></span>
-          <span>${safeHtml(oc.oddYear)} OFF-CYCLE INTERLUDE</span>
+          <span>${safeHtml(oc.oddYear)} GOVERNING PHASE</span>
           <span class="status-divider"></span>
           <span>TREASURY $${treasury.toFixed(1)}M</span>
           <span class="status-divider"></span>
@@ -2488,7 +2490,7 @@
         <div class="oc-header-main">
           <div>
             <div class="eyebrow">${safeHtml(oc.fromYear)} → ${safeHtml(oc.nextFederalYear)} Inter-Cycle Bridge · Tier ${tier}</div>
-            <h1>${safeHtml(oc.oddYear)} Off-Cycle Interlude · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Actions Remaining`}</h1>
+            <h1>${safeHtml(oc.oddYear)} Governing Phase · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Actions Remaining`}</h1>
             <div class="oc-header-badges">
               <span class="oc-stat-badge">Treasury: <b>$${treasury.toFixed(1)}M</b></span>
               <span class="oc-stat-badge">Political Power: <b>${currentPp.toLocaleString('en-US')} / 9,999 PP</b></span>
@@ -2507,8 +2509,20 @@
       </section>
     `;
 
+    const governing = _uiState.tab === 'governing';
+    const tabs = `
+      <nav class="panel section-panel" aria-label="Governing Phase">
+        <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Off-Cycle Actions</button>
+        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing</button>
+      </nav>`;
+    if (governing) {
+      return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
+        <section class="panel section-panel"><h2>Governing</h2>
+          <p>Legislation is coming in a future update. Return to Off-Cycle Actions to continue.</p>
+        </section></main>`;
+    }
     if (oc.resolved) {
-      return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${renderDecisionDesk(working)}</main>`;
+      return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}${renderDecisionDesk(working)}</main>`;
     }
 
     const postureCardsHtml = ['party_building', 'special_blitz', 'balanced'].map((pid) => {
@@ -2887,7 +2901,7 @@
     return `
       ${topbarHtml}
       <main class="screen oc-screen">
-        ${headerHtml}
+        ${headerHtml}${tabs}
         ${pendingDemandHtml}
         <div class="oc-workspace">
           <div class="oc-races-col">
@@ -3014,6 +3028,14 @@
 
     document.addEventListener('click', (e) => {
       if (!_uiBridge.game || _uiBridge.game.phase !== 'off-cycle-interlude') return;
+
+      const tab = e.target?.closest?.('[data-oc-tab]');
+      if (tab) {
+        syncUiStateFromDom();
+        _uiState.tab = tab.getAttribute('data-oc-tab');
+        _uiBridge.ctx?.render?.();
+        return;
+      }
 
       const postureBtn = e.target?.closest?.('[data-oc-posture]');
       if (postureBtn) {
