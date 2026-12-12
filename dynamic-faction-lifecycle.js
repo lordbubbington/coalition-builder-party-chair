@@ -1747,6 +1747,13 @@
     }
 
     game.factions = survivors;
+    return finalizeDissolutions(game, dissolutions);
+  }
+
+  // Also used when a policy has already distributed the departing voters by state.
+  function finalizeDissolutions(game, dissolutions) {
+    const survivors = game.factions;
+    const dissolvedIds = new Set(dissolutions.map(d => d.factionId));
     // [QA-BATCH2-FIX] B2-03: Record dissolvedFactions, strip state faction keys conservatively, clear leadership refs, and log
     if (!Array.isArray(game.dissolvedFactions)) game.dissolvedFactions = [];
     const curYr = Number(game.year || 2028);
@@ -2012,6 +2019,7 @@
     applyVanguardOvertonPull,
     evaluateFactionMergers,
     evaluateCycleDissolutions,
+    finalizeDissolutions,
     applyTemperamentEffects,
     runDynamicFactionCycle,
   };

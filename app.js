@@ -9370,6 +9370,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
             const totalPop = regVoters + nonVoters + minors + nonCitizens;
             const annualInflow = Math.round((minors + nonCitizens) * Number(game?.nonVotingPolicyConfig?.annualNonVoterConversionRate ?? 0.10));
             const isDepleted = nonVoters <= 0;
+            const policy = game.government?.policy?.[activeState.id];
             return `
           <div class="v125-state-demographics-card" style="margin:14px 0;padding:12px 16px;background:rgba(15,23,42,0.55);border:1px solid ${isDepleted ? 'rgba(248,113,113,0.45)' : 'rgba(134,239,172,0.28)'};border-radius:8px">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
@@ -9394,6 +9395,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
                 <b style="font-size:15px;color:#fcd34d">${nonCitizens.toLocaleString()}</b>
               </div>
             </div>
+            ${policy && (policy.birthRate || policy.turnout) ? `<small>Law effects · Annual growth in minors ${(policy.birthRate * 100).toFixed(1)}% · Turnout ${Number(policy.turnout).toFixed(1)} points</small>` : ''}
             ${isDepleted ? '<div style="margin-top:8px;font-size:12px;color:#f87171">⚠ Recruitable Non-Voters pool is depleted — brand-new voter creation is capped at 0 in this state until the next annual replenishment.</div>' : ''}
           </div>`;
           })()}

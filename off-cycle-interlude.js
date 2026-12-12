@@ -1981,6 +1981,9 @@
   // --------------------------------------------------------------------------
 
   function handleAction(game, actionId, payload = {}) {
+    if (actionId === 'oc-crisis-response') {
+      return getEngine().respondToGoverningCrisis(game, payload.crisis, payload.response);
+    }
     // [v0.19.6] Accept or Decline a courted politician's leadership role demand
     if (actionId === 'oc-court-demand-decline') {
       const demand = game?.offCycle?.pendingCourtDemand;
@@ -2395,6 +2398,11 @@
     `;
   }
 
+  function formatMeterChanges(changes) {
+    return safeHtml(Object.entries(changes).map(([key, n]) =>
+      key.replace(/[A-Z]/g, c => ' ' + c.toLowerCase()) + ' ' + (n > 0 ? '+' : '') + n).join(' · '));
+  }
+
   function renderScreen(game) {
     let working = game;
     if (!working) return '<main class="screen"><section class="panel section-panel"><h2>No active game state.</h2></section></main>';
@@ -2510,15 +2518,22 @@
     `;
 
     const governing = _uiState.tab === 'governing';
+    const crisis = getEngine()?.getGoverningCrisis?.(working);
     const tabs = `
       <nav class="panel section-panel" aria-label="Governing Phase">
         <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Off-Cycle Actions</button>
-        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing</button>
+        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing${crisis ? ' • Crisis' : ''}</button>
       </nav>`;
     if (governing) {
       return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
         <section class="panel section-panel"><h2>Governing</h2>
-          <p>Legislation is coming in a future update. Return to Off-Cycle Actions to continue.</p>
+          ${crisis ? `<h3>${safeHtml(crisis.title)}</h3>
+            <p>Choose a response before resolving the phase. Without action, ${formatMeterChanges(crisis.unanswered)}.</p>
+            ${crisis.responses.map(r => {
+            return `<p><button class="button" type="button" data-oc-action="oc-crisis-response"
+              data-crisis="${safeHtml(crisis.id)}" data-response="${safeHtml(r.id)}">${safeHtml(r.label)} (${safeHtml(r.ideology)})</button>
+              <small>${formatMeterChanges(r.conditions)}</small></p>`;
+          }).join('')}` : '<p>Legislation is coming in a future update. Return to Off-Cycle Actions to continue.</p>'}
         </section></main>`;
     }
     if (oc.resolved) {
@@ -3053,7 +3068,10 @@
         const payload = {
           raceId: actionBtn.getAttribute('data-race-id') || _uiState.selectedRaceId,
         };
-        if (actId === 'oc-chapter-drive') {
+        if (actId === 'oc-crisis-response') {
+          payload.crisis = actionBtn.getAttribute('data-crisis');
+          payload.response = actionBtn.getAttribute('data-response');
+        } else if (actId === 'oc-chapter-drive') {
           payload.stateId = _uiState.chapterStateId;
         } else if (actId === 'oc-media-buildout') {
           payload.channel = _uiState.mediaChannel;

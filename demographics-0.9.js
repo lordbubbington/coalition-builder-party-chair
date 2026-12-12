@@ -371,7 +371,8 @@
    * - Gen Z: High youth climate & tech progressive/libertarian salience.
    * - Gen Alpha: Enters electorate starting at 2030, swelling independent, technocratic, and minor-party factions.
    */
-  function applyGenerationalTurnover(voterModel, year = 2028) {
+  function applyGenerationalTurnover(voterModel, year = 2028, dissolvedFactions = []) {
+    const retired = new Set((dissolvedFactions || []).filter(f => f.reason === 'policy_cooling').map(f => f.id));
     if (!voterModel || !Array.isArray(voterModel.states)) return voterModel;
 
     const cohorts = getGenerationalCohortsCatalog();
@@ -402,8 +403,9 @@
           ? (cohorts.gen_alpha?.coreFactions || ['swg_technocrats', 'swg_girlypops', 'swg_podcast_bros', 'lib_ancaps', 'grn_yimby', 'dem_bernie_bros'])
           : (cohorts.gen_z?.coreFactions || ['dem_capital_l_left', 'dem_abundance', 'swg_technocrats', 'swg_podcast_bros', 'lib_true_libertarians']);
 
-        const gainPerYouthFaction = Math.round(turnoverVoters / youthFactions.length);
-        youthFactions.forEach((fid) => {
+        const activeYouth = youthFactions.filter(fid => !retired.has(fid));
+        const gainPerYouthFaction = Math.round(turnoverVoters / Math.max(1, activeYouth.length));
+        activeYouth.forEach((fid) => {
           st.factions[fid] = (st.factions[fid] || 0) + gainPerYouthFaction;
         });
       }

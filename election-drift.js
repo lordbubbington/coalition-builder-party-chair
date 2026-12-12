@@ -511,10 +511,11 @@
     const gamma = 0.0000001; // Campaign spend weight
 
     // Swing voter ideal stance (center / pragmatic baseline)
+    const swing = game?.government?.opinion?.[stateId]?.swing;
     const swingIdealStance = {
-      economic: 5.0,
-      social: 5.0,
-      governance: 5.0,
+      economic: 5 + (swing?.economic || 0),
+      social: 5 + (swing?.social || 0),
+      governance: 5 + (swing?.governance || 0),
     };
 
     // Calculate utility for each candidate

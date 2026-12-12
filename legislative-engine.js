@@ -178,6 +178,10 @@
         return { action: 'symbolic', tier, positions, passed: false, cost: stateId ? 1 : 5, chambers: [] };
       }
       const incoming = action === 'incoming' || action === 'block';
+      if (!stateId && !repeal && action !== 'block') {
+        const debt = law.tiers[tier].effects?.immediate?.conditions?.federalDebt ?? 0;
+        check(api.canAffordFederalDebtChange(game, debt), 'Federal debt limit exceeded');
+      }
       const deal = negotiate(game, access, request, cost);
       if (incoming) {
         check(sponsor && sponsor !== pid && game.parties?.[sponsor] && !deal.partners.size &&
@@ -259,7 +263,8 @@
       const happiness = { ...game.factionHappiness };
       const factions = game.factions.map(f => {
         if (!deltas[f.id]) return f;
-        happiness[f.id] = clamp((happiness[f.id] ?? f.happiness ?? 50) + deltas[f.id]);
+        const delta = deltas[f.id] > 0 ? deltas[f.id] * (1 - .5 * api.effects.getFactionFervor(game, f.id)) : deltas[f.id];
+        happiness[f.id] = clamp((happiness[f.id] ?? f.happiness ?? 50) + delta);
         return { ...f, happiness: happiness[f.id],
           ...(broken.has(f.id) ? { frictionIndex: clamp((f.frictionIndex || 0) + 45) } : {}) };
       });
@@ -323,17 +328,16 @@
             issues.add(law.id);
             gov.promises = gov.promises.filter(p => p.dueYear !== game.year || ![law.domain, law.id].includes(p.priority));
           }
-          if (law.isConstitutionalAmendment) {
-            // Admission updates several nested election and state records in place.
-            next = JSON.parse(JSON.stringify(next));
-            const congressionalVote = Object.fromEntries(result.chambers.map(c => [c.office, c.yes]));
-            api.evaluateConstitutionalAmendmentsCycle(next, game.year, { congressionalVote });
-            next.government = api.normalizeGovernment(next);
-          } else {
+          if (!law.isConstitutionalAmendment) {
             const entries = stateId ? gov.statuteBook.states[stateId] : gov.statuteBook.federal;
             if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
             if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
           }
+          if (!repeal) next = api.effects.onPassage(next, law, tier, stateId, result.chambers);
+          api.effects.refreshPolicy(next);
+          const factions = law.tiers[tier].effects?.immediate?.factions;
+          if (!repeal && factions) next = api.effects.coolFactions(next, factions, stateId);
+          next.partyApprovals = api.computeUnifiedPartyApproval(next);
         }
       }
       next.government.legislativeActivity[key] = [...issues];
