@@ -1,5 +1,5 @@
 // @ts-check
-// Tier costs and effect deltas are absolute for the selected strength.
+// Proposal PP is calculated from jurisdiction, size and strength by billProposalCost.
 // Each delayed step fires once at its cycle offset. Successive steps form a ramp.
 /**
  * @typedef {{econ: number, social: number, gov: number}} Coordinates
@@ -12,7 +12,7 @@
  * @property {Partial<Coordinates>} [ideologicalDrift]
  *
  * @typedef {object} LawTier
- * @property {number} cost Political power
+ * @property {number} [cost] Legacy display value
  * @property {{immediate: LawEffects, delayed?: Array<{afterCycles: number, effects: LawEffects}>}} effects
  * @property {string[]} directionalPreview
  *
@@ -27,6 +27,7 @@
  * @property {'federal'|'state'|'both'} scope
  * @property {'small'|'standard'|'major'|'landmark'} size
  * @property {'federal_preempts'|'state_reserved'} constitutionalDomain
+ * @property {string[]} [conflictsWith] Incompatible statute IDs across jurisdictions
  * @property {boolean} [isConstitutionalAmendment]
  * @property {boolean} [isVotingLaw]
  * @property {boolean} [filibusterExempt]
@@ -35,7 +36,16 @@
  */
 (function () {
   /** @type {Law[]} */
-  const laws = [];
+  const laws = [{
+    id: 'dc_statehood', name: 'District of Columbia Statehood Amendment',
+    domain: 'dc-statehood', scope: 'federal', size: 'landmark',
+    constitutionalDomain: 'federal_preempts', isConstitutionalAmendment: true,
+    ideologicalProfile: { econ: 4, social: 3, gov: 3 },
+    tiers: {
+      standard: { effects: { immediate: {} }, directionalPreview: ['Refer DC statehood to the states'] },
+      bold: { effects: { immediate: {} }, directionalPreview: ['Refer DC statehood to the states'] },
+    },
+  }];
   if (typeof window !== 'undefined') Object.assign(window, { LawsCatalog: laws });
   if (typeof module !== 'undefined') module.exports = laws;
 })();

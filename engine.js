@@ -1396,6 +1396,11 @@ function normalizeGovernment(game, saved = game.government, elapsedCycles = 0) {
   const book = saved?.statuteBook;
   const states = getActiveStateCodes(game);
   return {
+    filibuster: saved?.filibuster !== false,
+    promises: Array.isArray(saved?.promises)
+      ? saved.promises.filter(p => p?.factionId && p.priority && Number.isInteger(p.dueYear)) : [],
+    legislativeDeals: Array.isArray(saved?.legislativeDeals) ? [...saved.legislativeDeals] : [],
+    legislativeActivity: elapsedCycles ? {} : { ...saved?.legislativeActivity },
     conditions: {
       federal: normalizeMeters(conditions?.federal, FEDERAL_BASELINE),
       local: Object.fromEntries(states.map(id => [id, normalizeMeters(conditions?.local?.[id], CORE_BASELINE)])),
@@ -1888,7 +1893,7 @@ function countPartyChamberSeatsForStatehood(game, partyId, office) {
   if (!game) return 0;
   if (Array.isArray(game.sittingMembers) && game.sittingMembers.length > 0) {
     const count = game.sittingMembers.filter((m) => {
-      if (!m || m.office !== office) return false;
+      if (!m || m.vacant || m.office !== office) return false;
       const p = m.caucus || m.party || m.partyId;
       return p === partyId;
     }).length;
@@ -2080,19 +2085,19 @@ function checkAndTriggerPuertoRicoStatehood(game, cycleYear) {
 function isStateControlledByNonRepublicans(game, stateId) {
   const sid = String(stateId || '').toUpperCase();
   const gov = game?.governorships?.[sid];
-  if (gov === 'heritage') return false;
+  if (!gov || gov === 'heritage') return false;
   const leg = game?.stateLegislatures?.[sid];
   if (Array.isArray(leg)) {
     if (leg.some((ch) => ch === 'heritage')) return false;
   }
   const hCounts = game?.stateHouseSeatCounts?.[sid];
   if (hCounts && typeof hCounts === 'object') {
-    const hTotal = Object.values(hCounts).reduce((s, v) => s + (Number(v) || 0), 0);
+    const hTotal = hCounts.total || Object.values(hCounts).reduce((s, v) => s + (Number(v) || 0), 0);
     if (hTotal > 0 && Number(hCounts.heritage || 0) > hTotal / 2) return false;
   }
   const sCounts = game?.stateSenateSeatCounts?.[sid];
   if (sCounts && typeof sCounts === 'object') {
-    const sTotal = Object.values(sCounts).reduce((s, v) => s + (Number(v) || 0), 0);
+    const sTotal = sCounts.total || Object.values(sCounts).reduce((s, v) => s + (Number(v) || 0), 0);
     if (sTotal > 0 && Number(sCounts.heritage || 0) > sTotal / 2) return false;
   }
   return true;
@@ -2159,27 +2164,27 @@ function admitDcAsState(game, cycleYear) {
   }
   if (game.stateChapters && game.stateChapters.DC === undefined) game.stateChapters.DC = 0;
 
-  const msg = `D.C. Statehood Amendment Ratified (${year})! 38 states have ratified the amendment. Washington, D.C. is now a U.S. state, shedding its 23rd Amendment special EVs and seating 2 Democratic Senators (Classes 2 & 3), 1 Democratic U.S. Representative (eligible for reapportionment), a Democratic Governor, and a 71-seat House / 35-seat Senate Legislature.`;
+  const msg = `D.C. Statehood Amendment Ratified (${year})! ${game.constitutionalAmendments.amendments.dc_statehood.requiredStates} states have ratified the amendment. Washington, D.C. is now a U.S. state, shedding its 23rd Amendment special EVs and seating 2 Democratic Senators (Classes 2 & 3), 1 Democratic U.S. Representative (eligible for reapportionment), a Democratic Governor, and a 71-seat House / 35-seat Senate Legislature.`;
   game.pendingMilestonePopups = Array.isArray(game.pendingMilestonePopups) ? [...game.pendingMilestonePopups] : [];
   game.pendingMilestonePopups.push({ id: `dc-statehood-${year}`, title: 'D.C. Statehood Ratified!', body: msg, year });
   game.lastNote = `${game.lastNote || ''} [${msg}]`.trim();
   return game;
 }
 
-function evaluateConstitutionalAmendmentsCycle(game, cycleYear) {
+function evaluateConstitutionalAmendmentsCycle(game, cycleYear, { congressionalVote, allowProposal = true } = {}) {
   if (!game) return game;
   const year = Number(cycleYear || game.year || 2028);
   const sys = ensureConstitutionalAmendments(game);
   const dcSpec = CONSTITUTIONAL_AMENDMENTS_CATALOG[0];
 
-  // Phase 1: Check if D.C. Statehood Amendment should be proposed (Dem >= 2/3 Senate AND >= 2/3 House)
-  if (!sys.amendments.dc_statehood && !game.dcStatehood) {
+  // Use the negotiated roll call when provided, otherwise retain the AI proposal.
+  if (allowProposal && !sys.amendments.dc_statehood && !game.dcStatehood) {
     const trCore = getTrifectaReformsCore();
     const totalSen = trCore ? trCore.getSenateTotalSeats(game) : Number(game.federalReforms?.totalSenateSeats || game.totalSenateSeats || 100);
     const totalHouse = trCore ? trCore.getHouseTotalSeats(game) : Number(game.federalReforms?.totalHouseSeats || game.totalHouseSeats || 435);
-    const demSen = countPartyChamberSeatsForStatehood(game, 'people', 'senate');
-    const demHouse = countPartyChamberSeatsForStatehood(game, 'people', 'house');
-    if (demSen >= Math.ceil((totalSen * 2) / 3) && demHouse >= Math.ceil((totalHouse * 2) / 3)) {
+    const yesSen = congressionalVote?.senate ?? countPartyChamberSeatsForStatehood(game, 'people', 'senate');
+    const yesHouse = congressionalVote?.house ?? countPartyChamberSeatsForStatehood(game, 'people', 'house');
+    if (yesSen >= Math.ceil((totalSen * 2) / 3) && yesHouse >= Math.ceil((totalHouse * 2) / 3)) {
       sys.amendments.dc_statehood = {
         id: dcSpec.id,
         name: dcSpec.name,
@@ -2188,11 +2193,11 @@ function evaluateConstitutionalAmendmentsCycle(game, cycleYear) {
         status: 'proposed',
         proposedYear: year,
         ratifiedYear: null,
-        requiredStates: dcSpec.requiredStates,
+        requiredStates: Math.ceil(getActiveStateCodes(game).length * 3 / 4),
         ratifiedStates: [],
         readOnly: true,
       };
-      const propMsg = `Constitutional Amendment Proposed (${year}): With a two-thirds supermajority in both the Senate and House, Congress has proposed the D.C. Statehood Amendment! Track state ratifications (38 required) alongside the NPVIC tracker.`;
+      const propMsg = `Constitutional Amendment Proposed (${year}): With a two-thirds supermajority in both the Senate and House, Congress has proposed the D.C. Statehood Amendment! Track state ratifications (${sys.amendments.dc_statehood.requiredStates} required) alongside the NPVIC tracker.`;
       game.pendingMilestonePopups = Array.isArray(game.pendingMilestonePopups) ? [...game.pendingMilestonePopups] : [];
       game.pendingMilestonePopups.push({ id: `dc-amendment-proposed-${year}`, title: 'D.C. Statehood Amendment Proposed', body: propMsg, year });
       game.lastNote = `${game.lastNote || ''} [${propMsg}]`.trim();
@@ -2202,9 +2207,9 @@ function evaluateConstitutionalAmendmentsCycle(game, cycleYear) {
   // Phase 2: State-by-state permanent ratification (any active state with NO Republican control of House, Senate, or Governor)
   const dcAm = sys.amendments.dc_statehood;
   if (dcAm && dcAm.status === 'proposed' && !game.dcStatehood) {
-    const ratifiedSet = new Set(Array.isArray(dcAm.ratifiedStates) ? dcAm.ratifiedStates : []);
-    const eligibleStates = (STATES || []).map((s) => s.id).filter((id) => id && id !== 'DC' && id !== 'PR');
-    if (game.prStatehood) eligibleStates.push('PR');
+    const eligibleStates = getActiveStateCodes(game);
+    dcAm.requiredStates = Math.ceil(eligibleStates.length * 3 / 4);
+    const ratifiedSet = new Set((dcAm.ratifiedStates || []).filter(id => eligibleStates.includes(id)));
     eligibleStates.forEach((sid) => {
       if (!ratifiedSet.has(sid) && isStateControlledByNonRepublicans(game, sid)) {
         ratifiedSet.add(sid);
@@ -2630,7 +2635,7 @@ function getStateTotalPopulationForLegitimacy(game, stateId) {
   return 1_000_000;
 }
 
-function computePartyLegitimacy(game, partyId = 'player') {
+function computePartyLegitimacy(game, partyId = 'player', stateId = null) {
   if (!game) {
     return { legitimacy: 0, heldOfficeCount: 0, totalPeopleRepresented: 0, breakdown: { presidency: 0, senate: 0, house: 0, governors: 0, statewideExec: 0, stateHouse: 0, stateSenate: 0 } };
   }
@@ -2656,7 +2661,7 @@ function computePartyLegitimacy(game, partyId = 'player') {
 
   // 1. Presidency
   const govParty = game.governingParty || game.lastElection?.presidentialWinner || null;
-  if (govParty === pid) {
+  if (!stateId && govParty === pid) {
     heldOfficeCount += 1;
     breakdown.presidency += totalUsPop;
   }
@@ -2668,6 +2673,7 @@ function computePartyLegitimacy(game, partyId = 'player') {
     const mParty = m.caucus || m.party;
     if (mParty !== pid && m.party !== pid) return;
     const sid = String(m.stateId || '').toUpperCase();
+    if (stateId && (sid !== stateId || m.office === 'house' || m.office === 'senate')) return;
     const sPop = statePopMap[sid] || getStateTotalPopulationForLegitimacy(game, sid);
     if (m.office === 'senate') {
       heldOfficeCount += 1;
@@ -2689,7 +2695,7 @@ function computePartyLegitimacy(game, partyId = 'player') {
 
   Object.entries(game.governorships || {}).forEach(([sid, gParty]) => {
     const uSid = String(sid || '').toUpperCase();
-    if (gParty === pid && !countedGovStates.has(uSid)) {
+    if ((!stateId || stateId === uSid) && gParty === pid && !countedGovStates.has(uSid)) {
       countedGovStates.add(uSid);
       heldOfficeCount += 1;
       breakdown.governors += (statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid));
@@ -2698,6 +2704,7 @@ function computePartyLegitimacy(game, partyId = 'player') {
 
   // 3. State House Seats
   Object.entries(game.stateHouseSeatCounts || {}).forEach(([sid, rec]) => {
+    if (stateId && stateId !== sid.toUpperCase()) return;
     if (!rec || typeof rec !== 'object') return;
     const seats = Math.max(0, Number(rec[pid] || 0));
     const total = Math.max(1, Number(rec.total || 0));
@@ -2711,6 +2718,7 @@ function computePartyLegitimacy(game, partyId = 'player') {
 
   // 4. State Senate Seats
   Object.entries(game.stateSenateSeatCounts || {}).forEach(([sid, rec]) => {
+    if (stateId && stateId !== sid.toUpperCase()) return;
     if (!rec || typeof rec !== 'object') return;
     const seats = Math.max(0, Number(rec[pid] || 0));
     const total = Math.max(1, Number(rec.total || 0));
@@ -3311,6 +3319,8 @@ function hasOfficialCandidateRunning(game, partyId, raceId) {
   const playerBase = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
   const resolved = (partyId === 'player') ? playerBase : partyId;
   const isPlayerParty = partyId === 'player' || resolved === playerBase;
+  if (isPlayerParty && game.government?.legislativeDeals?.some(d =>
+    d.type === 'dropSpoiler' && d.raceId === raceId && d.year + 2 === game.year)) return false;
   if (['people', 'heritage'].includes(resolved) || isMajorParty(game, resolved)) return true;
   if (resolved === 'green' && game?.partySystems?.currentEraId === 'era_17_ecological_collapse') return true;
   if (resolved === 'moderate' && game?.partySystems?.moderateParty?.active) return true;
@@ -24891,7 +24901,10 @@ function applyCycleSeatWinRewards(game) {
 
 function startNextCycle(game) {
   let next = enforceGameTrustCaps(startNextCycleInternal(game));
-  if (next.year > game.year) next.government = normalizeGovernment(next, game.government, 1);
+  if (next.year > game.year) {
+    next.government = normalizeGovernment(next, game.government, 1);
+    if (legislature) next = legislature.finishLegislativeCycle(game, next);
+  }
   // [v0.18.5 PLAYTEST-FIXES] Generate deterministic tier-based auto-candidates at start of each new cycle
   const _v185Next = getV0185Fixes();
   if (next && next.phase === 'organizing' && Number(next.autoCandidatesGeneratedYear || 0) !== Number(next.year || 2028) && _v185Next?.generateCycleAutoCandidates) {
@@ -26045,7 +26058,10 @@ function startNextCycleInternal(game) {
     growPrTerritoryCycle(finalCycle);
   }
   checkAndTriggerPuertoRicoStatehood(finalCycle, nextYear);
-  evaluateConstitutionalAmendmentsCycle(finalCycle, nextYear);
+  // A player-led Democratic caucus must actually win the vote. Existing proposals
+  // continue collecting ratifications regardless of who controls Congress.
+  evaluateConstitutionalAmendmentsCycle(finalCycle, nextYear,
+    { allowProposal: !legislature || getPlayerPartyId(game) !== 'people' });
   // [v1.2.6] Tier 3 Milestone Realignment Event & Tier 4/5 Per-Cycle Realignment (Economic + Social ONLY)
   evaluateTier3RealignmentMilestone(finalCycle, game.partyTiers || {}, nextPartyTiers || finalCycle.partyTiers || {}, nextYear);
   evaluateTier45PerCycleRealignment(finalCycle, nextYear);
@@ -34566,10 +34582,17 @@ function executeRegistrationDrive(game, options = {}) {
   return takeAction(game, 'voter-registration-drive', payload);
 }
 
+const lawsCatalog = _tryLoadCoreModule("LawsCatalog", "lawsCatalog.js") || [];
+const legislature = _tryLoadCoreModule("LegislativeEngine", "legislative-engine.js")?.create({
+  lawsCatalog, computePartyLegitimacy, getActivePartyIdsForIdeology, getPlayerPartyId,
+  getPoliticalPower, setPoliticalPower, normalizeGovernment, getTrifectaReformsCore,
+  evaluateConstitutionalAmendmentsCycle,
+});
 window.PartyChairEngine = {
+  ...legislature,
   getConditionMeters,
   canAffordFederalDebtChange,
-  lawsCatalog: _tryLoadCoreModule("LawsCatalog", "lawsCatalog.js") || [],
+  lawsCatalog,
   SAVE_KEY,
   ACTIONS_PER_YEAR,
   advanceCampaignWeek,
