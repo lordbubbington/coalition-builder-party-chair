@@ -220,11 +220,9 @@
         continue;
       }
       if (st.id === 'PR') {
-        if (prActive) {
-          const ev = game?.electoralVotesByState?.PR ?? game?.federalReforms?.electoralVotesByState?.PR ?? st.ev ?? 6;
-          out.push({ ...st, ...PREBAKED_INSET_STATES.PR, ev });
-          hasPr = true;
-        }
+        const ev = prActive ? (game?.electoralVotesByState?.PR ?? game?.federalReforms?.electoralVotesByState?.PR ?? st.ev ?? 6) : 0;
+        out.push({ ...st, ...PREBAKED_INSET_STATES.PR, ev, isTerritory: !prActive });
+        hasPr = true;
         continue;
       }
       out.push(st);
@@ -234,9 +232,9 @@
       const ev = game?.electoralVotesByState?.DC ?? game?.federalReforms?.electoralVotesByState?.DC ?? 3;
       out.push({ ...PREBAKED_INSET_STATES.DC, ev });
     }
-    if (prActive && !hasPr) {
-      const ev = game?.electoralVotesByState?.PR ?? game?.federalReforms?.electoralVotesByState?.PR ?? 6;
-      out.push({ ...PREBAKED_INSET_STATES.PR, ev });
+    if (!hasPr) {
+      const ev = prActive ? (game?.electoralVotesByState?.PR ?? game?.federalReforms?.electoralVotesByState?.PR ?? 6) : 0;
+      out.push({ ...PREBAKED_INSET_STATES.PR, ev, isTerritory: !prActive });
     }
 
     return out;
@@ -254,10 +252,11 @@
         `<rect x="${f.x}" y="${f.y}" width="${f.width}" height="${f.height}" rx="${f.rx}" fill="rgba(15,23,42,0.28)" stroke="rgba(148,163,184,0.38)" stroke-width="1" stroke-dasharray="3,2" pointer-events="none" data-inset-frame="DC" />`
       );
     }
-    if (isPrStatehoodActive(game)) {
+    {
+      const prActive = isPrStatehoodActive(game);
       const f = INSET_TRANSFORMS.PR.frame;
       parts.push(
-        `<rect x="${f.x}" y="${f.y}" width="${f.width}" height="${f.height}" rx="${f.rx}" fill="rgba(15,23,42,0.28)" stroke="rgba(148,163,184,0.38)" stroke-width="1" stroke-dasharray="3,2" pointer-events="none" data-inset-frame="PR" />`
+        `<rect x="${f.x}" y="${f.y}" width="${f.width}" height="${f.height}" rx="${f.rx}" fill="${prActive ? 'rgba(15,23,42,0.28)' : 'rgba(51,65,85,0.22)'}" stroke="${prActive ? 'rgba(148,163,184,0.38)' : 'rgba(100,116,139,0.45)'}" stroke-width="1" stroke-dasharray="3,2" pointer-events="none" data-inset-frame="PR" data-territory="${!prActive}" />`
       );
     }
     return parts.join('');

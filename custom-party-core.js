@@ -11,7 +11,6 @@
     'lib_ancaps',
     'con_christian_dominionists',
     'soc_socialists',
-    'soc_communists',
     'unaff_the_klan',
     'unaff_groypers',
   ]);

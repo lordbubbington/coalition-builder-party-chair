@@ -6754,7 +6754,7 @@ function resolvePoliticianFactionId(member, liveFactions = null) {
     'Ajamu Baraka': 'grn_eco_socialist_vanguard',
     'Randall Terry': 'con_christian_dominionists',
     'Scott Bradley': 'con_christian_dominionists',
-    'Claudia De la Cruz': 'soc_communists',
+    'Claudia De la Cruz': 'soc_socialists',
     'Gloria La Riva': 'soc_socialists',
   };
 
@@ -6791,7 +6791,7 @@ function resolvePoliticianFactionId(member, liveFactions = null) {
     return 'con_christian_dominionists';
   }
   if (party === 'socialist') {
-    return (h % 2 === 0) ? 'soc_socialists' : 'soc_communists';
+    return 'soc_socialists';
   }
 
   // Check live/custom/emergent factions matching party before Democratic default
@@ -10854,8 +10854,9 @@ function calculateDistrictPopulation(statePopulation, districtCount) {
   return Math.round(Number(statePopulation) / n);
 }
 
-function apportionHuntingtonHill(populations, totalSeats = 435) {
-  const stateIds = Object.keys(populations).filter((id) => id !== 'DC');
+function apportionHuntingtonHill(populations, totalSeats = 435, options = {}) {
+  const includeDc = Boolean(options && options.includeDc);
+  const stateIds = Object.keys(populations).filter((id) => includeDc || id !== 'DC');
   const seats = {};
   stateIds.forEach((id) => { seats[id] = 1; });
   let allocated = stateIds.length;

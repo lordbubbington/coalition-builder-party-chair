@@ -3110,7 +3110,7 @@
     const wing = String(candidate.wing || '').toLowerCase();
     const extremistFacTokens = [
       'capital_l', 'bernie_bros', 'gop_maga', 'blood_and_soil', 'paleocon',
-      'dominionist', 'eco_socialist', 'soc_socialists', 'soc_communists',
+      'dominionist', 'eco_socialist', 'soc_socialists',
       'ancaps', 'groyper', 'klan', 'progressive-activists', 'nationalist-populists',
     ];
     if (extremistFacTokens.some((tok) => fac.includes(tok))) return true;

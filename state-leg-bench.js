@@ -189,7 +189,7 @@
     liberty: ['lib_true_libertarians', 'lib_ancaps', 'lib_classical_liberals'],
     green: ['grn_eco_socialist_vanguard', 'grn_yimby'],
     constitution: ['con_christian_dominionists'],
-    socialist: ['soc_socialists', 'soc_communists'],
+    socialist: ['soc_socialists'],
     other: ['swg_true_centrists', 'swg_grillers', 'swg_technocrats', 'dem_blue_dog', 'gop_western_mavericks'],
   };
 

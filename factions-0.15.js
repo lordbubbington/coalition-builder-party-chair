@@ -1491,7 +1491,7 @@
     "type": "ideological",
     // [v0.18.7 QA-FIX] BUG-01: Lead founding wing + aligned initial happiness/axes
     "status": "leading",
-    "targetVoters": 144800,
+    "targetVoters": 241200,
     "sliders": {
       "social": 2,
       "economic": 1.2,
@@ -1523,47 +1523,6 @@
         "MI",
         "PA",
         "VT",
-        "WA"
-      ]
-    }
-  },
-  {
-    "id": "soc_communists",
-    "name": "Communists",
-    "partyId": "socialist",
-    "type": "ideological",
-    "status": "fringe",
-    "targetVoters": 96400,
-    // [v0.18.7 QA-FIX] BUG-01: Align sliders so Turn 1 Euclidean platform distance <= 2.2
-    "sliders": {
-      "social": 2,
-      "economic": 1,
-      "governance": 5.5
-    },
-    "keyIssues": [
-      "Expropriation of Corporate Monopolies",
-      "Centralized Economic Planning"
-    ],
-    "redLineIssues": [
-      "fossil-fuel-expansion",
-      "climate-deregulation"
-    ],
-    "flavor": "These are communists, who want total state control over the economy.",
-    "isExtremist": true,
-    "startingHappiness": 46,
-    "cohesion": 0.95,
-    "growthProfile": {
-      "archetype": "labor_stronghold",
-      "archetypeCluster": [
-        "labor",
-        "revolutionary"
-      ],
-      "demographicAppeal": 1.45,
-      "regionalRelevance": [
-        "CA",
-        "NY",
-        "IL",
-        "PA",
         "WA"
       ]
     }
@@ -1647,6 +1606,208 @@
         "KY"
       ]
     }
+  },
+  {
+    "id": "pr_liberal_statehooders",
+    "name": "Liberal Statehooders",
+    "partyId": "heritage",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "PNP",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 258800,
+    "sliders": {
+      "social": 3.2,
+      "economic": 3.4,
+      "governance": 2.8
+    },
+    "keyIssues": [
+      "Puerto Rico Statehood Parity",
+      "Medicaid & SNAP Full Funding"
+    ],
+    "redLineIssues": [
+      "medicaid-block-grants",
+      "civil-rights-rollback"
+    ],
+    "flavor": "Pro-civil-rights, pro-Medicaid/SNAP parity, pro-public-investment statehooders from Puerto Rico's PNP coalition.",
+    "startingHappiness": 8,
+    "startingConfidence": 20,
+    "startingFriction": 100,
+    "cohesion": 0.72,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["statehood", "liberal"],
+      "demographicAppeal": 1.1,
+      "regionalRelevance": ["PR"]
+    }
+  },
+  {
+    "id": "pr_conservative_statehooders",
+    "name": "Conservative Statehooders",
+    "partyId": "heritage",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "PNP",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 239000,
+    "sliders": {
+      "social": 8.2,
+      "economic": 7.8,
+      "governance": 5.2
+    },
+    "keyIssues": [
+      "Puerto Rico Statehood",
+      "Pro-Business Deregulation"
+    ],
+    "redLineIssues": [
+      "wealth-tax-expansion",
+      "religious-liberty-rollback"
+    ],
+    "flavor": "Evangelical and social-conservative, pro-business deregulation statehooders from Puerto Rico's PNP coalition.",
+    "startingHappiness": 64,
+    "cohesion": 0.78,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["statehood", "conservative"],
+      "demographicAppeal": 1.1,
+      "regionalRelevance": ["PR"]
+    }
+  },
+  {
+    "id": "pr_conservative_populares",
+    "name": "Conservative Populares",
+    "partyId": "people",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "PPD",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 215000,
+    "sliders": {
+      "social": 7.6,
+      "economic": 6.2,
+      "governance": 3.0
+    },
+    "keyIssues": [
+      "Fiscally Cautious Governance",
+      "Traditional Community Values"
+    ],
+    "redLineIssues": [
+      "radical-social-mandates",
+      "federal-debt-expansion"
+    ],
+    "flavor": "Socially traditional Catholic and rural, fiscally cautious ELA institutionalists from Puerto Rico's PPD coalition.",
+    "startingHappiness": 8,
+    "startingConfidence": 20,
+    "startingFriction": 100,
+    "cohesion": 0.70,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["institutionalist", "traditional"],
+      "demographicAppeal": 1.05,
+      "regionalRelevance": ["PR"]
+    }
+  },
+  {
+    "id": "pr_progressive_soberanistas",
+    "name": "Progressive Soberanistas",
+    "partyId": "people",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "PPD",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 183200,
+    "sliders": {
+      "social": 2.8,
+      "economic": 2.8,
+      "governance": 6.2
+    },
+    "keyIssues": [
+      "Anti-PROMESA Labor Protections",
+      "Island Autonomy & Public Investment"
+    ],
+    "redLineIssues": [
+      "austerity-oversight-board",
+      "public-utility-privatization"
+    ],
+    "flavor": "Socially liberal, pro-labor, anti-PROMESA Free Association autonomists from Puerto Rico's PPD wing.",
+    "startingHappiness": 60,
+    "cohesion": 0.76,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["labor", "progressive"],
+      "demographicAppeal": 1.1,
+      "regionalRelevance": ["PR"]
+    }
+  },
+  {
+    "id": "pr_independence",
+    "name": "Puerto Rico Independence",
+    "partyId": "independent",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "PIP",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 192000,
+    "sliders": {
+      "social": 2.5,
+      "economic": 2.2,
+      "governance": 8.4
+    },
+    "keyIssues": [
+      "Puerto Rican Sovereignty",
+      "Anti-PROMESA & Anti-Privatization"
+    ],
+    "redLineIssues": [
+      "austerity-oversight-board",
+      "corporate-privatization"
+    ],
+    "flavor": "Pro-sovereignty, social-democratic, anti-colonial, anti-PROMESA and anti-privatization voters.",
+    "startingHappiness": 55,
+    "cohesion": 0.88,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["sovereignty", "social_democratic"],
+      "demographicAppeal": 1.15,
+      "regionalRelevance": ["PR"]
+    }
+  },
+  {
+    "id": "pr_anti_establishment",
+    "name": "Anti-Establishment Reformers",
+    "partyId": "independent",
+    "type": "regional",
+    "status": "minor",
+    "isPrNative": true,
+    "prBloc": "Voto Mixto",
+    "lockedUntilPrStatehood": true,
+    "targetVoters": 192000,
+    "sliders": {
+      "social": 5.5,
+      "economic": 4.8,
+      "governance": 8.6
+    },
+    "keyIssues": [
+      "Anti-Corruption Civic Reform",
+      "Anti-LUMA Utility Overhaul"
+    ],
+    "redLineIssues": [
+      "party-machine-patronage",
+      "utility-rate-hikes"
+    ],
+    "flavor": "Anti-bipartisan ticket-splitters uniting anti-corruption civic reformers and socially traditional outsiders.",
+    "startingHappiness": 52,
+    "cohesion": 0.68,
+    "growthProfile": {
+      "archetype": "regional_coalition",
+      "archetypeCluster": ["anti_establishment", "reform"],
+      "demographicAppeal": 1.1,
+      "regionalRelevance": ["PR"]
+    }
   }
 ];
 
@@ -1687,7 +1848,6 @@
   "YIMBYs": "grn_yimby",
   "Christian Dominionists & Theocrats": "con_christian_dominionists",
   "Socialists": "soc_socialists",
-  "Communists": "soc_communists",
   "Groypers": "unaff_groypers",
   "The Klan & Neo-Nazis": "unaff_the_klan",
   "Abundance": "dem_abundance"
@@ -1869,8 +2029,7 @@
     "lib_ancaps": 35042,
     "grn_eco_socialist_vanguard": 182827,
     "grn_yimby": 61529,
-    "soc_socialists": 71601,
-    "soc_communists": 47769,
+    "soc_socialists": 119370,
     "unaff_groypers": 52073,
     "dem_blue_dog": 121310,
     "gop_mormons": 0,
@@ -1909,8 +2068,7 @@
     "lib_ancaps": 8934,
     "grn_eco_socialist_vanguard": 3494,
     "grn_yimby": 3916,
-    "soc_socialists": 1157,
-    "soc_communists": 772,
+    "soc_socialists": 1929,
     "unaff_groypers": 1288,
     "gop_cubans": 0,
     "dem_abundance": 116404
@@ -1943,8 +2101,7 @@
     "lib_ancaps": 1071,
     "grn_eco_socialist_vanguard": 1680,
     "grn_yimby": 377,
-    "soc_socialists": 553,
-    "soc_communists": 369,
+    "soc_socialists": 922,
     "unaff_groypers": 619,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2089,8 +2246,7 @@
     "lib_ancaps": 701,
     "grn_eco_socialist_vanguard": 1107,
     "grn_yimby": 248,
-    "soc_socialists": 364,
-    "soc_communists": 243,
+    "soc_socialists": 607,
     "unaff_groypers": 404,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2166,8 +2322,7 @@
     "lib_ancaps": 6742,
     "grn_eco_socialist_vanguard": 10576,
     "grn_yimby": 2371,
-    "soc_socialists": 13821,
-    "soc_communists": 9215,
+    "soc_socialists": 23036,
     "unaff_groypers": 3866,
     "gop_mormons": 0,
     "gop_cubans": 0,
@@ -2383,8 +2538,7 @@
     "lib_ancaps": 1123,
     "grn_eco_socialist_vanguard": 5967,
     "grn_yimby": 402,
-    "soc_socialists": 582,
-    "soc_communists": 388,
+    "soc_socialists": 970,
     "unaff_groypers": 643,
     "dem_black_voters": 0,
     "dem_traditional_latin": 0,
@@ -2421,8 +2575,7 @@
     "lib_ancaps": 2389,
     "grn_eco_socialist_vanguard": 3761,
     "grn_yimby": 843,
-    "soc_socialists": 1237,
-    "soc_communists": 824,
+    "soc_socialists": 2061,
     "unaff_groypers": 1389,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2456,8 +2609,7 @@
     "lib_ancaps": 986,
     "grn_eco_socialist_vanguard": 5192,
     "grn_yimby": 1746,
-    "soc_socialists": 2044,
-    "soc_communists": 1363,
+    "soc_socialists": 3407,
     "unaff_groypers": 575,
     "dem_blue_dog": 13113,
     "dem_traditional_latin": 0,
@@ -2495,8 +2647,7 @@
     "lib_ancaps": 6696,
     "grn_eco_socialist_vanguard": 10497,
     "grn_yimby": 2353,
-    "soc_socialists": 3452,
-    "soc_communists": 2301,
+    "soc_socialists": 5753,
     "unaff_groypers": 3827,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2532,8 +2683,7 @@
     "lib_ancaps": 3074,
     "grn_eco_socialist_vanguard": 4843,
     "grn_yimby": 1085,
-    "soc_socialists": 1592,
-    "soc_communists": 1062,
+    "soc_socialists": 2654,
     "unaff_groypers": 1761,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2777,8 +2927,7 @@
     "lib_ancaps": 2026,
     "grn_eco_socialist_vanguard": 3187,
     "grn_yimby": 715,
-    "soc_socialists": 1048,
-    "soc_communists": 699,
+    "soc_socialists": 1747,
     "unaff_groypers": 1182,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -2853,8 +3002,7 @@
     "lib_ancaps": 10620,
     "grn_eco_socialist_vanguard": 54990,
     "grn_yimby": 18492,
-    "soc_socialists": 21835,
-    "soc_communists": 14556,
+    "soc_socialists": 36391,
     "unaff_groypers": 16130,
     "gop_mormons": 0,
     "dem_abundance": 676859
@@ -3032,8 +3180,7 @@
     "lib_ancaps": 4707,
     "grn_eco_socialist_vanguard": 24468,
     "grn_yimby": 8227,
-    "soc_socialists": 9827,
-    "soc_communists": 6552,
+    "soc_socialists": 16379,
     "unaff_groypers": 2613,
     "dem_blue_dog": 14338,
     "dem_traditional_latin": 0,
@@ -3070,8 +3217,7 @@
     "lib_ancaps": 8140,
     "grn_eco_socialist_vanguard": 12839,
     "grn_yimby": 2878,
-    "soc_socialists": 4223,
-    "soc_communists": 2815,
+    "soc_socialists": 7038,
     "unaff_groypers": 12544,
     "unaff_the_klan": 11609,
     "dem_traditional_latin": 0,
@@ -3315,8 +3461,7 @@
     "lib_ancaps": 302,
     "grn_eco_socialist_vanguard": 1585,
     "grn_yimby": 106,
-    "soc_socialists": 2256,
-    "soc_communists": 1333,
+    "soc_socialists": 3589,
     "unaff_groypers": 173,
     "dem_black_voters": 0,
     "dem_blue_dog": 2792,
@@ -3388,8 +3533,7 @@
     "lib_ancaps": 3532,
     "grn_eco_socialist_vanguard": 18239,
     "grn_yimby": 6134,
-    "soc_socialists": 7237,
-    "soc_communists": 4825,
+    "soc_socialists": 12062,
     "unaff_groypers": 2019,
     "dem_blue_dog": 22196,
     "dem_traditional_latin": 0,
@@ -3463,8 +3607,7 @@
     "lib_ancaps": 3631,
     "grn_eco_socialist_vanguard": 5678,
     "grn_yimby": 1273,
-    "soc_socialists": 1867,
-    "soc_communists": 1245,
+    "soc_socialists": 3112,
     "unaff_groypers": 2070,
     "dem_traditional_latin": 0,
     "gop_mormons": 0,
@@ -3534,8 +3677,7 @@
     "lib_ancaps": 200,
     "grn_eco_socialist_vanguard": 315,
     "grn_yimby": 353,
-    "soc_socialists": 104,
-    "soc_communists": 69,
+    "soc_socialists": 173,
     "unaff_groypers": 117,
     "dem_blue_dog": 3169,
     "dem_traditional_latin": 0,
@@ -3609,10 +3751,9 @@
   "gop_mormons": 2462700,
   "gop_cubans": 823200,
   "grn_yimby": 114100,
-  "soc_socialists": 144800,
+  "soc_socialists": 241200,
   "dem_abundance": 6643149,
-  "swg_working_class_latinos": 4002500,
-  "soc_communists": 96400
+  "swg_working_class_latinos": 4002500
 };
 
   const PartyChairData = (typeof window !== 'undefined' ? (window.PartyChairData = window.PartyChairData || {}) : (global.PartyChairData = global.PartyChairData || {}));

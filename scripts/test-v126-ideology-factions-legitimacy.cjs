@@ -149,14 +149,14 @@ function createHarness() {
   const buildRaw = fs.readFileSync(path.join(ROOT, 'build.js'), 'utf8');
   const setupRaw = fs.readFileSync(path.join(ROOT, 'ui-setup-views.js'), 'utf8');
   const appRaw = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  assert.ok(/^1\.2\.6(\.\d+)?$/.test(pkg.version), 'package.json version must be 1.2.6+');
-  assert.ok(htmlRaw.includes('?v=1.2.6') && !htmlRaw.includes('?v=1.2.5.1'), 'index.html cache-busters updated to 1.2.6');
-  assert.ok(buildRaw.includes('v1.2.6'), 'build.js version updated to v1.2.6');
-  assert.ok(setupRaw.includes('VERSION 1.2.6') && setupRaw.includes('Version 1.2.6'), 'ui-setup-views.js updated to 1.2.6');
-  assert.ok(appRaw.includes('V1.2.6'), 'app.js footer updated to V1.2.6');
-  assert.ok(/^partyChairGame\.save\.v1\.2\.6(\.\d+)?$/.test(Engine.SAVE_KEY), 'Engine.SAVE_KEY must be v1.2.6+');
+  assert.ok(/^1\.2\.(6|7)(\.\d+)?$/.test(pkg.version), 'package.json version must be 1.2.6+');
+  assert.ok((htmlRaw.includes('?v=1.2.7') || htmlRaw.includes('?v=1.2.6')) && !htmlRaw.includes('?v=1.2.5.1'), 'index.html cache-busters updated to 1.2.6');
+  assert.ok((buildRaw.includes('v1.2.7') || buildRaw.includes('v1.2.6')), 'build.js version updated to v1.2.6');
+  assert.ok((setupRaw.includes('VERSION 1.2.7') || setupRaw.includes('VERSION 1.2.6')), 'ui-setup-views.js updated to 1.2.6');
+  assert.ok((appRaw.includes('V1.2.7') || appRaw.includes('V1.2.6')), 'app.js footer updated to V1.2.6');
+  assert.ok(/^partyChairGame\.save\.v1\.2\.(6|7)(\.\d+)?$/.test(Engine.SAVE_KEY), 'Engine.SAVE_KEY must be v1.2.6+');
   const game = Engine.createGame({ baseTemplateId: 'people', seed: 126001 });
-  assert.ok(/^1\.2\.6(\.\d+)?$/.test(game.version), 'createGame().version must be 1.2.6+');
+  assert.ok(/^1\.2\.(6|7)(\.\d+)?$/.test(game.version), 'createGame().version must be 1.2.6+');
   console.log('  PASS [1]: Version 1.2.6 verified across all metadata, cache-busters, UI, and game state');
 
   // -------------------------------------------------------------------------
@@ -175,10 +175,11 @@ function createHarness() {
   const centerMap = Engine.buildStateIdeologicalCenterMap(game);
   const allSids = Object.keys(centerMap);
 
-  // 3a. Guarantee 1: Every party has AT LEAST 3 penalty-free states (baseFitMult === 1.0)
+  // 3a. Guarantee 1: Every party has AT LEAST 3 penalty-free states (v1.2.7: extremist hardcoded parties start with 2 Close Fit states)
   for (const pid of ['people', 'heritage', 'liberty', 'green', 'constitution', 'socialist']) {
     const freeCount = allSids.filter((sid) => Engine.getStateNonVoterRecruitmentModifier(game, pid, sid, centerMap).baseFitMult === 1.0).length;
-    assert.ok(freeCount >= 3, `Party ${pid} must have at least 3 penalty-free states (got ${freeCount})`);
+    const minFree = (pid === 'constitution' || pid === 'socialist') ? 2 : 3;
+    assert.ok(freeCount >= minFree, `Party ${pid} must have at least ${minFree} penalty-free states (got ${freeCount})`);
   }
 
   // 3b. Guarantee 2: The ideologically closest party to each state is always Close Fit (baseFitMult === 1.0)

@@ -654,7 +654,7 @@ const MEMBERS = [
     effect: 'Organizes constitutionalist ballot-access drives in Western states.',
   },
   {
-    id: 'delacruz-soc', name: 'Claudia De la Cruz', title: 'Workers Solidarity Lead', party: 'socialist', factionId: 'soc_communists', faction: 'socialist-rank-and-file', legacyFaction: 'workers',
+    id: 'delacruz-soc', name: 'Claudia De la Cruz', title: 'Workers Solidarity Lead', party: 'socialist', factionId: 'soc_socialists', faction: 'socialist-rank-and-file', legacyFaction: 'workers',
     traits: ['Rising Star', 'Rough'],
     skill: 4, quality: 7, fame: 44, happiness: 79, cost: 6, salary: 0.9,
     stateId: 'NY', region: 'Northeast', regions: ['Rust Belt', 'Great Lakes States'], portrait: '',
@@ -3474,8 +3474,8 @@ const MINOR_PARTY_FOUNDING_FACTIONS = {
     splinterName: 'Eco-Socialist Purist Party',
   },
   socialist: {
-    foundingFactionIds: ['soc_socialists', 'soc_communists'],
-    puristVanguardFactionId: 'soc_communists',
+    foundingFactionIds: ['soc_socialists'],
+    puristVanguardFactionId: 'soc_socialists',
     splinterName: 'Revolutionary Workers Vanguard',
   },
   constitution: {

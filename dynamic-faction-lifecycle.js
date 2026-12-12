@@ -187,6 +187,8 @@
 
   function isProtectedIdentityBloc(faction) {
     if (!faction || typeof faction !== 'object') return false;
+    // [v1.2.7] Locked/inactive territory factions (e.g. PR before statehood) must not grow, merge, absorb, or dissolve
+    if (faction.locked || faction.inactive || faction.hidden) return true;
     const idMod = getIdentityModule();
     if (idMod && typeof idMod.isProtectedIdentityBloc === 'function') {
       if (idMod.isProtectedIdentityBloc(faction)) return true;
@@ -1452,7 +1454,7 @@
 
       const nudgedFactionIds = [];
       for (const neighbor of game.factions) {
-        if (!neighbor || neighbor.id === vanguard.id) continue;
+        if (!neighbor || neighbor.id === vanguard.id || neighbor.locked || neighbor.inactive || neighbor.hidden) continue;
         if (neighbor.partyId !== vanguard.partyId) continue;
         if (isProtectedIdentityBloc(neighbor)) continue;
 
@@ -1638,7 +1640,7 @@
 
     const remainingCountByParty = {};
     for (const f of game.factions) {
-      if (!f || !f.partyId || isUnaffiliatedOrIndependentFaction(f)) continue;
+      if (!f || !f.partyId || f.locked || f.inactive || f.hidden || isUnaffiliatedOrIndependentFaction(f)) continue;
       remainingCountByParty[f.partyId] = (remainingCountByParty[f.partyId] || 0) + 1;
     }
 

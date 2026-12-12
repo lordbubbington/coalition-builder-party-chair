@@ -1953,7 +1953,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.6</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.7</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1981,7 +1981,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.2.6 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.2.7 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -3777,8 +3777,13 @@ function step4WorkMarkup() {
           const regProjectedVoters = regNonVotersDepleted
             ? 0
             : Math.min(regEffYield, regNvRec ? regNonVotersAvail : regEffYield, Math.max(0, regStateCap - regUsedInState));
+          const regTurfBadge = regMod ? `<span>Turf Rating: <b>${safe(regMod.effectiveFitLabel || 'Moderate Turf')}</b> (${Math.round((regMod.baseFitMult || 0) * 100)}%)</span>` : '';
+          const regBorderBadge = (regMod && regMod.borderSeatCount > 0)
+            ? ` · <span style="color:#86efac">+${regMod.borderSeatPct}% Bordering State Leg (${regMod.borderSeatCount} seats)</span>`
+            : '';
           const regFitHtml = `<div class="v126-recruit-fit-box" style="font-size:11.5px;margin:4px 0 8px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.35);line-height:1.45">
             <div style="color:#e2e8f0">Projected Recruitment: <b>+${regProjectedVoters.toLocaleString()} voters</b></div>
+            ${regTurfBadge ? `<div style="color:#cbd5e1;margin-top:2px">${regTurfBadge}${regBorderBadge}</div>` : ''}
           </div>`;
           return `
         <div class="action-card v164-registration-card">
@@ -5689,6 +5694,52 @@ function renderElectoralSystemsMap(targetGame) {
             }).join('')}
           </div>
         </div>
+        ${(() => {
+          const amSys = g?.constitutionalAmendments?.amendments || {};
+          const dcAm = amSys.dc_statehood || null;
+          const allTrackedStates = (STATES || []).filter((s) => s.id !== 'DC' && (s.id !== 'PR' || Boolean(g?.prStatehood)));
+          const ratifiedSet = new Set(Array.isArray(dcAm?.ratifiedStates) ? dcAm.ratifiedStates : []);
+          const reqStates = Number(dcAm?.requiredStates || 38);
+          const ratCount = ratifiedSet.size;
+          const statusLabel = !dcAm
+            ? 'NOT YET PROPOSED (REQUIRES DEM 2/3 SENATE &amp; 2/3 HOUSE)'
+            : dcAm.status === 'ratified'
+              ? `✓ RATIFIED (${dcAm.ratifiedYear || ''}) — D.C. STATEHOOD ENACTED`
+              : `PROPOSED (${dcAm.proposedYear || ''}) · ${Math.max(0, reqStates - ratCount)} STATES NEEDED`;
+          const statusCls = dcAm?.status === 'ratified' ? 'status-active' : 'status-pending';
+          return `
+        <div class="constitutional-amendments-panel" style="background:#0e1724;border:1px solid #1e293b;border-radius:8px;padding:14px;margin:0 0 16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>
+              <div class="eyebrow" style="color:var(--gold)">Constitutional Amendments Tracker (Read-Only)</div>
+              <h3 style="margin:2px 0 0;font-size:17px;color:var(--text)">D.C. Statehood Amendment</h3>
+            </div>
+            <span class="npvic-status-pill ${statusCls}">${statusLabel}</span>
+          </div>
+          <p style="font-size:12px;color:var(--text-muted);margin:6px 0 8px">
+            Phase 1: Proposed permanently if Democrats end any cycle with ≥ 2/3 of the U.S. Senate and ≥ 2/3 of the U.S. House.
+            Phase 2: Any state where Republicans do not control the State House, State Senate, or Governorship ratifies automatically each cycle (38 states required).
+          </p>
+          <div style="margin:8px 0 6px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:4px">
+              <span><b>${ratCount}</b> of ${reqStates} States Ratified</span>
+              <span>${Math.round((ratCount / Math.max(1, reqStates)) * 100)}% of Threshold</span>
+            </div>
+            <div class="npvic-progress-bar" style="height:10px;background:#1e293b;border-radius:5px;overflow:hidden;position:relative">
+              <div class="npvic-meter-fill" style="width:${Math.min(100, (ratCount / Math.max(1, reqStates)) * 100)}%;height:100%;background:${dcAm?.status === 'ratified' ? 'linear-gradient(90deg,#10b981,#059669)' : 'linear-gradient(90deg,#8b5cf6,#6366f1)'}"></div>
+            </div>
+          </div>
+          ${dcAm ? `
+            <div class="eyebrow" style="margin-top:10px">Ratifying States (${ratCount}) — Read-Only</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+              ${allTrackedStates.map((s) => {
+                const rat = ratifiedSet.has(s.id);
+                return `<span class="amendment-state-chip ${rat ? 'ratified' : 'pending'}" style="padding:4px 8px;border-radius:4px;font-size:11.5px;border:1px solid ${rat ? '#10b981' : '#334155'};background:${rat ? 'rgba(16,185,129,0.18)' : '#0f172a'};color:${rat ? '#6ee7b7' : 'var(--text-muted)'}">${s.id} ${rat ? '✓' : '·'}</span>`;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>`;
+        })()}
         <div class="table-wrap" style="max-height:420px;overflow-y:auto;margin-top:8px">
           <table class="data-table" style="width:100%;font-size:12.5px">
             <thead>
@@ -7658,6 +7709,7 @@ function nationalMapSvg(mode, options = {}) {
   const dml = window.DistrictMapLibrary || null;
   const dcStatehoodActive = Boolean(dml && dml.isDcStatehoodActive(game));
   const prStatehoodActive = Boolean(dml && dml.isPrStatehoodActive(game));
+    const prTerritorySvg = (state) => `<path style="fill:#475569;stroke:#64748b" class="map-state-shape is-territory" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="PR" tabindex="0"><title>Puerto Rico (PR) · Territory — No elections until statehood</title></path>`;
   const stateRows = (dml && typeof dml.getMapStates === 'function')
     ? dml.getMapStates(MAPS.states, game, { isPres })
     : (isPres ? MAPS.states : MAPS.states.filter((state) => state.id !== 'DC'));
@@ -7959,6 +8011,9 @@ function nationalMapSvg(mode, options = {}) {
           : svgPath(district, `map-district ${cls} ${result?.pending ? 'uncalled' : ''}`, houseTitle);
       }).join('');
       geometry += stateRows.map((state) => {
+        if (state.id === 'PR' && !prStatehoodActive) {
+          return `<path style="fill:#475569;stroke:#64748b" class="map-state-shape is-territory" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="PR" tabindex="0"><title>Puerto Rico (PR) · Territory — No federal elections until statehood</title></path>`;
+        }
         const vis = mapAdapterCtx.visByState?.[state.id];
         const outlineCls = vis?.cssClasses?.includes('mmp-double-border')
           ? 'map-state-outline mmp-double-border'
@@ -7971,6 +8026,9 @@ function nationalMapSvg(mode, options = {}) {
       if (isPresYear) {
         const priorPresSrc = game.lastElection?.presidentialResults || null;
         geometry = stateRows.map((state) => {
+          if (state.id === 'PR' && !prStatehoodActive) {
+            return `<path style="fill:#475569;stroke:#64748b" class="map-state-shape is-territory" d="${state.q.split('!').map(decodePath).join('')}" data-map-state="PR" tabindex="0"><title>Puerto Rico (PR) · Territory — No federal elections until statehood</title></path>`;
+          }
           const stateVoters = voterStates.get(state.id);
           const rawPriorP = priorPresSrc?.[state.id] ? (typeof priorPresSrc[state.id] === 'string' ? priorPresSrc[state.id] : priorPresSrc[state.id].winner) : null;
           const priorPresParty = rawPriorP || (HARRIS_2024_FC_SET.has(state.id) ? 'people' : 'heritage');
@@ -8735,7 +8793,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.2.6 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.2.7 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -11815,7 +11873,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.6</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.7</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -11899,7 +11957,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.6</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.7</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 

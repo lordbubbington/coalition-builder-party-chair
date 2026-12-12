@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.2.6.4",
-  "description": "Coalition Builder: Party Chair — Version 1.2.6.4 (State Leg Map Alignment, House Spread & Incumbent Lift, Individual Sen Happiness, Tier-Synced Custom PP, Ascension Scaling & History Pruning)",
+  "version": "1.2.7",
+  "description": "Coalition Builder: Party Chair — Version 1.2.7 (Faction Turf Ratings & Progression, Bordering State-Leg Recruiting Bonus, Communist Faction Merge, Puerto Rico & D.C. Statehood, Constitutional Amendment System)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",

@@ -312,14 +312,21 @@
   function resolveStatePopulations(gameOrPops = null) {
     const out = { ...DEFAULT_STATE_POPULATIONS };
     let sourcePops = null;
+    const includePr = Boolean(gameOrPops && typeof gameOrPops === 'object' && gameOrPops.prStatehood);
+    const includeDc = Boolean(gameOrPops && typeof gameOrPops === 'object' && gameOrPops.dcStatehood);
+
+    if (includePr) out.PR = 3184835;
+    if (includeDc) out.DC = 689545;
 
     if (gameOrPops && typeof gameOrPops === 'object') {
       if (Array.isArray(gameOrPops.voterModel?.states)) {
         sourcePops = {};
         gameOrPops.voterModel.states.forEach((st) => {
           const sid = st.stateId || st.id;
-          if (!sid || sid === 'DC') return;
-          const pop = Number(st.cvap || st.population || st.representedVoters);
+          if (!sid) return;
+          if (sid === 'DC' && !includeDc) return;
+          if (sid === 'PR' && !includePr) return;
+          const pop = Number(st.population || st.totalPop || st.cvap || st.representedVoters);
           if (Number.isFinite(pop) && pop > 0) sourcePops[sid] = pop;
         });
       } else if (gameOrPops.statePopulations && typeof gameOrPops.statePopulations === 'object') {
@@ -331,10 +338,16 @@
     }
 
     if (sourcePops) {
-      Object.keys(DEFAULT_STATE_POPULATIONS).forEach((sid) => {
+      Object.keys(out).forEach((sid) => {
         const val = Number(sourcePops[sid]);
         if (Number.isFinite(val) && val > 0) out[sid] = val;
       });
+      if (Number.isFinite(Number(sourcePops.PR)) && Number(sourcePops.PR) > 0 && (includePr || sourcePops === gameOrPops)) {
+        out.PR = Number(sourcePops.PR);
+      }
+      if (Number.isFinite(Number(sourcePops.DC)) && Number(sourcePops.DC) > 0 && (includeDc || sourcePops === gameOrPops)) {
+        out.DC = Number(sourcePops.DC);
+      }
     }
     return out;
   }
@@ -360,7 +373,7 @@
       }
     }
 
-    const stateIds = Object.keys(DEFAULT_STATE_POPULATIONS);
+    const stateIds = Object.keys(pops);
     const seatsByState = {};
     stateIds.forEach((sid) => { seatsByState[sid] = 1; });
 
@@ -395,7 +408,9 @@
   }
 
   function getStateHouseSeatCount(game, stateId) {
-    if (!stateId || stateId === 'DC') return 0;
+    if (!stateId) return 0;
+    if (stateId === 'DC' && !game?.dcStatehood) return 0;
+    if (stateId === 'PR' && !game?.prStatehood) return 0;
     const fromReform = game?.federalReforms?.apportionedHouseSeats?.[stateId];
     if (Number.isFinite(fromReform) && fromReform > 0) return fromReform;
     const fromGame = game?.apportionedHouseSeats?.[stateId];
@@ -568,9 +583,21 @@
       evByState[sid] = h + sen + bonus;
     });
 
-    // D.C. always receives at least 3 EVs (23rd Amendment minimum = least populous state)
-    const dcSenate = Number(sMap.DC || 0);
-    evByState.DC = Math.max(3, 3 + dcSenate);
+    // [v1.2.7] If D.C. achieved statehood, repeal 23rd Amendment special EVs and compute normally (House + 2 Senators + bonus)
+    if (game?.dcStatehood) {
+      const dcH = Math.max(1, Number(hMap.DC || 1));
+      const dcSen = Math.max(2, Number(sMap.DC || 2));
+      evByState.DC = dcH + dcSen + Number(bonusEvByState.DC || 0);
+    } else {
+      // D.C. always receives at least 3 EVs (23rd Amendment minimum = least populous state)
+      const dcSenate = Number(sMap.DC || 0);
+      evByState.DC = Math.max(3, 3 + dcSenate);
+    }
+    if (game?.prStatehood) {
+      const prH = Math.max(1, Number(hMap.PR || 4));
+      const prSen = Math.max(2, Number(sMap.PR || 2));
+      evByState.PR = prH + prSen + Number(bonusEvByState.PR || 0);
+    }
 
     const totalEv = Object.values(evByState).reduce((s, v) => s + v, 0);
     return {
