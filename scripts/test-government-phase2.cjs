@@ -36,7 +36,8 @@ function faction(id, partyId, n, caucusShare) {
   return { id, partyId, sliders: { economic: n, social: n, governance: n },
     caucusShare, happiness: 50, keyIssues: ['education'] };
 }
-const active = phase.initializeOffCycleInterlude({ ...game, phase: 'complete' });
+// Construct the roll-call fixtures before running the AI agenda.
+const active = { ...game, phase: 'off-cycle-interlude', offCycle: { active: true } };
 function fixture(percent = 55, senate = 60, house = 230) {
   const members = (office, count, total) => Array.from({ length: total }, (_, i) =>
     ({ party: i < count ? 'people' : 'heritage', office }));
@@ -106,21 +107,23 @@ assert.equal(engine.hasOfficialCandidateRunning({ ...withdrawal, year: withdrawa
 assert.ok(submit(fixture(10, 20, 100), { ...deal, sponsor: 'heritage', action: 'bundle' }).result.passed);
 assert.equal(submit(fixture(10), { ...req, action: 'forceFloor', compromise: true }).result.passed, true);
 assert.throws(() => submit(fixture(4), deal));
-const swing = fixture(1, 45, 220);
+let swing = fixture(1, 45, 220);
 swing.factions[2] = faction('c', 'heritage', 2, 1);
+swing = engine.runAIGoverning(swing);
 const offer = engine.getIncomingOffers(swing).find(o => o.lawId === bill.id);
 assert.ok(offer);
-assert.equal(submit(swing, offer).game.government.legislativeDeals[0].type, 'chip');
+assert.ok(['pp', 'nonCompete'].includes(offer.reward.type));
+assert.equal(submit(swing, offer).game.government.aiAgenda.federal.status, 'accepted');
 assert.throws(() => submit(swing, { ...offer, action: 'block' }));
 swing.partyLegitimacy = { people: 10, heritage: 90 };
 assert.equal(submit(swing, { ...offer, action: 'block' }).result.passed, false);
 const pact = submit(swing, { ...deal, lawId: 'budget', offers: [{ partyId: 'heritage', type: 'nonAggression' }] }).game;
 assert.throws(() => submit(pact, { ...offer, action: 'block' }), /agreement/);
-const chip = submit(swing, offer).game;
+const chip = engine.grantBargainingChip(swing, 'heritage');
 const spent = submit(chip, { ...deal, lawId: 'budget', offers: [{ partyId: 'heritage', type: 'chip' }] }).game;
 assert.equal(spent.government.legislativeDeals.length, 0);
-assert.throws(() => submit(g, offer), /Sponsor/);
-assert.throws(() => submit({ ...divided, factions: swing.factions }, offer), /pivotal/);
+assert.throws(() => submit(g, offer), /Unavailable/);
+assert.throws(() => submit({ ...divided, government: swing.government, factions: swing.factions }, offer), /pivotal/);
 const state = fixture();
 state.stateHouseSeatCounts = { VA: { people: 100, total: 100 } };
 state.stateSenateSeatCounts = { VA: { people: 30, total: 30 } };

@@ -40,6 +40,20 @@
       return { office, seats, total, members };
     }
 
+    function chambersFor(game, stateId) {
+      const offices = stateId && game.stateHouseSeatCounts?.[stateId]?.chamber === 'unicameral'
+        ? ['house'] : ['house', 'senate'];
+      return offices.map(office => chamber(game, stateId, office)).filter(c => c.total);
+    }
+
+    function thresholdFor(game, stateId, c, law, old) {
+      const majority = Math.floor(c.total / 2) + 1;
+      if (law.isConstitutionalAmendment) return Math.ceil(c.total * 2 / 3);
+      if (!stateId && c.office === 'senate' && game.government.filibuster &&
+        (!law.filibusterExempt || (old && !lookup(old.id).filibusterExempt))) return Math.max(60, majority);
+      return majority;
+    }
+
     function getGoverningTier(game, stateId = null) {
       if (stateId) check(Object.hasOwn(game.government.statuteBook.states, stateId), 'Inactive state');
       const pid = getPlayerPartyId(game);
@@ -48,9 +62,7 @@
       const total = sum(Object.values(points));
       const percent = total ? (points[pid] || 0) * 100 / total : 0;
       const tier = percent === 0 ? 0 : 1 + [1, 5, 10, 25, 50].filter(n => percent >= n).length;
-      const offices = stateId && game.stateHouseSeatCounts?.[stateId]?.chamber === 'unicameral'
-        ? ['house'] : ['house', 'senate'];
-      const chambers = offices.map(office => chamber(game, stateId, office)).filter(c => c.total);
+      const chambers = chambersFor(game, stateId);
       const majority = chambers.length > 0 && chambers.every(c => c.seats[pid] > c.total / 2);
       const plurality = chambers.some(c => c.seats[pid] === Math.max(...Object.values(c.seats)));
       let mode = modes[tier];
@@ -125,8 +137,64 @@
       return { law, tier, repeal, old, cost: old ? Math.max(cost, billProposalCost(lookup(old.id), old.tier, stateId)) : cost };
     }
 
+    const canonical = (game, id) => id === 'player' ? getPlayerPartyId(game) : id;
+
+    function pact(game, partyId, stateId, type) {
+      const districts = {};
+      for (const m of game.sittingMembers || []) {
+        if (m.office !== 'house' || m.vacant || !m.districtId || (stateId && m.stateId !== stateId)) continue;
+        const holder = canonical(game, m.party || m.partyId || m.caucus);
+        if (holder === partyId || holder === getPlayerPartyId(game)) districts['house:' + m.districtId] = holder;
+      }
+      return { type, partyId, stateId, year: game.year, districts };
+    }
+
+    function isRaceRestricted(game, id, raceId) {
+      const player = getPlayerPartyId(game);
+      const pid = canonical(game, id);
+      return game.government?.legislativeDeals?.some(d => {
+        if (d.year + 2 !== game.year) return false;
+        if (d.type === 'dropSpoiler') return pid === player && d.raceId === raceId;
+        const holder = d.districts?.[raceId];
+        return (pid === player && holder === d.partyId) || (pid === d.partyId && holder === player);
+      }) || false;
+    }
+
+    // Replay the last House vote under the proposed rules. Count missing
+    // returns in the denominator so a few reported races cannot inflate gains.
+    function projectVotingLawGain(game, partyId, law, tier, stateId) {
+      const system = law.tiers[tier].effects?.immediate?.structuralRules?.votingSystem;
+      if (!['rcv', 'plurality'].includes(system)) return 0;
+      const parties = api.partyList(game);
+      let gain = 0, total = 0;
+      for (const row of game.representatives || []) {
+        if (stateId && row.stateId !== stateId) continue;
+        total++;
+        if (!row.allShares) continue;
+        const candidates = parties.filter(p => row.allShares[p.id] > 0);
+        if (!candidates.length) continue;
+        const winner = system === 'rcv' ? api.rankedChoice(row.allShares, candidates, game).winner
+          : candidates.sort((a, b) => row.allShares[b.id] - row.allShares[a.id])[0].id;
+        gain += Number(canonical(game, winner) === partyId) - Number(canonical(game, row.partyId) === partyId);
+      }
+      return gain > 1 ? gain / total : 0;
+    }
+
+    function reluctant(game, id, law, tier, stateId) {
+      return law.isVotingLaw && (api.isMajorPartyId(game, id) || api.isMajorParty(game, id)) &&
+        projectVotingLawGain(game, id, law, tier, stateId) < .10;
+    }
+
+    // Campaign and coalition systems can award a single-use, party-specific chip.
+    function grantBargainingChip(game, partyId) {
+      check(game.parties?.[partyId] && canonical(game, partyId) !== getPlayerPartyId(game), 'Invalid chip issuer');
+      const government = api.normalizeGovernment(game);
+      government.legislativeDeals.push({ partyId, type: 'chip', year: game.year });
+      return { ...game, government };
+    }
+
     // A deal commits a partner's caucus. The player must still whip their own votes.
-    function negotiate(game, access, request, cost) {
+    function negotiate(game, access, request, cost, law, tier) {
       const pid = getPlayerPartyId(game);
       const partners = new Set();
       const contracts = [];
@@ -135,21 +203,29 @@
         check(access.tier >= 3 && partyId !== pid && !partners.has(partyId) &&
           access.chambers.some(c => c.seats[partyId]) && game.parties?.[partyId], 'Invalid proactive offer');
         const prior = game.government.legislativeDeals.filter(d => d.partyId === partyId);
-        const amount = Math.ceil(cost / 2);
+        const resistant = reluctant(game, partyId, law, tier, request.stateId);
+        check(!resistant || type === 'pp', 'Major party requires PP for voting reform');
+        const amount = Math.ceil(cost * (resistant ? 2 : .5));
         if (type === 'pp') price += amount;
-        else if (type === 'chip') check(prior.some(d => d.type === 'chip'), 'No bargaining chip');
+        else if (type === 'chip' || type === 'voteCredit') check(prior.some(d => d.type === type &&
+          (type === 'chip' || d.stateId === request.stateId)), 'No bargaining chip or vote credit');
         else {
           check(['voteTrade', 'dropSpoiler', 'nonAggression'].includes(type), 'Unknown terms');
           check(!prior.some(d => d.type === type && d.stateId === request.stateId), 'Already committed');
           if (type === 'dropSpoiler') {
-            check(/^(house|senate|governor|presidential):[A-Z]{2}(-[\w]+)?$/.test(raceId) &&
-              (!request.stateId || raceId.split(':')[1].startsWith(request.stateId)) &&
+            const [kind, target] = String(raceId).split(':');
+            const sid = target?.split('-')[0];
+            const valid = kind === 'house' ? api.legislativeDistricts(game).some(d => d.id === target)
+              : ['senate', 'governor', 'presidential'].includes(kind) && target === sid &&
+                Object.hasOwn(game.government.statuteBook.states, sid);
+            check(valid && raceId === kind + ':' + target && (!request.stateId || sid === request.stateId) &&
               !game.government.legislativeDeals.some(d => d.raceId === raceId) &&
               !contracts.some(d => d.raceId === raceId), 'Specify an uncommitted race');
           }
         }
         partners.add(partyId);
-        contracts.push({ partyId, type, amount, stateId: request.stateId, year: game.year,
+        contracts.push(type === 'nonAggression' ? pact(game, partyId, request.stateId, type) :
+          { partyId, type, amount, stateId: request.stateId, year: game.year,
           ...(type === 'dropSpoiler' ? { raceId } : {}) });
       }
       return { partners, contracts, price };
@@ -161,8 +237,8 @@
      * @param {object} game
      * @param {{lawId?: string, repealId?: string, stateId?: string, tier?: string,
      *   action?: 'agenda'|'symbolic'|'incoming'|'proactive'|'forceFloor'|'bundle'|'block',
-     *   sponsor?: string, compromise?: boolean, whips?: Record<string,'pp'|'promise'>,
-     *   offers?: Array<{partyId: string, type: 'pp'|'chip'|'voteTrade'|'nonAggression'|'dropSpoiler', raceId?: string}>}} request
+     *   sponsor?: string, offerId?: string, compromise?: boolean, whips?: Record<string,'pp'|'promise'>,
+     *   offers?: Array<{partyId: string, type: 'pp'|'chip'|'voteCredit'|'voteTrade'|'nonAggression'|'dropSpoiler', raceId?: string}>}} request
      */
     function resolveLegislativeVotes(game, request) {
       const { stateId, sponsor, whips = {}, action = 'agenda' } = request;
@@ -182,8 +258,11 @@
         const debt = law.tiers[tier].effects?.immediate?.conditions?.federalDebt ?? 0;
         check(api.canAffordFederalDebtChange(game, debt), 'Federal debt limit exceeded');
       }
-      const deal = negotiate(game, access, request, cost);
+      const deal = negotiate(game, access, request, cost, law, tier);
+      const offer = incoming ? game.government.incomingOffers.find(o => o.offerId === request.offerId) : null;
       if (incoming) {
+        check(offer && offer.sponsor === sponsor && offer.stateId === stateId && offer.lawId === law.id &&
+          offer.tier === tier && !old && !request.compromise, 'Unavailable incoming offer');
         check(sponsor && sponsor !== pid && game.parties?.[sponsor] && !deal.partners.size &&
           access.chambers.some(c => c.seats[sponsor]), 'Invalid incoming sponsor');
         check(caucus(game, sponsor).some(f => stance(f, law, tier, repeal).aligned), 'Sponsor opposes bill');
@@ -198,6 +277,8 @@
       else if (action === 'proactive') check(deal.partners.size, 'Partner required');
       else check(action === 'agenda' && ['coalition', 'majority', 'unilateral'].includes(access.mode), 'No agenda control');
 
+      if (action === 'agenda' && access.mode === 'coalition') check(deal.partners.size, 'Coalition partner required');
+
       const promises = [];
       let whipCost = 0;
       for (const [id, method] of Object.entries(whips)) {
@@ -211,12 +292,7 @@
       }
 
       const chambers = access.chambers.map(c => {
-        const majority = Math.floor(c.total / 2) + 1;
-        let threshold = majority;
-        if (law.isConstitutionalAmendment) threshold = Math.ceil(c.total * 2 / 3);
-        else if (!stateId && c.office === 'senate' && game.government.filibuster &&
-          (!law.filibusterExempt || (old && !lookup(old.id).filibusterExempt)))
-          threshold = Math.max(60, majority);
+        const threshold = thresholdFor(game, stateId, c, law, old);
         const votes = factionSeats(factions, c, pid).map(({ f, seats }) => ({
           factionId: f.id, seats, yes: action !== 'block' && (positions[f.id].aligned || !!whips[f.id]) ? seats : 0,
         }));
@@ -224,8 +300,9 @@
         const outside = sum(Object.entries(c.seats).map(([id, seats]) => {
           if (id === pid) return 0;
           if (deal.partners.has(id)) return seats;
+          if (id !== offer?.sponsor && reluctant(game, id, law, tier, stateId)) return 0;
           return sum(factionSeats(caucus(game, id), c, id).map(({ f, seats: n }) =>
-            stance(f, law, tier, repeal).aligned ? n : 0));
+            (stance(f, law, tier, repeal).aligned || (id === sponsor && offer?.sponsorWhips.includes(f.id))) ? n : 0));
         }));
         const potential = outside + (c.seats[pid] || 0);
         return { office: c.office, threshold, votes, yes: own + outside, outside, potential };
@@ -240,23 +317,209 @@
     }
 
     function getIncomingOffers(game, stateId) {
-      const access = getGoverningTier(game, stateId);
-      if (access.tier < 2) return [];
-      const offers = [];
-      for (const sponsor of api.getActivePartyIdsForIdeology(game)) {
-        if (sponsor === getPlayerPartyId(game)) continue;
-        for (const law of api.lawsCatalog) {
-          const tier = law.tiers.standard ? 'standard' : 'moderate';
-          const request = { action: 'incoming', sponsor, stateId, lawId: law.id, tier };
-          try {
-            resolveLegislativeVotes(game, request);
-            offers.push(request);
-          } catch (err) {
-            if (!(err instanceof LegislativeRuleError)) throw err;
+      if (!game.offCycle?.active || game.offCycle.resolved) return [];
+      return game.government.incomingOffers.filter(o => !stateId || o.stateId === stateId)
+        .map(o => ({ ...o, sponsorWhips: [...o.sponsorWhips], reward: { ...o.reward } }));
+    }
+
+    // Quote the actual PP needed to deliver the pivotal votes. Manual whips
+    // and promises remain available through submitLegislation.
+    function previewIncomingOffer(game, offer) {
+      const request = { ...offer, whips: {} };
+      let result = resolveLegislativeVotes(game, request);
+      const dissent = Object.entries(result.positions).filter(([, p]) => !p.aligned)
+        .sort((a, b) => a[1].whipCost - b[1].whipCost);
+      for (const [id] of dissent) {
+        if (result.passed) break;
+        if (!result.chambers.some(c => c.yes < c.threshold && c.votes.some(v => v.factionId === id && v.seats))) continue;
+        request.whips[id] = 'pp';
+        result = resolveLegislativeVotes(game, request);
+      }
+      let canBlock = false;
+      try {
+        resolveLegislativeVotes(game, { ...offer, action: 'block' });
+        canBlock = true;
+      } catch (err) {
+        if (!(err instanceof LegislativeRuleError)) throw err;
+      }
+      return { request, cost: result.cost, canAccept: result.passed && getPoliticalPower(game) >= result.cost, canBlock };
+    }
+
+    function closeOffer(gov, key, status) {
+      gov.incomingOffers = gov.incomingOffers.filter(o => (o.stateId || 'federal') !== key);
+      gov.aiAgenda[key] = { ...gov.aiAgenda[key], status };
+    }
+
+    function declineIncomingOffer(game, offerId) {
+      requireGoverningPhase(game);
+      const offer = game.government.incomingOffers.find(o => o.offerId === offerId);
+      check(offer, 'Unavailable incoming offer');
+      const government = api.normalizeGovernment(game);
+      closeOffer(government, offer.stateId || 'federal', 'declined');
+      return { ...game, government };
+    }
+
+    // Allocate seats once per legislature. Try bills in priority order and
+    // buy dissenting factions only when their votes would close a shortfall.
+    function planAgenda(game, stateId, leaders, reserved) {
+      const player = getPlayerPartyId(game);
+      const chambers = chambersFor(game, stateId);
+      if (!chambers.length) return;
+      const ids = [...new Set(chambers.flatMap(c => Object.keys(c.seats)))];
+      const rows = chambers.map(c => Object.fromEntries(ids.map(id =>
+        [id, factionSeats(caucus(game, id), c, id)])));
+      const meters = api.getConditionMeters(game, stateId);
+      const crisis = !stateId && api.effects.getGoverningCrisis(game);
+      const active = getEffectiveLaws(game, stateId);
+      const candidates = [];
+      const represented = ids.filter(id => id !== player && game.parties[id] && !game.dissolvedParties?.includes(id));
+      if (!represented.length) return;
+      for (const law of api.lawsCatalog) {
+        if (law.scope !== 'both' && law.scope !== (stateId ? 'state' : 'federal')) continue;
+        if (active.some(e => e.id === law.id)) continue;
+        if (law.isConstitutionalAmendment && (law.id !== 'dc_statehood' || game.dcStatehood ||
+          game.constitutionalAmendments?.amendments?.dc_statehood)) continue;
+        for (const tier of ['standard', 'moderate', 'bold']) {
+          if (!law.tiers[tier]) continue;
+          const changes = law.tiers[tier].effects?.immediate?.conditions || {};
+          if (!stateId && !api.canAffordFederalDebtChange(game, changes.federalDebt || 0)) continue;
+          const cost = billProposalCost(law, tier, stateId);
+          const urgency = sum(Object.entries(changes).map(([key, delta]) =>
+            delta > 0 && key !== 'federalDebt' ? Math.max(0, 50 - meters[key]) + (crisis?.trigger?.meter === key ? 50 : 0) : 0));
+          const resistant = new Set(represented.filter(id => reluctant(game, id, law, tier, stateId)));
+          for (const sponsor of represented) {
+            // Reluctant parties rarely initiate reform even with enough PP.
+            if (resistant.has(sponsor) && api.hash([game.seed, game.year, stateId, sponsor, law.id].join(':')) >= .12) continue;
+            const price = resistant.has(sponsor) ? cost * 4 : cost;
+            const budget = getPoliticalPower(game, sponsor) - (reserved[sponsor] || 0);
+            if (budget < price) continue;
+            if (!leaders.has(sponsor)) leaders.set(sponsor, api.getPartyLeadingFactionObj(game, sponsor));
+            const leader = leaders.get(sponsor);
+            if (!leader) continue;
+            const fit = stance(leader, law, tier);
+            const priorityBill = [law.id, law.domain].includes(priority(leader));
+            const controls = chambers.every(c => c.seats[sponsor] > c.total / 2);
+            const compromise = controls && tier === 'moderate' && fit.distance <= 4;
+            if (!urgency && !priorityBill && !fit.aligned && !compromise) continue;
+            if (!caucus(game, sponsor).some(f => stance(f, law, tier).aligned)) continue;
+            const weight = sum(chambers.map(c => (c.seats[sponsor] || 0) / c.total));
+            const score = urgency - (resistant.has(sponsor) ? 20 : 0) + weight * 5 - fit.distance +
+              (priorityBill ? 8 : 0) + (tier === 'standard' ? 1 : 0);
+            candidates.push({ sponsor, law, tier, cost: price, budget, score, resistant });
           }
         }
       }
-      return offers;
+      let access;
+
+      for (const { sponsor, law, tier, cost, budget, resistant } of candidates.sort((a, b) => b.score - a.score)) {
+        const dissent = new Map();
+        const votes = chambers.map((c, i) => {
+          let yes = 0;
+          for (const id of ids) {
+            if (id === player || (id !== sponsor && resistant.has(id))) continue;
+            for (const { f, seats } of rows[i][id]) {
+              if (!seats) continue;
+              const pos = stance(f, law, tier);
+              if (pos.aligned) yes += seats;
+              else if (id === sponsor) {
+                if (!dissent.has(f.id)) dissent.set(f.id, { cost: pos.whipCost, seats: [] });
+                dissent.get(f.id).seats[i] = seats;
+              }
+            }
+          }
+          return { office: c.office, yes, threshold: thresholdFor(game, stateId, c, law), player: c.seats[player] || 0 };
+        });
+        const targets = [...dissent].sort((a, b) => a[1].cost - b[1].cost);
+        // Prefer a self-sufficient majority. If it is unaffordable, retry
+        // with the player's seats before committing any proposal or whip PP.
+        function whip(includePlayer) {
+          const totals = votes.map(v => v.yes);
+          const whips = [];
+          let spend = cost;
+          const short = (v, i) => totals[i] + (includePlayer ? v.player : 0) < v.threshold;
+          for (const [id, row] of targets) {
+            if (spend + row.cost > budget || !votes.some((v, i) => short(v, i) && row.seats[i])) continue;
+            spend += row.cost;
+            whips.push(id);
+            votes.forEach((v, i) => totals[i] += row.seats[i] || 0);
+          }
+          if (votes.some(short)) return null;
+          votes.forEach((v, i) => v.yes = totals[i]);
+          return { sponsor, lawId: law.id, tier, spend, whips, votes };
+        }
+        const independent = whip(false);
+        if (independent) return independent;
+        const plan = whip(true);
+        if (!plan) continue;
+        const { spend, whips } = plan;
+        const trade = game.government.legislativeDeals.find(d => d.type === 'voteTrade' &&
+          d.partyId === sponsor && d.stateId === stateId);
+        if (trade) {
+          votes.forEach(v => v.yes += v.player);
+          return { ...plan, trade };
+        }
+        access ??= getGoverningTier(game, stateId);
+        if (access.tier < 2) continue;
+        const offerId = [game.year, stateId || 'federal', sponsor, law.id, tier].join(':');
+        const amount = Math.ceil(cost * (access.tier === 2 ? .1 : .2 * (access.tier - 1)));
+        const cash = budget >= spend + amount && api.hash(game.seed + offerId) < .6;
+        const reward = cash ? { type: 'pp', amount } : { type: access.tier === 2 ? 'nonCompete' : 'voteTrade' };
+        reserved[sponsor] = (reserved[sponsor] || 0) + (reward.amount || 0);
+        return { ...plan, offer: { action: 'incoming', offerId, sponsor, stateId, lawId: law.id, tier, sponsorWhips: whips, reward } };
+      }
+    }
+
+    function recordPassage(game, stateId, law, tier, chambers, old, repeal) {
+      if (!law.isConstitutionalAmendment) {
+        const book = game.government.statuteBook;
+        const entries = stateId ? book.states[stateId] : book.federal;
+        if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
+        if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
+      }
+      return repeal ? game : api.effects.onPassage(game, law, tier, stateId, chambers);
+    }
+
+    function runAIGoverning(game) {
+      requireGoverningPhase(game);
+      if (game.government.aiGoverningYear === game.year) return game;
+      let next = { ...game, government: { ...api.normalizeGovernment(game),
+        aiGoverningYear: game.year, aiAgenda: {}, incomingOffers: [] } };
+      const leaders = new Map(), reserved = {};
+      let changed = false;
+      // Rotate first access to limited national party budgets each cycle.
+      const states = Object.keys(next.government.statuteBook.states);
+      const start = Math.floor(api.hash(game.seed + ':' + game.year) * states.length);
+      for (const stateId of [undefined, ...states.slice(start), ...states.slice(0, start)]) {
+        const key = stateId || 'federal';
+        const plan = planAgenda(next, stateId, leaders, reserved);
+        const gov = next.government;
+        if (!plan) {
+          gov.aiAgenda[key] = { status: 'noPassableBill' };
+          continue;
+        }
+        const { sponsor, lawId, tier, spend, whips, offer, trade, votes } = plan;
+        next = setPoliticalPower(next, getPoliticalPower(next, sponsor) - spend, sponsor);
+        gov.aiAgenda[key] = { sponsor, lawId, tier, spend, whips, votes, status: offer ? 'pending' : 'passed' };
+        if (offer) {
+          gov.incomingOffers.push(offer);
+          continue;
+        }
+        if (trade) gov.legislativeDeals.splice(gov.legislativeDeals.indexOf(trade), 1);
+        const law = lookup(lawId);
+        gov.legislativeActivity[key] = [law.domain, lawId];
+        next = recordPassage(next, stateId, law, tier, votes);
+        const factions = law.tiers[tier].effects?.immediate?.factions;
+        if (factions) {
+          api.effects.refreshPolicy(next);
+          next = api.effects.coolFactions(next, factions, stateId);
+        }
+        changed = true;
+      }
+      if (changed) {
+        api.effects.refreshPolicy(next);
+        next.partyApprovals = api.computeUnifiedPartyApproval(next);
+      }
+      return next;
     }
 
     function changeFactions(game, deltas, broken = new Set()) {
@@ -274,7 +537,7 @@
     function finishLegislativeCycle(game, next) {
       next = { ...next, government: { ...next.government } };
       next.government.legislativeDeals = next.government.legislativeDeals.filter(d =>
-        !['nonAggression', 'dropSpoiler'].includes(d.type) || d.year + 2 >= next.year);
+        !['nonAggression', 'nonCompete', 'dropSpoiler'].includes(d.type) || d.year + 2 >= next.year);
       const activity = Object.values(game.government.legislativeActivity);
       const broken = new Set(next.government.promises.filter(p => p.dueYear <= game.year).map(p => p.factionId));
       next.government.promises = next.government.promises.filter(p => p.dueYear > game.year);
@@ -312,33 +575,44 @@
         for (const contract of result.contracts) {
           const { partyId, type, amount } = contract;
           if (type === 'pp') next = setPoliticalPower(next, getPoliticalPower(next, partyId) + amount, partyId);
-          else if (type === 'chip') {
-            gov.legislativeDeals.splice(gov.legislativeDeals.findIndex(d => d.partyId === partyId && d.type === type), 1);
+          else if (type === 'chip' || type === 'voteCredit') {
+            gov.legislativeDeals.splice(gov.legislativeDeals.findIndex(d => d.partyId === partyId && d.type === type &&
+              (type === 'chip' || d.stateId === stateId)), 1);
           } else gov.legislativeDeals.push(contract);
         }
         for (const [id, p] of Object.entries(positions)) deltas[id] = passed ? (p.aligned ? 4 : -5) : -3;
         if (passed) {
           if (action === 'incoming') {
-            const owed = gov.legislativeDeals.findIndex(d => d.partyId === sponsor && d.type === 'voteTrade' && d.stateId === stateId);
-            if (owed >= 0) gov.legislativeDeals.splice(owed, 1);
-            else gov.legislativeDeals.push({ partyId: sponsor, type: 'chip', year: game.year });
+            const { reward } = gov.incomingOffers.find(o => o.offerId === request.offerId);
+            if (reward.type === 'pp') {
+              check(getPoliticalPower(next, sponsor) >= reward.amount, 'Insufficient sponsor PP');
+              next = setPoliticalPower(next, getPoliticalPower(next, sponsor) - reward.amount, sponsor);
+              next = setPoliticalPower(next, getPoliticalPower(next) + reward.amount);
+            } else if (reward.type === 'nonCompete') {
+              gov.legislativeDeals.push(pact(game, sponsor, stateId, reward.type));
+            } else gov.legislativeDeals.push({ type: 'voteCredit', partyId: sponsor, stateId, year: game.year });
           }
           if (!repeal) {
             issues.add(law.domain);
             issues.add(law.id);
             gov.promises = gov.promises.filter(p => p.dueYear !== game.year || ![law.domain, law.id].includes(p.priority));
           }
-          if (!law.isConstitutionalAmendment) {
-            const entries = stateId ? gov.statuteBook.states[stateId] : gov.statuteBook.federal;
-            if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
-            if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
-          }
-          if (!repeal) next = api.effects.onPassage(next, law, tier, stateId, result.chambers);
+          next = recordPassage(next, stateId, law, tier, result.chambers, old, repeal);
           api.effects.refreshPolicy(next);
           const factions = law.tiers[tier].effects?.immediate?.factions;
           if (!repeal && factions) next = api.effects.coolFactions(next, factions, stateId);
           next.partyApprovals = api.computeUnifiedPartyApproval(next);
         }
+      }
+      if (action === 'bundle') {
+        const agenda = next.government.aiAgenda[key] || {};
+        next.government.aiAgenda[key] = { ...agenda, bundles: [...(agenda.bundles || []),
+          { sponsor, lawId: law.id, tier, passed }] };
+      }
+      if (action === 'incoming' || action === 'block') {
+        closeOffer(next.government, key, passed ? 'accepted' : action === 'block' ? 'blocked' : 'failed');
+      } else if (passed && next.government.aiAgenda[key]?.lawId === law.id) {
+        closeOffer(next.government, key, 'superseded');
       }
       next.government.legislativeActivity[key] = [...issues];
       return { game: changeFactions(next, deltas), result };
@@ -361,7 +635,8 @@
       return { game: { ...game, government, trust }, backlash };
     }
 
-    return { getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
+    return { runAIGoverning, previewIncomingOffer, declineIncomingOffer, isRaceRestricted, grantBargainingChip,
+      projectVotingLawGain, getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
       submitLegislation, abolishFilibuster, getEffectiveLaws, finishLegislativeCycle };
   }
   window.LegislativeEngine = { create };

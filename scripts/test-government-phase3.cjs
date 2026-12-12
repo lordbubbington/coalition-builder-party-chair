@@ -27,7 +27,9 @@ assert.ok(engine.lawsCatalog.find(l => l.id === 'ranked_ballots').isVotingLaw);
 const { getGovernmentModifiers: modifiers, getConditionMeters: meters, getStateIdeologicalCenter: center,
   getStateNonVotingPopulations: population, getStateNonVoterRecruitmentModifier: recruitment } = engine;
 const clone = obj => JSON.parse(JSON.stringify(obj));
-const active = phase.initializeOffCycleInterlude({ ...game, phase: 'complete' });
+// Keep the policy fixtures independent of which bills the AI selects.
+const active = { ...game, phase: 'off-cycle-interlude',
+  offCycle: phase.initializeOffCycleInterlude({ ...game, phase: 'complete' }).offCycle };
 const members = (office, count) => Array.from({ length: count }, () => ({ office, party: 'people' }));
 function fixture() {
   return engine.setPoliticalPower({ ...active, governingParty: 'people',

@@ -1405,6 +1405,9 @@ function normalizeGovernment(game, saved = game.government, elapsedCycles = 0) {
     promises: Array.isArray(saved?.promises)
       ? saved.promises.filter(p => p?.factionId && p.priority && Number.isInteger(p.dueYear)) : [],
     legislativeDeals: Array.isArray(saved?.legislativeDeals) ? [...saved.legislativeDeals] : [],
+    aiGoverningYear: elapsedCycles ? null : saved?.aiGoverningYear ?? null,
+    aiAgenda: elapsedCycles ? {} : { ...saved?.aiAgenda },
+    incomingOffers: !elapsedCycles && Array.isArray(saved?.incomingOffers) ? [...saved.incomingOffers] : [],
     legislativeActivity: elapsedCycles ? {} : { ...saved?.legislativeActivity },
     conditions: {
       federal: normalizeMeters(conditions?.federal, FEDERAL_BASELINE),
@@ -2653,7 +2656,7 @@ function computePartyLegitimacy(game, partyId = 'player', stateId = null) {
   const pid = (!partyId || partyId === 'player') ? playerPid : partyId;
 
   const statePopMap = {};
-  const allSids = (STATES || []).map((s) => s.id);
+  const allSids = stateId ? [stateId] : (STATES || []).map((s) => s.id);
   let totalUsPop = 0;
   allSids.forEach((sid) => {
     const p = getStateTotalPopulationForLegitimacy(game, sid);
@@ -2662,7 +2665,7 @@ function computePartyLegitimacy(game, partyId = 'player', stateId = null) {
   });
 
   const districtCountByState = {};
-  (STATES || []).forEach((s) => {
+  if (!stateId) (STATES || []).forEach((s) => {
     districtCountByState[s.id] = Math.max(1, Number(game?.federalReforms?.houseSeatsByState?.[s.id] ?? s.districtCount ?? Math.max(1, Number(s.ev || 3) - 2)));
   });
 
@@ -3325,13 +3328,27 @@ function hasBallotAccess(game, partyId, raceId) {
   return false;
 }
 
+function removeWithdrawnCandidates(game, raceId, shares, nominees = {}) {
+  if (!game.government?.legislativeDeals?.length) return;
+  let changed = false;
+  for (const id of Object.keys(shares)) {
+    if (!legislature?.isRaceRestricted(game, id, raceId)) continue;
+    delete shares[id];
+    delete nominees[id];
+    changed = true;
+  }
+  if (changed) {
+    const total = Object.values(shares).reduce((a, b) => a + b, 0) || 1;
+    for (const id of Object.keys(shares)) shares[id] *= 100 / total;
+  }
+}
+
 function hasOfficialCandidateRunning(game, partyId, raceId) {
   if (!game || !partyId || !raceId) return true;
   const playerBase = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
   const resolved = (partyId === 'player') ? playerBase : partyId;
   const isPlayerParty = partyId === 'player' || resolved === playerBase;
-  if (isPlayerParty && game.government?.legislativeDeals?.some(d =>
-    d.type === 'dropSpoiler' && d.raceId === raceId && d.year + 2 === game.year)) return false;
+  if (legislature?.isRaceRestricted(game, resolved, raceId)) return false;
   if (['people', 'heritage'].includes(resolved) || isMajorParty(game, resolved)) return true;
   if (resolved === 'green' && game?.partySystems?.currentEraId === 'era_17_ecological_collapse') return true;
   if (resolved === 'moderate' && game?.partySystems?.moderateParty?.active) return true;
@@ -14724,6 +14741,7 @@ function presidentialForecast(game, options = {}) {
 
     // REQ-185 & REQ-190: Determine state winner via Plurality, RCV, or Approval Voting
     const stateSys = getStateElectoralSystem(game, state.id, 'presidential');
+    removeWithdrawnCandidates(game, 'presidential:' + state.id, rawShares);
     const simParties = Object.keys(rawShares).map((id) => {
       if (id === 'player' && game?.player) return { ...game.player, id: 'player' };
       if (id === 'independent' && activeIndPres) {
@@ -15258,11 +15276,14 @@ function calculateDistrictElection(game, year) {
       }
     }
 
+    // Apply withdrawals after campaign boosts and transfers, including major parties.
+    removeWithdrawnCandidates(game, 'house:' + district.id, finalChoices);
+    const eligible = parties.filter(p => Object.hasOwn(finalChoices, p.id));
     let result;
     if (stSys.effectiveSystem === 'rcv') {
-      result = rankedChoice(finalChoices, parties, game);
+      result = rankedChoice(finalChoices, eligible, game);
     } else if (stSys.effectiveSystem === 'approval' || stSys.effectiveSystem === 'approval_voting') {
-      result = resolveApprovalVoting(finalChoices, parties, game, { stateId });
+      result = resolveApprovalVoting(finalChoices, eligible, game, { stateId });
       if (result.approvalShares) {
         finalChoices = { ...result.approvalShares };
       }
@@ -26389,6 +26410,16 @@ function resolveVersion01GeneralElection(game) {
     };
   };
   const resolveMultiPartyStatewideWinner = (raceId, state, demVsRepMargin) => {
+    if (legislature?.isRaceRestricted(game, playerIdentityId, raceId)) {
+      const { shares } = buildRaceContestants(raceId, state, demVsRepMargin);
+      const candidates = Object.keys(shares).map(id => ({ ...templateFor(id), id }));
+      const system = getStateElectoralSystem(game, state.id, raceId.split(':')[0]).effectiveSystem;
+      if (system === 'rcv') return rankedChoice(shares, candidates, game).winner;
+      if (system === 'approval' || system === 'approval_voting') {
+        return resolveApprovalVoting(shares, candidates, game, { stateId: state.id }).winner;
+      }
+      return Object.entries(shares).sort((a, b) => b[1] - a[1])[0][0];
+    }
     const defaultWinner = demVsRepMargin >= 0 ? 'people' : 'heritage';
     const isPlayerThird = Boolean(game.player?.custom) || !['people', 'heritage'].includes(playerIdentityId);
     const indState = getStatewideIndependentState(raceId, state);
@@ -26509,6 +26540,7 @@ function resolveVersion01GeneralElection(game) {
         }
       }
     }
+    removeWithdrawnCandidates(game, raceKey, shares, nominees);
     return { nominees, shares };
   };
   const senateResults = (Array.isArray(senateRaces) ? senateRaces : []).map((race) => {
@@ -34647,7 +34679,8 @@ const effects = _tryLoadCoreModule("GovernmentEffects", "government-effects.js")
 const legislature = _tryLoadCoreModule("LegislativeEngine", "legislative-engine.js")?.create({
   lawsCatalog, computePartyLegitimacy, getActivePartyIdsForIdeology, getPlayerPartyId,
   getPoliticalPower, setPoliticalPower, normalizeGovernment, getTrifectaReformsCore,
-  effects, canAffordFederalDebtChange, computeUnifiedPartyApproval,
+  effects, canAffordFederalDebtChange, computeUnifiedPartyApproval, getConditionMeters,
+  getPartyLeadingFactionObj, isMajorPartyId, isMajorParty, partyList, rankedChoice, hash, legislativeDistricts,
 });
 window.PartyChairEngine = {
   ...legislature,

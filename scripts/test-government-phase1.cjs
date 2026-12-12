@@ -77,7 +77,7 @@ function selectTab(tab) {
   } });
 }
 selectTab('governing');
-assert.match(screen, /Legislation is coming/);
+assert.match(screen, /Incoming offers/);
 selectTab('actions');
 assert.match(screen, /oc-chapter-drive/);
 const resolved = phase.resolveOffCycleInterlude(loaded);

@@ -646,7 +646,7 @@
       summary: null,
     };
 
-    return {
+    const active = {
       ...baseWithRewards,
       phase: 'off-cycle-interlude',
       activeAutopsyModal: false,
@@ -654,6 +654,7 @@
       offCycle,
       lastNote: `${resolvedOddYear} Governing Phase begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
     };
+    return getEngine()?.runAIGoverning?.(active) ?? active;
   }
 
   // --------------------------------------------------------------------------
@@ -1733,6 +1734,7 @@
     if (!game?.offCycle) return game;
     const oc = game.offCycle;
     if (oc.resolved) return game;
+    game = getEngine()?.runAIGoverning?.(game) ?? game;
 
     const playerPid = resolvePlayerPartyId(game);
     const tier = getPartyTier(game, playerPid);
@@ -1981,6 +1983,19 @@
   // --------------------------------------------------------------------------
 
   function handleAction(game, actionId, payload = {}) {
+    if (actionId === 'oc-legislation') {
+      return getEngine().submitLegislation(game, payload).game;
+    }
+    if (actionId === 'oc-offer') {
+      const engine = getEngine();
+      const offer = engine.getIncomingOffers(game).find(o => o.offerId === payload.offerId);
+      if (!offer) return game;
+      if (payload.choice === 'decline') return engine.declineIncomingOffer(game, offer.offerId);
+      const quote = engine.previewIncomingOffer(game, offer);
+      if (payload.choice === 'block' && quote.canBlock) return engine.submitLegislation(game, { ...offer, action: 'block' }).game;
+      if (payload.choice === 'accept' && quote.canAccept) return engine.submitLegislation(game, quote.request).game;
+      return game;
+    }
     if (actionId === 'oc-crisis-response') {
       return getEngine().respondToGoverningCrisis(game, payload.crisis, payload.response);
     }
@@ -2525,6 +2540,29 @@
         <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing${crisis ? ' • Crisis' : ''}</button>
       </nav>`;
     if (governing) {
+      const engine = getEngine();
+      const offers = engine.getIncomingOffers(working);
+      const incoming = offers.map(offer => {
+        const { offerId, sponsor, stateId, lawId, tier, reward } = offer;
+        const law = engine.lawsCatalog.find(l => l.id === lawId);
+        const button = (choice, label, disabled = false) =>
+          '<button class="button" type="button" data-oc-action="oc-offer" data-offer="' + safeHtml(offerId) +
+          '" data-choice="' + choice + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+        const terms = reward.type === 'pp' ? reward.amount + ' PP' : reward.type === 'voteTrade'
+          ? 'Support for one of your bills here' : 'Neither party contests the other’s current House districts next election';
+        let controls = button('decline', 'Decline');
+        try {
+          const quote = engine.previewIncomingOffer(working, offer);
+          controls += button('accept', 'Accept • ' + quote.cost + ' PP to whip', !quote.canAccept);
+          if (quote.canBlock) controls += button('block', 'Block');
+        } catch (err) {
+          // A later crisis response may have exhausted the federal debt ceiling.
+          controls += ' Unavailable • ' + safeHtml(err.message);
+        }
+        return '<p><strong>' + safeHtml(stateId || 'Congress') + ' • ' + safeHtml(law?.name || lawId) +
+          ' (' + safeHtml(tier) + ')</strong><br>' + safeHtml(working.parties[sponsor]?.name || sponsor) +
+          ' offers ' + safeHtml(terms) + '<br>' + controls + '</p>';
+      }).join('');
       return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
         <section class="panel section-panel"><h2>Governing</h2>
           ${crisis ? `<h3>${safeHtml(crisis.title)}</h3>
@@ -2533,7 +2571,9 @@
             return `<p><button class="button" type="button" data-oc-action="oc-crisis-response"
               data-crisis="${safeHtml(crisis.id)}" data-response="${safeHtml(r.id)}">${safeHtml(r.label)} (${safeHtml(r.ideology)})</button>
               <small>${formatMeterChanges(r.conditions)}</small></p>`;
-          }).join('')}` : '<p>Legislation is coming in a future update. Return to Off-Cycle Actions to continue.</p>'}
+          }).join('')}` : ''}
+          <h3>Incoming offers</h3>
+          ${incoming || '<p>No pending offers.</p>'}
         </section></main>`;
     }
     if (oc.resolved) {
@@ -3068,7 +3108,10 @@
         const payload = {
           raceId: actionBtn.getAttribute('data-race-id') || _uiState.selectedRaceId,
         };
-        if (actId === 'oc-crisis-response') {
+        if (actId === 'oc-offer') {
+          payload.offerId = actionBtn.getAttribute('data-offer');
+          payload.choice = actionBtn.getAttribute('data-choice');
+        } else if (actId === 'oc-crisis-response') {
           payload.crisis = actionBtn.getAttribute('data-crisis');
           payload.response = actionBtn.getAttribute('data-response');
         } else if (actId === 'oc-chapter-drive') {
