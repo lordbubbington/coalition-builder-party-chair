@@ -27,7 +27,9 @@ const issueGame = { ...g, priorities: { main: ['push-our-issues'], additional:
   passedBills: [{ id: 'clean-industry', stateId: 'VA' }, { id: 'family-care', stateId: 'CA' }],
   government: { statuteBook: { states: { VA: [] } } } };
 assert.equal(quest('push-our-issues').checkCompletion(issueGame), false);
-issueGame.government.statuteBook.states.VA.push({ id: 'ranked_ballots' });
+issueGame.government.statuteBook.states.VA.push({ id: 'ranked_ballots', passageCycle: g.year, playerBacked: true });
+assert.equal(quest('push-our-issues').checkCompletion(issueGame), false);
+issueGame.government.statuteBook.states.VA.push({ id: 'clean-industry', passageCycle: g.year, playerBacked: true });
 assert.equal(E.evaluateQuestCompletionAtElection(issueGame, {}).totalPpAwarded, 15);
 
 const expanded = { ...g, federalReforms: { totalHouseSeats: 440, totalSenateSeats: 104 } };
@@ -96,6 +98,9 @@ minor.partyTiers.green = 2;
 const endorse = game => E.offerFusionEndorsement(game, { raceId: 'senate:PA', partnerPartyId: 'people' });
 const fused = endorse(minor);
 assert.equal(fused.government.legislativeDeals[0].type, 'chip');
+assert.ok(fused.government.proposals.some(p => p.stateId === 'PA' && p.id === 'ranked_ballots' &&
+  p.tier === 'bold' && p.sponsor === 'people'));
+assert.ok(!fused.government.statuteBook.states.PA.some(e => e.id === 'ranked_ballots'));
 assert.equal(fused.government.legislativeDeals[0].partyId, 'people');
 assert.equal(endorse(fused).government.legislativeDeals.length, 1);
 

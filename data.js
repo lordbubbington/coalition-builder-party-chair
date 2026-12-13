@@ -1271,7 +1271,8 @@ const OCTOBER_SURPRISES = [
     choices: [
       {
         id: 'ethics-reform-package',
-        label: 'Adopt Strict Anti-Bundling Reform & Independent Audit',
+        lawId: 'anti-bundling',
+        label: 'Sponsor Strict Anti-Bundling Legislation & Independent Audit',
         effect: 'Spend $4M on reform rollout (+4 Independents Trust, +2 Opponents Trust, -5 Sitting Member Happiness, +1 Wave Momentum).',
         trustDelta: { supporters: 0, independents: 4, opponents: 2 },
         waveMomentumDelta: 1,
@@ -1384,6 +1385,7 @@ const OCTOBER_SURPRISES = [
     choices: [
       {
         id: 'open-convention-rules-reform',
+        lawId: 'open-primaries',
         label: 'Promise Open Primary-Rules Reform & Empower Local Chapters',
         effect: 'Repair grassroots anger at the cost of institutional ego (+4 Supporters Trust, +1 Independents Trust, -4 Sitting Member Happiness).',
         trustDelta: { supporters: 4, independents: 1, opponents: 0 },
@@ -1429,63 +1431,6 @@ const OCTOBER_SURPRISES = [
         budgetDelta: 8,
       }
     ],
-  }
-];
-
-const BILLS = [
-  {
-    id: 'local-transit',
-    name: 'Community Transit Grants',
-    axis: 'economic',
-    delta: -0.1,
-    cost: 3,
-    supporters: ['establishment-liberals', 'labor-industrial-populists', 'community-faith-pillar', 'heartland-institutionalists'],
-    effect: 'Funds local transit and connects more people to work.',
-  },
-  {
-    id: 'clean-industry',
-    name: 'Clean Industry Compact',
-    axis: 'climate',
-    delta: -0.1,
-    cost: 3,
-    supporters: ['progressive-activists', 'labor-industrial-populists', 'market-country-club', 'green-ecosocialists'],
-    effect: 'Pairs cleaner production with workforce investment.',
-  },
-  {
-    id: 'small-business',
-    name: 'Independent Business Credit',
-    axis: 'economic',
-    delta: 0.1,
-    cost: 2,
-    supporters: ['frontier-suburban-moderates', 'market-country-club', 'heartland-institutionalists', 'liberty-market-pragmatists'],
-    effect: 'Offers a targeted credit for small employers.',
-  },
-  {
-    id: 'open-records',
-    name: 'Open Local Government Act',
-    axis: 'local',
-    delta: -0.1,
-    cost: 2,
-    supporters: ['progressive-activists', 'frontier-suburban-moderates', 'liberty-western-mavericks', 'liberty-civil-hawks'],
-    effect: 'Gives state and local members more oversight.',
-  },
-  {
-    id: 'family-care',
-    name: 'Family Care Partnership',
-    axis: 'social',
-    delta: -0.1,
-    cost: 3,
-    supporters: ['labor-industrial-populists', 'community-faith-pillar', 'faith-flag-conservatives', 'heartland-institutionalists'],
-    effect: 'Expands access to care through local providers.',
-  },
-  {
-    id: 'civic-compact',
-    name: 'Civic Service Compact',
-    axis: 'local',
-    delta: 0.1,
-    cost: 2,
-    supporters: ['establishment-liberals', 'frontier-suburban-moderates', 'nationalist-populists', 'faith-flag-conservatives'],
-    effect: 'Coordinates national service with local priorities.',
   }
 ];
 
@@ -1986,7 +1931,6 @@ function priorityControl(game, outcome) {
     holdsSenate: senate > senateTotal / 2 || (senate === senateTotal / 2 && vp) };
 }
 
-// Legacy bills predate the Statute Book and store only an ideological axis.
 const priorityDomains = {
   'local-transit': 'transportation', 'clean-industry': 'climate', 'small-business': 'business-regulation',
   'open-records': 'corruption-ethics', 'family-care': 'childcare', 'civic-compact': 'state-federal',
@@ -2007,9 +1951,10 @@ function completedIssuePriority(game) {
     const domain = b.domain || catalog.find(l => l.id === b.id)?.domain || priorityDomains[b.id];
     if (state && (ids.has(b.id) || domains.has(domain))) matched.add(state + ':' + b.id);
   }
-  for (const b of game.passedBills || []) count(b, b.stateId);
   for (const [state, laws] of Object.entries(game.government?.statuteBook?.states || {})) {
-    for (const law of laws) count(law, state);
+    for (const law of laws) {
+      if ([game.year, game.year - 2].includes(law.passageCycle) && law.playerBacked && catalog.some(l => l.id === law.id)) count(law, state);
+    }
   }
   return matched.size >= 2;
 }
@@ -2132,18 +2077,9 @@ const OVERALL_PRIORITY_QUESTS = [
     bonusPP: 10,
     rewardText: '+4 Member Happiness and 10 additional Political Power.',
     description: 'Prioritize 3 signature issues and enact at least 2 state policy bills aligned with them.',
-    eligibilityRequirementText: 'Requires controlling >= 1 state legislative chamber.',
-    checkEligibility: (game) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const legs = game.stateLegislatures || {};
-      let chamberCount = 0;
-      for (const st in legs) {
-        if (Array.isArray(legs[st])) {
-          chamberCount += legs[st].filter((p) => p === pid).length;
-        }
-      }
-      return chamberCount >= 1;
-    },
+    eligibilityRequirementText: 'Requires Governing tier 3 or higher in at least one state.',
+    checkEligibility: game => Object.keys(game.government?.statuteBook?.states || {}).some(sid =>
+      window.PartyChairEngine.getGoverningTier(game, sid).tier >= 3),
     checkCompletion: completedIssuePriority,
   },
   {
@@ -2476,7 +2412,7 @@ const OVERALL_PRIORITY_QUESTS = [
     difficulty: 'Hard',
     happinessReward: 18,
     acceptanceBonusText: '+100 registered voters per state per legislative seat in that state',
-    rewardText: '+18 Member Happiness. Propose electoral reforms in state Legislation.',
+    rewardText: '+18 Member Happiness. Gain 5 PP for Governing negotiations.',
     description: 'Flip and control at least 1 full state legislative chamber.',
     eligibilityRequirementText: 'Requires holding 0 full state legislative chambers and holding at least 1 seat or sitting member.',
     checkEligibility: (game) => {
@@ -3113,7 +3049,8 @@ const OVERALL_PRIORITY_QUESTS = [
       return Boolean(game.player?.custom && (game.isHungHouse || game.isHungSenate || (game.hungStateChambersCount || 0) > 0));
     },
     checkCompletion: (game, outcome) => {
-      return (game.coalitionConcessionsWonThisCycle || 0) >= 1;
+      return Object.values(game.government?.statuteBook?.states || {}).some(entries =>
+        entries.some(e => e.coalitionConcession && [game.year, game.year - 2].includes(e.passageCycle)));
     },
   },
   {
@@ -3482,7 +3419,7 @@ const ELECTORAL_SYSTEM_DEFINITIONS = {
 };
 
 const FUSION_POLICY_PLEDGES = [
-  { id: 'pledge-electoral-reform', label: 'Ballot Access & Ranked-Choice Pledge', description: 'Commits the cross-endorsed nominee to back open ballot access and anti-spoiler electoral reforms.' },
+  { id: 'pledge-electoral-reform', lawId: 'ranked_ballots', tier: 'bold', label: 'Ballot Access & Ranked-Choice Pledge', description: 'Commits the cross-endorsed nominee to back open ballot access and anti-spoiler electoral reforms.' },
   { id: 'pledge-civil-liberties', label: 'Constitutional Limits & Oversight Pledge', description: 'Binds the nominee to oppose warrantless surveillance, unfunded mandates, and executive overreach.' },
   { id: 'pledge-working-families', label: 'Working Families & Public Investment Pledge', description: 'Commits the nominee to champion domestic wages, clean infrastructure, and anti-monopoly enforcement.' },
   { id: 'pledge-fiscal-restraint', label: 'Balanced Budget & Local Autonomy Pledge', description: 'Binds the nominee to curb deficit spending and devolve regulatory power back to statehouses.' }
@@ -15205,7 +15142,6 @@ window.PartyChairData = Object.assign(window.PartyChairData || {}, {
   PARTY_PLATFORM_TUNING_WEIGHTS,
   UNIVERSAL_PARTY_ACTIONS_CATALOG,
   ALL_PARTY_FACTIONS,
-  BILLS,
   CAMPAIGN_STANDARD_WEEKS,
   CANDIDATE_RATING_DEFINITIONS,
   CANDIDATE_RATING_KEYS,

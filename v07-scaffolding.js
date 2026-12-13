@@ -1107,10 +1107,9 @@
     return extraCount * PRIORITY_RULES.extraRegionCostMillions;
   }
 
-  // REQ-14: State-Targeted Policy Bills (Requires controlling at least 1 chamber in target state)
-  function canIntroduceBillInState(game, stateId, partyIdentityId) {
-    const chambers = game?.stateLegislatures?.[stateId] || window.PartyChairData?.VERSION_01_STATE_LEGISLATURES?.[stateId] || [];
-    return chambers.includes(partyIdentityId);
+  function canIntroduceBillInState(game, stateId) {
+    return !!game.government?.statuteBook?.states?.[stateId] &&
+      window.PartyChairEngine.getGoverningTier(game, stateId).tier >= 3;
   }
 
   // --------------------------------------------------------------------------
@@ -1128,7 +1127,7 @@
     { step: 1, id: 'issues', label: 'Issue Positions', summary: 'Adjust your party platform across 40 national issues.' },
     { step: 2, id: 'priorities', label: '3 Priorities', summary: 'Select 3 issue priorities and up to 3 free regional priorities ($8M per extra region).' },
     { step: 3, id: 'endorsements', label: 'Primary Endorsements', summary: 'Review Senate Class III & Governor primary fields and endorse 1 candidate per race.' },
-    { step: 4, id: 'work', label: 'Choose This Year’s Work', summary: 'Build state chapters, recruit candidates, pass state bills, assign leadership roles, and select a Keynote Speaker.' },
+    { step: 4, id: 'work', label: 'Choose This Year’s Work', summary: 'Build state chapters, recruit candidates, assign leadership roles, and select a Keynote Speaker.' },
   ];
 
   const customTabRenderers = {};

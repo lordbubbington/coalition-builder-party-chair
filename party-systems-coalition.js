@@ -1052,17 +1052,18 @@
 
     let violatedAccords = [];
     cs.activeAccords.forEach((acc) => {
-      if (acc.axis && acc.axis !== axis) return;
-      if (acc.direction === 'max' && stanceValue > acc.threshold) {
+      if (!actionContext.stances && acc.axis && acc.axis !== axis) return;
+      const value = actionContext.stances?.[acc.axis] ?? stanceValue;
+      if (acc.direction === 'max' && value > acc.threshold) {
         violatedAccords.push(acc);
-      } else if (acc.direction === 'min' && stanceValue < acc.threshold) {
+      } else if (acc.direction === 'min' && value < acc.threshold) {
         violatedAccords.push(acc);
-      } else if (acc.direction === 'band' && (stanceValue < acc.min || stanceValue > acc.max)) {
+      } else if (acc.direction === 'band' && (value < acc.min || value > acc.max)) {
         violatedAccords.push(acc);
       }
     });
 
-    const isBill = actionContext.kind === 'bill';
+    const isBill = ['bill', 'enactment', 'repeal'].includes(actionContext.kind);
     let delta = 0;
     let reason = '';
 
@@ -1071,7 +1072,7 @@
       reason = `Violated coalition red line (${violatedAccords[0].label})`;
     } else if (isBill) {
       delta = 6;
-      reason = `Enacted accord-aligned legislation (${actionContext.label || 'policy bill'})`;
+      reason = `Supported accord-aligned legislation (${actionContext.label || 'policy bill'})`;
     } else {
       return game;
     }

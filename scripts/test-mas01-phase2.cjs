@@ -95,7 +95,7 @@ function loadScript(relPath) {
   'party-systems-data.js',
   'party-systems-engine.js',
   'party-systems-ui.js',
-  'engine.js',
+  'lawsCatalog.js', 'legislative-engine.js', 'government-effects.js', 'engine.js', 'government-ui.js',
   'app.js',
 ].forEach(loadScript);
 
@@ -385,16 +385,10 @@ console.log('\n--- SUITE 3: Simulation Modifiers & Engine Integration ---');
   const pWeights = PSEngine.getPillarWeightModifiers(g14);
   assert(pWeights['tax-economy'] === 2.5 && pWeights['social-services'] === 2.5, '#14: Pillars 1 & 5 dominate election weights (2.5x)');
 
-  // Test live bill enactment gating (requires Labor + Business sign-off)
-  const billId = sandbox.window.PartyChairData.BILLS[0].id;
-  const billState = { ...g14, treasury: 50, actionsLeft: 10, sittingMemberHappiness: 80, pendingBill: { id: billId, stateId: 'PA', stateName: 'Pennsylvania', year: 2040, endorsements: ['dem_bernie_bros', 'dem_blue_dog'] } };
-  const blockedPass = Engine.takeAction(billState, 'pass-bill');
-  assert(Boolean(blockedPass.pendingBill), '#14: bill with only Labor endorsements is BLOCKED from passing');
-
-  const withBusiness = Engine.takeAction(billState, 'endorse-bill', { factionId: 'dem_neo_liberals' });
-  assert(withBusiness.pendingBill.endorsements.includes('dem_neo_liberals'), '#14: Business faction endorsement accepted');
-  const passedBill = Engine.takeAction(withBusiness, 'pass-bill');
-  assert(passedBill.pendingBill === null && passedBill.passedBills.length === g14.passedBills.length + 1, '#14: bill passes once BOTH Labor and Business factions sign off');
+  const labor = [{ id: 'dem_bernie_bros' }, { id: 'dem_blue_dog' }];
+  assert(!PSEngine.getBillSignoffRequirement(g14, labor).canPass, '#14: labor alone cannot approve');
+  assert(PSEngine.getBillSignoffRequirement(g14, [...labor, { id: 'dem_neo_liberals' }]).canPass,
+    '#14: supporting labor and business caucuses provide signoff');
 }
 
 // Era #15: The AI Boom
@@ -520,9 +514,8 @@ console.log('\n--- SUITE 4: UI Tooltips, Dossiers & Qualitative Vibes Scanner --
     assert(mismatchBadge.includes('Metro Profile ⚠'), 'UI: Era #21 flags geographic mismatch on candidate card');
 
     const g14 = PSEngine.transitionToPartySystem(Engine.createGame({ baseTemplateId: 'people' }), PSData.ALL_ERAS_BY_ID.era_14_tripartite_corporatist, 2040);
-    g14.pendingBill = { id: sandbox.window.PartyChairData.BILLS[0].id, stateId: 'PA', stateName: 'Pennsylvania', year: 2040, endorsements: [] };
     AppTest.setGame(g14);
-    assert(AppTest.step4WorkMarkup().includes('Tripartite Compact Sign-Off'), 'UI: Era #14 renders Tripartite Compact Sign-Off status on pending bills');
+    assert(AppTest.step4WorkMarkup().includes('Open Legislation'), 'UI: Recruitment links to Governing');
   }
 }
 

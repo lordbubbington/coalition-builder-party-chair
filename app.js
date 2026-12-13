@@ -1,6 +1,6 @@
 (async function PartyChairApp() {
 try {
-const { BILLS, CONVENTIONS, FACTIONS, MEMBERS, PARTY_ARCHETYPES, REGIONS, STATES } = window.PartyChairData;
+const { CONVENTIONS, FACTIONS, MEMBERS, PARTY_ARCHETYPES, REGIONS, STATES } = window.PartyChairData;
 const { advanceYear, createGame, currentEvent, factionPenalty, isMajorParty: engineIsMajorParty, legislativeDistricts, loadGame, nationalPoll, normalizeGame, partyList, presidentialForecast, presidentialStateMargin, primaryScore, resolveConvention, resolveEvent, saveGame, supportByState, takeAction, exportSave } = window.PartyChairEngine;
 const isMajorParty = (g, p) => (engineIsMajorParty ? engineIsMajorParty(g, p) : (window.PartyChairV07 ? window.PartyChairV07.isMajorParty(g, p) : ['people', 'heritage'].includes(playerIdentity())));
 const V07 = window.PartyChairV07;
@@ -330,7 +330,7 @@ function activeEraFeedbackBannerMarkup() {
     chips.push(`<span class="v07-mini-badge" style="background:rgba(180,83,9,0.2);border-color:#b45309;color:#fcd34d" title="Six territorial regional parties dominate local loyalties across their home regions">${activeRegs} Territorial Regional Powerhouses Active</span>`);
   }
   if (eraId === 'era_14_tripartite_corporatist') {
-    chips.push(`<span class="v07-mini-badge" title="Enacting state bills requires endorsements from both a Labor bloc and a Business bloc">Tripartite Labor + Business Sign-Off Required</span>`);
+    chips.push(`<span class="v07-mini-badge" title="Enacting state bills requires caucus support from both Labor and Business">Tripartite Labor + Business Sign-Off Required</span>`);
   }
   if (eraId === 'era_15_ai_boom' && es.aiAlignments?.player?.label) {
     chips.push(`<span class="v07-mini-badge" title="Current platform posture along the defining Artificial Intelligence realignment">AI Posture: ${safe(es.aiAlignments.player.label)}</span>`);
@@ -372,7 +372,7 @@ function activeEraFeedbackBannerMarkup() {
 }
 let fusionPledgeSelection = 'pledge-electoral-reform';
 const ACTION_STATE_SELECT_IDS = new Set([
-  'chapter-state', 'reg-state', 'bill-state', 'tour-state', 'fundraise-state',
+  'chapter-state', 'reg-state', 'tour-state', 'fundraise-state',
   'petition-state', 'petition-buffer', 'ballot-init-state', 'ballot-init-archetype',
   'oppo-select', 'self-vet-select', 'volunteer-state-select', 'joint-state-select', 'ballot-state-select',
   'v0180-microtarget-state', 'v0180-microtarget-faction', 'v0180-barnstorm-state', 'v0180-persuasion-state',
@@ -380,7 +380,7 @@ const ACTION_STATE_SELECT_IDS = new Set([
   'oc-chapter-state', 'oc-scout-state', 'oc-scout-office', 'oc-target-race', 'oc-faction-select',
   'oc-media-channel', 'oc-surrogate-select', 'oc-court-pol-select', 'oc-court-fac-select', 'oc-wedge-fac-select',
   'quest-target-state-select', 'kingmaker-state-1', 'kingmaker-state-2', 'cps-pact-state',
-  'bill-endorser', 'bill-choice', 'step4-recruit-race', 'commission-race-select',
+  'step4-recruit-race', 'commission-race-select',
 ]);
 let bicameralChamberFilter = 'all';
 let selectedSlateMapState = 'PA';
@@ -984,7 +984,7 @@ function tutorialSteps() {
       key: 'nav-states',
       selector: '[data-main-tab="states"]',
       title: '50-State Directory & Roster',
-      body: 'Click the States tab to inspect overlapping cultural/political regions, state party chapters, sitting Senators/Governors/Reps, and state legislative bill eligibility.',
+      body: 'Click the States tab to inspect overlapping cultural/political regions, state party chapters, sitting Senators/Governors/Reps, and Governing access.',
     },
     {
       key: 'nav-forecast',
@@ -1058,7 +1058,7 @@ function tutorialSteps() {
       requiredStep: 4,
       selector: '#step-next',
       title: 'Advance to Step 5: This Year’s Work',
-      body: 'Click Next Step to spend leadership actions on state chapters, recruits, state bills, keynote speaker, summits, and fundraising.',
+      body: 'Click Next Step to spend leadership actions on state chapters, recruits, keynote speaker, summits, and fundraising.',
     },
     {
       key: 'fundraise',
@@ -1998,7 +1998,7 @@ function setupMarkup() {
           <div class="loop-step"><i>1</i><span><b>Issue Positions (${window.PartyChairData.VERSION_021_ISSUES.length} Issues)</b><small>Adjust the unified ${window.PartyChairData.VERSION_021_ISSUES.length}-issue platform; your summary ideological axes update automatically.</small></span></div>
           <div class="loop-step"><i>2</i><span><b>Major & Party Focus Priorities</b><small>Select 3 Major Priorities from the Strategic Quests catalog, plus up to 10 Party Focus targets across issues, states, and regions.</small></span></div>
           <div class="loop-step"><i>3</i><span><b>Filter Primary Support</b><small>Inspect 10-stat candidate profiles, Net Approval & Fame in Senate Class III and Governor races. Respect sitting incumbents or face backlash.</small></span></div>
-          <div class="loop-step"><i>4</i><span><b>Party Machine Operations</b><small>Spend your 20 pre-campaign leadership actions on 50-state chapters, bills, voter drives, and recruits before the 5-month general campaign.</small></span></div>
+          <div class="loop-step"><i>4</i><span><b>Party Machine Operations</b><small>Spend your 20 pre-campaign leadership actions on 50-state chapters, voter drives, and recruits before the 5-month general campaign.</small></span></div>
           <div class="aside-divider"></div>
           <p class="eyebrow">${game?.year || 2028} Presidential Ticket</p>
           <p class="aside-copy">Jon Ossoff carries the Democratic ticket; J. D. Vance carries the Republican ticket. Top-of-the-ticket margins exert a 34% coattail effect on House districts.</p>
@@ -3662,40 +3662,15 @@ function step3PrimariesMarkup() {
     </section>`;
 }
 
-function availableBillEndorsers() {
-  const endorsed = game.pendingBill?.endorsements || [];
-  const allies = { organizers: ['workers', 'localists'], workers: ['organizers', 'reformers'], reformers: ['organizers', 'funders'], localists: ['pragmatists', 'organizers'], pragmatists: ['localists', 'funders'], funders: ['pragmatists', 'workers'] };
-  const bill = BILLS.find((candidate) => candidate.id === game.pendingBill?.id);
-  const allowed = endorsed.length ? new Set(endorsed.flatMap((id) => allies[id] || [])) : new Set(bill?.supporters || []);
-  const pse = window.PartySystemsEngine;
-  const tripartite = pse && game.pendingBill ? pse.getBillSignoffRequirement(game, game.pendingBill) : { required: false };
-  const baseMatches = FACTIONS.filter((faction) => allowed.has(faction.id) && !endorsed.includes(faction.id));
-  if (tripartite.required && pse) {
-    const allFacs = [...FACTIONS, ...(game.factions || [])];
-    const seen = new Set(baseMatches.map((f) => f.id));
-    allFacs.forEach((f) => {
-      if (!f || seen.has(f.id) || endorsed.includes(f.id)) return;
-      if (pse.isLaborFaction(f) || pse.isBusinessFaction(f)) {
-        seen.add(f.id);
-        baseMatches.push(f);
-      }
-    });
-  }
-  return baseMatches;
-}
-
 function legislationMarkup() {
-  const bill = BILLS.find((candidate) => candidate.id === game.pendingBill?.id);
-  const passed = (game.passedBills || []).slice(-5).reverse();
-  if (!bill && !passed.length) return `<p class="quiet-note">No state policy bills have been introduced yet. Choose an eligible state in Step 4 to enact state policy legislation.</p>`;
-  const billStatus = bill ? `<div class="bill-status"><b>${safe(bill.name)} (${safe(game.pendingBill.stateName || game.pendingBill.stateId)})</b><small>${safe(bill.effect)}</small><div class="bill-chain">${game.pendingBill.endorsements.length ? game.pendingBill.endorsements.map((id) => `<span>${safe(FACTIONS.find((faction) => faction.id === id)?.name || id)}</span>`).join('<i>→</i>') : '<span>Awaiting first endorsement</span>'}</div><small>${game.pendingBill.endorsements.length} faction endorsement(s)</small></div>` : '';
-  const history = passed.map((entry) => {
-    const item = BILLS.find((candidate) => candidate.id === entry.id);
-    const boostVal = Number(entry.boost !== undefined ? entry.boost : 3.5);
-    const sign = boostVal >= 0 ? '+' : '';
-    return item ? `<div class="passed-bill"><span>${entry.stateId || entry.year}</span><b>${safe(item.name)} (${sign}${boostVal.toFixed(1)} support in ${safe(entry.stateName || entry.stateId || 'state')})</b></div>` : '';
-  }).join('');
-  return `${billStatus}${history ? `<div class="passed-bills"><small>Recently enacted</small>${history}</div>` : ''}`;
+  const book = game.government?.statuteBook;
+  const entries = Object.entries({ federal: book?.federal || [], ...book?.states })
+    .flatMap(([place, laws]) => laws.map(law => ({ ...law, place })))
+    .sort((a, b) => b.passageCycle - a.passageCycle).slice(0, 5);
+  return `<button type="button" class="button button-small" data-main-tab="governing">Open Legislation</button>
+    <div class="passed-bills"><small>Recent Statute Book entries</small>${entries.map(e =>
+      `<div class="passed-bill"><span>${safe(e.place)} · ${e.passageCycle}</span><b>${safe(window.PartyChairEngine.lawsCatalog.find(l => l.id === e.id)?.name || e.id)}</b></div>`
+    ).join('') || 'No statutes yet.'}</div>`;
 }
 
 function step4WorkMarkup() {
@@ -3705,15 +3680,6 @@ function step4WorkMarkup() {
   const canAffordPp = (cost) => currentPp >= cost;
   const disabled = game.phase === 'complete' ? 'disabled' : '';
   const identity = playerIdentity();
-  const activeBill = BILLS.find((bill) => bill.id === game.pendingBill?.id);
-  const happiness = game.sittingMemberHappiness ?? 70;
-  const requiredEndorsements = happiness >= 75 || (happiness >= 55 && game.seats >= 218) ? 2 : 3;
-  const unpassedBills = BILLS;
-  const leastExpensiveBill = Math.min(...unpassedBills.map((bill) => bill.cost));
-  const endorsers = availableBillEndorsers();
-
-  // REQ-14: State-Targeted Policy Bills (States where player party controls >= 1 legislative chamber)
-  const billEligibleStates = STATES.filter((s) => V07 ? V07.canIntroduceBillInState(game, s.id, identity) : true);
 
   // REQ-168: Tour pool strictly restricted to actively appointed Party Leaders
   const appointedLeaderIds = Object.values(game.leadershipRoles?.player || game.player?.leadershipRoles || {}).filter(Boolean);
@@ -3746,7 +3712,7 @@ function step4WorkMarkup() {
       </div>
       <div class="v13-action-pool-meter">
         <span class="v13-action-counter-pill">[ ${currentPp} Political Power Available ]</span>
-        <p>Spend Political Power (PP) and committee funds on 50-state operations, legislative bills, voter drives, and candidate recruitment before advancing to primaries and the general campaign.</p>
+        <p>Spend Political Power (PP) and committee funds on 50-state operations, voter drives, and candidate recruitment before advancing to primaries and the general campaign.</p>
       </div>
       ${activeEraFeedbackBannerMarkup()}
 
@@ -3869,37 +3835,7 @@ function step4WorkMarkup() {
           })()}
         </div>
 
-        <!-- 4. State-Targeted Policy Bill -->
-        ${(() => {
-          const billSignoff = (activeBill && window.PartySystemsEngine)
-            ? window.PartySystemsEngine.getBillSignoffRequirement(game, game.pendingBill)
-            : { required: false, canPass: true, hasLabor: true, hasBusiness: true };
-          const signoffNote = billSignoff.required
-            ? `<div style="margin:6px 0 8px;font-size:12px;color:${billSignoff.canPass ? '#6ee7b7' : '#fbbf24'}"><b>Tripartite Compact Sign-Off:</b> Labor Bloc ${billSignoff.hasLabor ? '✓ Secured' : '· Required'} &nbsp;|&nbsp; Business Bloc ${billSignoff.hasBusiness ? '✓ Secured' : '· Required'}</div>`
-            : '';
-          return activeBill
-            ? `<div class="action-card v07-card-highlight">
-                <div class="action-head"><i>⌁</i><b>Pending Bill: ${safe(activeBill.name)} (${safe(game.pendingBill.stateId)})</b><span>0 PP · Continuation</span></div>
-                <p>Enacting in ${safe(game.pendingBill.stateName || game.pendingBill.stateId)} tests local alignment. Policies that resonate with local voters rally enthusiastic support, while measures out of step with state sentiment risk public backlash. Endorsements: ${game.pendingBill.endorsements.length}/${requiredEndorsements}.</p>
-                ${signoffNote}
-                <div class="inline-controls">
-                  <select id="bill-endorser">${endorsers.map((faction) => `<option value="${faction.id}">${safe(faction.name)}</option>`).join('')}</select>
-                  <button type="button" class="button button-small" data-action="endorse-bill" ${disabled || !endorsers.length ? 'disabled' : ''}>Win Support</button>
-                  <button type="button" class="button button-small button-gold" data-action="pass-bill" ${disabled || game.pendingBill.endorsements.length < requiredEndorsements || (billSignoff.required && !billSignoff.canPass) || game.treasury < 3 ? 'disabled' : ''}>Enact ($3M)</button>
-                </div>
-              </div>`
-            : `<div class="action-card">
-                <div class="action-head"><i>§</i><b>State-Targeted Policy Bill</b><span>5 PP · $2–3M</span></div>
-                <p>Requires controlling at least 1 chamber in the target state legislature (${billEligibleStates.length} eligible states). Passing signature state legislation tests regional alignment—promising meaningful local momentum if received well, but risking voter backlash if mismatched.</p>
-                ${billEligibleStates.length
-                  ? `<div class="inline-controls">
-                      <select id="bill-state">${billEligibleStates.map((s) => `<option value="${s.id}" ${s.id === getSelectedActionState('bill-state', billEligibleStates[0]?.id) ? 'selected' : ''}>${s.id} · ${safe(s.name)}</option>`).join('')}</select>
-                      <select id="bill-choice">${unpassedBills.map((bill) => `<option value="${bill.id}">${safe(bill.name)} · ${money(bill.cost)}</option>`).join('')}</select>
-                      <button type="button" class="button button-small" data-action="introduce-bill" ${disabled || !canAffordPp(5) || game.treasury < leastExpensiveBill ? 'disabled' : ''}>Introduce (5 PP)</button>
-                    </div>`
-                  : `<small class="v07-warn-note">Your party currently controls zero state legislative chambers. Win state legislative races to unlock state policy bills.</small>`}
-              </div>`;
-        })()}
+        <div class="action-card"><h3>Legislation</h3><p>Negotiate and vote during Governing.</p>${legislationMarkup()}</div>
 
         <!-- 6. Recruit State Candidate -->
         <div class="action-card">
@@ -9223,7 +9159,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
 
       <div class="v07-state-toolbar">
         <input type="search" id="state-search" placeholder="Search state name or code (e.g. Ohio, AK, PA)..." value="${safe(stateSearch)}">
-        <label class="v07-inline-check"><input type="checkbox" id="state-bill-eligible" style="width:18px;height:18px;min-width:18px;min-height:18px;accent-color:var(--gold)" ${stateBillEligibleOnly ? 'checked' : ''}> Bill-Eligible States Only (Control ≥1 chamber)</label>
+        <label class="v07-inline-check"><input type="checkbox" id="state-bill-eligible" style="width:18px;height:18px;min-width:18px;min-height:18px;accent-color:var(--gold)" ${stateBillEligibleOnly ? 'checked' : ''}> Can propose legislation (Governing tier 3+)</label>
       </div>
 
       <div class="v07-states-layout">
@@ -9242,7 +9178,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
               <span class="state-code">${state.id}</span>
               <div>
                 <b>${safe(state.name)} <span class="${pipClass}" title="${safe(pipTitle)}"></span></b>
-                <small>${chaptersHere} ch. · ${eligible ? 'Bill OK' : 'No leg.'}${fedProfile?.inReceivership ? ' · Receivership' : ''}</small>
+                <small>${chaptersHere} ch. · ${eligible ? 'Can propose' : 'Limited access'}${fedProfile?.inReceivership ? ' · Receivership' : ''}</small>
                 ${(sysBadgesCompact || btBadgeCompact) ? `<div class="v159-state-badges-row" style="margin-top:3px">${sysBadgesCompact}${btBadgeCompact}</div>` : ''}
               </div>
               <span class="v07-state-leader" style="--party:${top.color}"><i></i>${game.phase === 'complete' ? `${Math.round(stSupport[top.id])}%` : (top.id === 'people' ? 'Dem' : 'GOP')}</span>
@@ -9306,7 +9242,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
               <button type="button" class="button button-small" data-quick-chapter="${activeState.id}" ${game.phase === 'complete' || game.treasury < 1 ? 'disabled' : ''}>Open State Chapter ($1M)</button>
             </div>
             <div class="v07-kpi-box">
-              <small>State Legislature & Bills</small>
+              <small>State Legislature & Statutes</small>
               <b>Lower: ${formatPartyDisplayName(stateLeg[0], 'short')} · Upper: ${formatPartyDisplayName(stateLeg[1], 'short')}</b>
               ${(() => {
                 const seoList = (game.sittingMembers || []).filter((m) => m.office === 'statewide_executive' && m.stateId === activeState.id);
@@ -9317,7 +9253,8 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
                 </div>`;
               })()}
               <span>State House seats: D ${seatBreakdown.people || 0} · R ${seatBreakdown.heritage || 0}</span>
-              <span class="${billEligible ? 'v07-ok-text' : 'v07-muted-text'}">${billEligible ? `✓ Eligible for State Policy Bill (${playerChambers}/2 chambers)` : '✕ Control at least 1 chamber to introduce bills'}</span>
+              <span>${billEligible ? 'Can propose legislation' : 'Limited legislative access'}</span>
+              ${game.government?.statuteBook.states[activeState.id] ? `<button class="button" data-main-tab="governing" data-state-laws="${safe(activeState.id)}">Legislation</button>` : ''}
             </div>
             <div class="v07-kpi-box">
               <small>Presidential & Support Forecast</small>
@@ -9959,7 +9896,7 @@ function partyInfoTabMarkup() {
           </section>
           <section class="panel section-panel">
             <div class="eyebrow">Legislative Session · ${game.year}</div>
-            <h2>State Policy Bills</h2>
+            <h2>Statute Book</h2>
             <div class="legislation-list">${legislationMarkup()}</div>
           </section>
         </aside>
@@ -10832,7 +10769,7 @@ function kingmakerModalMarkup() {
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'electoral_reform' ? 'selected' : ''}" data-kingmaker-concession="electoral_reform">
               <b>Electoral Reform & Ballot Access</b>
-              <small>Seek sponsorship for voting legislation (FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional) and automatic ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
+              <small>Secure a Governing proposal for voting legislation (FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional) and separate automatic party ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'stronghold_funding' ? 'selected' : ''}" data-kingmaker-concession="stronghold_funding">
               <b>Stronghold State Funding</b>
@@ -10953,12 +10890,12 @@ function contingentElectionModalMarkup() {
             <small>Secure a premier Cabinet seat for your party's leadership inside the incoming administration.</small>
           </button>
           <button type="button" class="v159-option-card ${contingentConcession === 'platform' ? 'selected' : ''}" data-contingent-concession="platform">
-            <b>Binding Platform Planks</b>
-            <small>Bind the incoming White House to adopt 3 core policy planks from your coalition manifesto.</small>
+            <b>Coalition Policy Proposals</b>
+            <small>Seek Governing proposals for up to three coalition priorities.</small>
           </button>
           <button type="button" class="v159-option-card ${contingentConcession === 'electoral_reform' ? 'selected' : ''}" data-contingent-concession="electoral_reform">
             <b>Multi-State Electoral Reform</b>
-            <small>Request legislation for FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional voting reforms across 4 battleground states.</small>
+            <small>Secure Governing proposals for FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional voting reforms across 4 battleground states.</small>
           </button>
         </div>
 
@@ -13962,11 +13899,6 @@ function bind() {
     if (action === 'chapter') {
       payload.stateId = document.querySelector('#chapter-state')?.value || mapState;
     }
-    if (action === 'introduce-bill') {
-      payload.billId = document.querySelector('#bill-choice')?.value;
-      payload.stateId = document.querySelector('#bill-state')?.value;
-    }
-    if (action === 'endorse-bill') payload.factionId = document.querySelector('#bill-endorser')?.value;
     if (action === 'tour') {
       payload.memberId = document.querySelector('[data-dup-id="tour-member"]')?.value;
       payload.stateId = document.querySelector('#tour-state')?.value;
@@ -15452,7 +15384,6 @@ window.PartyChairApp = {
   partyDoctrineBadgeMarkup,
   getStateElectoralBadgesMarkup,
   getStateBreakthroughBadgeMarkup,
-  electoralReformModalMarkup,
   kingmakerModalMarkup,
   contingentElectionModalMarkup,
   identityCrisisModalMarkup,

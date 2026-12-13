@@ -218,7 +218,9 @@
       return { ...game, government };
     }
 
-    function partnerPrice(game, partyId, stateId, { cost, law, tier }) {
+    function partnerPrice(game, partyId, stateId, { cost, law, tier, repeal }) {
+      if (!repeal && game.government.proposals.some(p => p.sponsor === partyId && p.stateId === stateId &&
+        p.id === law.id && (p.tier !== 'bold' || tier === 'bold'))) return { resistant: false, amount: 0 };
       const resistant = reluctant(game, partyId, law, tier, stateId);
       return { resistant, amount: Math.ceil(cost * (resistant ? 2 : .5)) };
     }
@@ -228,7 +230,7 @@
     }
 
     // A deal commits a partner's caucus. The player must still whip their own votes.
-    function negotiate(game, access, request, cost, law, tier) {
+    function negotiate(game, access, request, cost, law, tier, repeal) {
       const pid = getPlayerPartyId(game);
       const partners = new Set();
       const contracts = [];
@@ -237,7 +239,7 @@
         check(access.tier >= 3 && partyId !== pid && !partners.has(partyId) &&
           access.chambers.some(c => c.seats[partyId]) && game.parties?.[partyId], 'Invalid proactive offer');
         const prior = game.government.legislativeDeals.filter(d => d.partyId === partyId);
-        const { resistant, amount } = partnerPrice(game, partyId, request.stateId, { cost, law, tier });
+        const { resistant, amount } = partnerPrice(game, partyId, request.stateId, { cost, law, tier, repeal });
         check(!resistant || type === 'pp', 'Major party requires PP for voting reform');
         if (type === 'pp') price += amount;
         else if (type === 'chip' || type === 'voteCredit') check(prior.some(d => d.type === type &&
@@ -293,7 +295,7 @@
         const debt = law.tiers[tier].effects?.immediate?.conditions?.federalDebt ?? 0;
         check(api.canAffordFederalDebtChange(game, debt), 'Federal debt limit exceeded');
       }
-      const deal = negotiate(game, access, request, cost, law, tier);
+      const deal = negotiate(game, access, request, cost, law, tier, repeal);
       const offer = incoming ? game.government.incomingOffers.find(o => o.offerId === request.offerId) : null;
       if (incoming) {
         check(offer && offer.sponsor === sponsor && offer.stateId === stateId && offer.lawId === law.id &&
@@ -351,10 +353,15 @@
       const governorApproved = !protectedLaw || governor === pid || governor === 'player';
       const complete = !protectedLaw || chambers.length ===
         (game.stateHouseSeatCounts?.[stateId]?.chamber === 'unicameral' ? 1 : 2);
-      const passed = complete && governorApproved && chambers.every(c => c.yes >= c.threshold);
+      const supporting = stateId ? factions.filter(f => positions[f.id].aligned || whips[f.id]) : [];
+      if (stateId) for (const id of deal.partners) supporting.push(...caucus(game, id));
+      if (offer) supporting.push(...caucus(game, sponsor).filter(f =>
+        offer.sponsorWhips.includes(f.id) || stance(f, law, tier, repeal).aligned));
+      const signoff = stateId && api.getPartySystemsEngine()?.getBillSignoffRequirement?.(game, supporting);
+      const passed = (!signoff?.required || signoff.canPass) && complete && governorApproved && chambers.every(c => c.yes >= c.threshold);
 
       const penalty = !passed && action !== 'block' ? Math.ceil(cost / 4) : 0;
-      return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty, governorApproved,
+      return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty, governorApproved, signoff,
         cost: (incoming ? 0 : cost) + whipCost + (passed ? deal.price : 0), partnerCost: passed ? deal.price : 0, whipCost, contracts: deal.contracts };
     }
 
@@ -373,7 +380,8 @@
         .sort((a, b) => a[1].whipCost - b[1].whipCost);
       for (const [id] of dissent) {
         if (result.passed) break;
-        if (!result.chambers.some(c => c.yes < c.threshold && c.votes.some(v => v.factionId === id && v.seats))) continue;
+        if ((!result.signoff?.required || result.signoff.canPass) &&
+            !result.chambers.some(c => c.yes < c.threshold && c.votes.some(v => v.factionId === id && v.seats))) continue;
         request.whips[id] = 'pp';
         result = resolveLegislativeVotes(game, request);
       }
@@ -417,6 +425,8 @@
       const represented = ids.filter(id => id !== player && game.parties[id] && !game.dissolvedParties?.includes(id));
       if (!represented.length) return;
       for (const law of api.lawsCatalog) {
+        // Campaign-specific measures enter AI agendas once a campaign has pledged them.
+        if (law.campaignPledge && !game.government.proposals.some(p => p.id === law.id)) continue;
         if (!canProposeLaw(game, law, stateId) || active.some(e => e.id === law.id)) continue;
         for (const tier of ['standard', 'moderate', 'bold']) {
           if (!law.tiers[tier]) continue;
@@ -428,7 +438,9 @@
           const resistant = new Set(represented.filter(id => reluctant(game, id, law, tier, stateId)));
           for (const sponsor of represented) {
             const request = game.stateBillRequests?.[stateId];
-            const requested = request?.id === law.id && (!request.sponsor || request.sponsor === sponsor);
+            const requested = (request?.id === law.id && (!request.sponsor || request.sponsor === sponsor)) ||
+              game.government.proposals.some(p => p.stateId === stateId && p.id === law.id && p.tier === tier &&
+                (!p.sponsor || p.sponsor === sponsor));
             const map = law.mapStrategy && game.redistrictingWarRoom?.controlledStates.find(s => s.stateId === stateId);
             if (map && (map.controlType === 'player_trifecta' || map.controlType === 'split' ||
               (map.controllingParty && map.controllingParty !== sponsor) ||
@@ -445,7 +457,7 @@
             const priorityBill = [law.id, law.domain].includes(priority(leader));
             const controls = chambers.every(c => c.seats[sponsor] > c.total / 2);
             const compromise = controls && tier === 'moderate' && fit.distance <= 4;
-            if (!urgency && !priorityBill && !fit.aligned && !compromise) continue;
+            if (!requested && !urgency && !priorityBill && !fit.aligned && !compromise) continue;
             if (!caucus(game, sponsor).some(f => stance(f, law, tier).aligned)) continue;
             const weight = sum(chambers.map(c => (c.seats[sponsor] || 0) / c.total));
             const score = (map ? 200 : requested ? 100 : 0) + urgency - (resistant.has(sponsor) ? 20 : 0) + weight * 5 - fit.distance +
@@ -457,7 +469,7 @@
       let access;
 
       for (const { sponsor, law, tier, cost, budget, resistant } of candidates.sort((a, b) => b.score - a.score)) {
-        const dissent = new Map();
+        const dissent = new Map(), supporters = new Set();
         const votes = chambers.map((c, i) => {
           let yes = 0;
           for (const id of ids) {
@@ -465,7 +477,10 @@
             for (const { f, seats } of rows[i][id]) {
               if (!seats) continue;
               const pos = stance(f, law, tier);
-              if (pos.aligned) yes += seats;
+              if (pos.aligned) {
+                yes += seats;
+                supporters.add(f);
+              }
               else if (id === sponsor) {
                 if (!dissent.has(f.id)) dissent.set(f.id, { cost: pos.whipCost, seats: [] });
                 dissent.get(f.id).seats[i] = seats;
@@ -489,11 +504,18 @@
             votes.forEach((v, i) => totals[i] += row.seats[i] || 0);
           }
           if (votes.some(short)) return null;
+          if (stateId) {
+            const blocs = [...supporters, ...caucus(game, sponsor).filter(f => whips.includes(f.id))];
+            if (includePlayer) blocs.push(...caucus(game, player));
+            const signoff = api.getPartySystemsEngine()?.getBillSignoffRequirement?.(game, blocs);
+            if (signoff?.required && !signoff.canPass) return null;
+          }
           votes.forEach((v, i) => v.yes = totals[i]);
           return { sponsor, lawId: law.id, tier, spend, whips, votes };
         }
         const independent = whip(false);
         if (independent) return independent;
+        if (votes.every(v => v.yes >= v.threshold)) continue;
         const plan = whip(true);
         if (!plan) continue;
         const { spend, whips } = plan;
@@ -514,16 +536,27 @@
       }
     }
 
-    function recordPassage(game, stateId, law, tier, chambers, old, repeal) {
+    function recordPassage(game, stateId, law, tier, chambers, old, repeal, playerBacked = false) {
       if (law.isConstitutionalAmendment) {
         return api.effects.referAmendment(game, law, tier, chambers, repeal);
       }
       const book = game.government.statuteBook;
       const entries = stateId ? book.states[stateId] : book.federal;
       if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
-      if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
+      const fulfilled = p => !repeal && p.stateId === stateId && p.id === law.id &&
+        (p.tier !== 'bold' || tier === 'bold');
+      const commitments = game.government.proposals.filter(fulfilled);
+      const coalitionConcession = commitments.some(p => p.source === 'Confidence-and-supply');
+      game.government.proposals = game.government.proposals.filter(p => !fulfilled(p));
+      const entry = { id: law.id, tier, passageCycle: game.year, rampProgress: 0 };
+      if (playerBacked || commitments.length) entry.playerBacked = true;
+      if (coalitionConcession) entry.coalitionConcession = true;
+      if (!repeal) entries.push(entry);
       if (!stateId) game = api.effects.applyFederalChanges(game, repeal ? null : law, tier, old);
       if (!repeal) game = api.effects.onPassage(game, law, tier, stateId, chambers);
+      if (playerBacked || commitments.length) {
+        game = api.effects.onLegislativeDecision(game, law, stateId, entry, repeal, old);
+      }
       if (stateId && old?.enactedVia === 'ballot_initiative' && game.year - old.passageCycle < 10) {
         const pid = getPlayerPartyId(game);
         const row = game.government.opinion[stateId] || {};
@@ -565,7 +598,7 @@
         if (trade) gov.legislativeDeals.splice(gov.legislativeDeals.indexOf(trade), 1);
         const law = lookup(lawId);
         gov.legislativeActivity[key] = [law.domain, lawId];
-        next = recordPassage(next, stateId, law, tier, votes);
+        next = recordPassage(next, stateId, law, tier, votes, undefined, false, !!trade);
         const factions = law.tiers[tier].effects?.immediate?.factions;
         if (factions) {
           api.effects.refreshPolicy(next);
@@ -659,7 +692,7 @@
             issues.add(law.id);
             gov.promises = gov.promises.filter(p => p.dueYear !== game.year || ![law.domain, law.id].includes(p.priority));
           }
-          next = recordPassage(next, stateId, law, tier, result.chambers, old, repeal);
+          next = recordPassage(next, stateId, law, tier, result.chambers, old, repeal, true);
           api.effects.refreshPolicy(next);
           const factions = law.tiers[tier].effects?.immediate?.factions;
           if (!repeal && factions) next = api.effects.coolFactions(next, factions, stateId);

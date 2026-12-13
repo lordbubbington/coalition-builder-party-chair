@@ -563,6 +563,10 @@
       };
     }
 
+    if (id === 'ev_t2_05') Object.assign(choices[0], {
+      id: 'co_sponsor_rcv', label: 'Co-sponsor ranked-choice legislation in ' + ctx.stateId,
+      summary: 'Place ranked ballots on the Governing agenda. Passage requires a legislative vote.',
+    });
     return choices;
   }
 
@@ -607,7 +611,9 @@
         history: Array.isArray(game.campaignEvents.history) ? game.campaignEvents.history.slice(-MAX_HISTORY) : [],
         firedEventIds: Array.isArray(game.campaignEvents.firedEventIds) ? game.campaignEvents.firedEventIds.slice(-120) : [],
         activeArcs: Array.isArray(game.campaignEvents.activeArcs) ? game.campaignEvents.activeArcs : [],
-        pendingEvent: null, // [v0.19.5.1] Clear stale pending events while campaign events are disabled
+        // Keep only current RCV co-sponsorship decisions while random events are disabled.
+        pendingEvent: game.campaignEvents.pendingEvent?.id === 'ev_t2_05' &&
+          game.campaignEvents.pendingEvent.year === game.year ? game.campaignEvents.pendingEvent : null,
         jackpotTriggered: Boolean(game.campaignEvents.jackpotTriggered),
         jackpotYear: game.campaignEvents.jackpotYear ?? null,
         rivalReactions: Array.isArray(game.campaignEvents.rivalReactions) ? game.campaignEvents.rivalReactions.slice(-10) : [],
@@ -1087,6 +1093,9 @@
     ev.resolved = true;
     ev.chosenId = choice.id;
     ev.outcome = { tag: outcomeTag, notes: outcomeNotes, regResult, jackpotResult, rivalReaction };
+    if (ev.id === 'ev_t2_05' && choice.id === 'co_sponsor_rcv') {
+      global.PartyChairEngine.queueLawProposal(game, ctx.stateId, 'ranked_ballots', 'RCV co-sponsorship');
+    }
     ce.firedEventIds = [...(ce.firedEventIds || []).filter((id) => id !== ev.id), ev.id].slice(-120);
     ce.history = [...(ce.history || []), {
       year: ev.year,
@@ -1248,8 +1257,7 @@
   }
 
   function renderOverlays(game) {
-    // [v0.19.5] Campaign events temporarily disabled
-    return '';
+    return game?.campaignEvents?.pendingEvent?.id === 'ev_t2_05' ? renderBreakingNewsModal(game) : '';
   }
 
   const _uiBridge = { game: null, hooks: {} };

@@ -203,6 +203,8 @@
         ${e.enactedVia === 'ballot_initiative' ? '<p>Ballot initiative · Repeal or replacement requires two-thirds of each chamber and governor approval.</p>' : ''}
         <p>Passed ${e.passageCycle} · ${e.rampProgress >= end ? 'Ramp complete' : `Ramp ${e.rampProgress}/${end} cycles`}
         · ${effective.includes(e) ? 'Active' : 'Preempted by federal law'}</p>
+        ${e.coalitionConcession ? '<p>Coalition concession enacted</p>' : ''}
+        ${e.supportBoost != null && effective.includes(e) ? `<p>State support ${e.supportBoost > 0 ? '+' : ''}${e.supportBoost.toFixed(1)}%</p>` : ''}
         ${effectSummary(g, e, l?.tiers[e.tier]?.effects, effective.includes(e))}</div>
         ${sid !== ui.sid ? button('inspect', 'Open ' + place(sid), sid) :
           l && !l.permanent ? button('repeal', l.isConstitutionalAmendment ? 'Propose repeal amendment' : 'Repeal', e.id,
@@ -294,7 +296,7 @@
     return `<div class="gov-row">${select('action', 'Floor action', actions, r.action)}
       ${parties.map(id => {
         const { amount, resistant } = E.quotePartner(g, r, id);
-        const terms = { '': 'No offer', pp: `Pay ${amount} PP${resistant ? ' · Voting-law resistance premium (2× bill cost)' : ''}` };
+        const terms = { '': 'No offer', pp: amount === 0 ? 'Call in sponsorship · 0 PP' : `Pay ${amount} PP${resistant ? ' · Voting-law resistance premium (2× bill cost)' : ''}` };
         const prior = g.government.legislativeDeals.filter(d => d.partyId === id);
         const committed = type => prior.some(d => d.type === type && d.stateId === r.stateId);
         const offer = r.offers.find(o => o.partyId === id);
@@ -352,6 +354,7 @@
     const symbolic = vote.action === 'symbolic';
     const pp = E.getPoliticalPower(g);
     return `<h3>${symbolic ? 'Symbolic bill · no floor vote' : vote.passed ? 'Projected to pass' : 'Projected to fail'}</h3>
+      ${vote.signoff?.required && !vote.signoff.canPass ? `<p>Tripartite signoff needs ${vote.signoff.missing.join(' and ')} support. Whip dissenters or negotiate with a partner.</p>` : ''}
       <div class="gov-row">${vote.chambers.map(c => `<strong>${title(c.office)} · ${c.yes} yes / ${c.threshold} needed · ${c.outside} outside</strong>`).join('')}</div>
       ${Object.entries(vote.positions).map(([id, p]) => {
         const f = g.factions.find(item => item.id === id);
@@ -374,7 +377,9 @@
   }
 
   function commitments(g) {
-    return `<article><h3>Commitments</h3>${g.government.promises.map(p => {
+    return `<article><h3>Commitments</h3>${(g.government.proposals || []).map((p, i) =>
+      `<p>${esc(place(p.stateId))} · ${esc(law(p.id).name)} (${p.tier}) · ${esc(p.source)}${p.sponsor ? ' · ' + esc(p.sponsor) : ''} · Awaiting passage ${button('pledge', 'Review legislation', String(i))}</p>`
+    ).join('')}${g.government.promises.map(p => {
       const f = g.factions.find(f => f.id === p.factionId);
       const loss = Math.min(30, g.factionHappiness?.[p.factionId] ?? f?.happiness ?? 50);
       const friction = Math.min(45, 100 - (f?.frictionIndex || 0));
@@ -497,6 +502,14 @@
       ui.notice = '';
       try {
         if (action === 'jump') ui = { ...fresh(), sid: key };
+        if (action === 'pledge') {
+          const p = g.government.proposals[Number(key)];
+          const target = law(p.id);
+          const entries = p.stateId ? g.government.statuteBook.states[p.stateId] : g.government.statuteBook.federal;
+          const previous = entries.find(e => e.id === p.id ||
+            (target.exclusiveGroup && law(e.id)?.exclusiveGroup === target.exclusiveGroup));
+          ui = { ...fresh(), sid: p.stateId || '', domain: target.domain, strengths: { [p.id]: p.tier }, replace: previous?.id };
+        }
         if (action === 'inspect') ui = { ...fresh(), sid: key, view: 'Statute Book' };
         if (action === 'view' || action === 'cancel' || action === 'replace')
           ui = { ...fresh(), sid: ui.sid, view: action === 'view' ? key : 'Laws', replace: action === 'replace' ? key : undefined };

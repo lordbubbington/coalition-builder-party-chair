@@ -1011,13 +1011,18 @@
     }
 
     // Statewide changes require a floor vote. Party qualification awards above remain immediate.
-    const count = Number(fx.enactAntiSpoilerReformStates || (fx.enactReform ? targetStates.length : 0));
+    const count = Number(fx.proposeAntiSpoilerReformStates || fx.enactAntiSpoilerReformStates || (fx.enactReform ? targetStates.length : 0));
     if (count > 0) {
       const system = typeof fx.enactReform === 'string' ? fx.enactReform
         : fx.enactReform?.allRaces || fx.enactReform?.legislative || 'rcv';
       const targets = [...new Set([...targetStates, ...ALL_FIFTY_STATES])].filter(sid =>
-        next.government?.statuteBook.states[sid] && !next.government.policy[sid]?.votingSystem);
-      for (const sid of targets.slice(0, count)) globalThis.PartyChairEngine.queueVotingBill(next, sid, system);
+        next.government?.statuteBook.states[sid] && (fx.enactReform || !['rcv', 'approval'].includes(next.government.policy[sid]?.votingSystem)));
+      for (const sid of targets.slice(0, count)) {
+        const engine = globalThis.PartyChairEngine;
+        if (engine.lawsCatalog.some(l => l.id === system && l.scope === 'state' && l.isVotingLaw))
+          engine.queueLawProposal(next, sid, system, 'Autopsy');
+        else engine.queueVotingBill(next, sid, system);
+      }
     }
 
     // 14. Caucus Strength & Historic Hardening

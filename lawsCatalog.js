@@ -120,6 +120,30 @@
 
   /** @type {Law[]} */
   const laws = [
+    { id: 'civic-compact', name: 'Civic Service Compact', scope: 'state', domain: 'state-federal',
+      size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 5, social: 5, gov: 7 },
+      constituency: { axis: 'local', delta: 0.1, supporters: ['establishment-liberals', 'frontier-suburban-moderates', 'nationalist-populists', 'faith-flag-conservatives'] },
+      tiers: { standard: { effects: { immediate: { conditions: { publicSafetyStability: 2 } } }, directionalPreview: ['Coordinates national service with local priorities.'] } } },
+    { id: 'open-records', name: 'Open Local Government Act', scope: 'state', domain: 'corruption-ethics',
+      size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 5, social: 5, gov: 3 },
+      constituency: { axis: 'local', delta: -0.1, supporters: ['progressive-activists', 'frontier-suburban-moderates', 'liberty-western-mavericks', 'liberty-civil-hawks'] },
+      tiers: { standard: { effects: { immediate: { conditions: { civilLibertiesInstitutions: 2 } } }, directionalPreview: ['Gives state and local members more oversight.'] } } },
+    { id: 'small-business', name: 'Independent Business Credit', scope: 'state', domain: 'business-regulation',
+      size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 7, social: 5, gov: 6 },
+      constituency: { axis: 'economic', delta: 0.1, supporters: ['frontier-suburban-moderates', 'market-country-club', 'heartland-institutionalists', 'liberty-market-pragmatists'] },
+      tiers: { standard: { effects: { immediate: { conditions: { economy: 2 } } }, directionalPreview: ['Offers a targeted credit for small employers.'] } } },
+    { id: 'clean-industry', name: 'Clean Industry Compact', scope: 'state', domain: 'climate',
+      size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 4, social: 5, gov: 5 },
+      constituency: { axis: 'climate', delta: -0.1, supporters: ['progressive-activists', 'labor-industrial-populists', 'market-country-club', 'green-ecosocialists'] },
+      tiers: { standard: { effects: { immediate: { conditions: { environment: 2 } } }, directionalPreview: ['Pairs cleaner production with workforce investment.'] } } },
+    { id: 'local-transit', name: 'Community Transit Grants', scope: 'state', domain: 'transportation',
+      size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 4, social: 5, gov: 5 },
+      constituency: { axis: 'economic', delta: -0.1, supporters: ['establishment-liberals', 'labor-industrial-populists', 'community-faith-pillar', 'heartland-institutionalists'] },
+      tiers: { standard: { effects: { immediate: { conditions: { publicServices: 2 } } }, directionalPreview: ['Funds local transit and connects more people to work.'] } } },
+    federalReform('open-primaries', 'Open Primaries', 'Open federal primaries to unaffiliated voters',
+      { openPrimaries: true }, { campaignPledge: true }),
+    federalReform('anti-bundling', 'Campaign Bundling Restrictions', 'Restrict bundled contributions and require independent audits',
+      { antiBundling: true }, { campaignPledge: true, domain: 'corruption-ethics', isVotingLaw: false }),
     ...systems('legislative', 'State legislature', { plurality: 'Plurality', proportional: 'List PR',
       open_list_proportional: 'Open-list PR', stv: 'Single transferable vote', mmp: 'Mixed-member proportional' }),
     ...systems('votingSystem', 'Single winner', { plurality: 'Plurality', approval: 'Approval' }),
@@ -158,6 +182,8 @@
   }, {
     id: 'childcare', name: 'Childcare Allowance', scope: 'both', domain: 'childcare',
     size: 'standard', constitutionalDomain: 'federal_preempts',
+    // Family Care Partnership uses the state childcare tiers.
+    constituency: { axis: 'social', delta: -0.1, supporters: ['labor-industrial-populists', 'community-faith-pillar', 'faith-flag-conservatives', 'heartland-institutionalists'] },
     ideologicalProfile: { econ: 3, social: 4, gov: 4 },
     tiers: { moderate: childcare(1), standard: childcare(2) },
   }, {

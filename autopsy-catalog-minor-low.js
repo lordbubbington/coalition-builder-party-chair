@@ -744,8 +744,8 @@
         name: 'Electoral Reform Breakthrough',
         theme: 'Anti-Spoiler Reform',
         stateTargeting: { mode: 'reform_states', count: 1 },
-        effects: { enactAntiSpoilerReformStates: 1, waveMomentum: 2.6, independentTrust: 10 },
-        summaryTemplate: 'Pass RCV/Approval voting reform in {STATES} (+2.6 Wave Momentum, +10 Independent Trust).',
+        effects: { proposeAntiSpoilerReformStates: 1, waveMomentum: 2.6, independentTrust: 10 },
+        summaryTemplate: 'Request RCV legislation in {STATES} (+2.6 Wave Momentum, +10 Independent Trust).',
       },
     ],
 

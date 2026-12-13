@@ -23,7 +23,7 @@ const LOAD_ORDER = [
   'media-shocks-system.js', 'campaign-overhaul.js', 'redistricting-ballot-system.js',
   'coalition-politics-system.js', 'faction-era-stability.js', 'presidential-primaries.js',
   'voting-reforms-core.js', 'trifecta-reforms-core.js', 'off-cycle-interlude.js',
-  'engine.js',
+  'lawsCatalog.js', 'legislative-engine.js', 'government-effects.js', 'engine.js',
 ];
 
 for (const f of LOAD_ORDER) {
@@ -314,24 +314,11 @@ test('5. All 12 Migrated Strategic Actions charge exact PP costs and never spend
     }
   }
 
-  // 5e. State-Targeted Policy Bill: introduce-bill (5 PP), endorse-bill (0 PP), pass-bill (0 PP)
-  const billsList = window.PartyChairData.BILLS || window.PartyChairData.VERSION_01_BILLS || [];
-  const eligibleBillState = window.PartyChairData.STATES.find((s) => window.PartyChairV07.canIntroduceBillInState(cur, s.id, 'people'));
-  assert.ok(billsList.length > 0 && eligibleBillState, 'bills and eligible state exist');
-  const firstBill = billsList[0];
-  const ppBeforeBill = Eng.getPoliticalPower(cur);
-  cur = Eng.takeAction(cur, 'introduce-bill', { stateId: eligibleBillState.id, billId: firstBill.id });
-  assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeBill - 5, 'introduce-bill spent 5 PP');
-  assert.ok(cur.pendingBill, 'pendingBill created');
-  const sup1 = firstBill.supporters[0];
-  cur = Eng.takeAction(cur, 'endorse-bill', { factionId: sup1 });
-  assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeBill - 5, 'endorse-bill spent 0 PP');
-  // Test pass-bill continuation step also spends 0 PP (unlocks once endorsements >= 2)
-  cur = Eng.takeAction(cur, 'endorse-bill', { factionId: firstBill.supporters[1] || 'organizers' });
-  if (cur.pendingBill && cur.pendingBill.endorsements.length >= 2) {
-    cur.sittingMemberHappiness = 85;
-    cur = Eng.takeAction(cur, 'pass-bill', {});
-    assert.strictEqual(Eng.getPoliticalPower(cur), ppBeforeBill - 5, 'pass-bill spent 0 PP');
+  // Retired recruitment actions cannot spend PP or create a parallel bill.
+  for (const action of ['introduce-bill', 'endorse-bill', 'pass-bill']) {
+    const attempted = Eng.takeAction(cur, action, { stateId: 'PA', billId: 'local-transit' });
+    assert.strictEqual(Eng.getPoliticalPower(attempted), Eng.getPoliticalPower(cur));
+    assert.ok(!attempted.pendingBill);
   }
 
   // 5f. Statewide Voter Registration & Outreach (10 PP at Tier 5, Free $0M)

@@ -29,9 +29,9 @@ const mockAppElement = {
 };
 
 global.document = {
-  querySelector: () => mockAppElement,
-  querySelectorAll: () => [mockAppElement],
-  getElementById: () => mockAppElement,
+  querySelector: selector => selector === '#app' ? mockAppElement : null,
+  querySelectorAll: () => [],
+  getElementById: id => id === 'app' ? mockAppElement : null,
   addEventListener: () => {},
 };
 
@@ -66,7 +66,7 @@ const scripts = [
   'leading-faction-system.js',
   'faction-era-stability.js',
   'v0185-playtest-fixes.js',
-  'engine.js',
+  'lawsCatalog.js', 'legislative-engine.js', 'government-effects.js', 'engine.js', 'government-ui.js',
   'app.js',
 ];
 
@@ -167,7 +167,7 @@ const BallotAccess = window.BallotAccess;
     assert(game.darkMoneyBlocs.activeBlocs.includes('wall_street_finance_pac'), 'Wall Street PAC must be active');
 
     // Enact Wealth Tax bill
-    game.passedBills = [...(game.passedBills || []), { id: 'wealth-tax', stateId: 'US', year: 2028 }];
+    game.government.statuteBook.federal.push({ id: 'wealth-tax', playerBacked: true });
     game = Engine.checkDonorRedLineRevolts(game);
 
     assert(game.darkMoneyBlocs.blocs.wall_street_finance_pac.revolted, 'Wall Street PAC must revolt on wealth tax enactment');
@@ -178,14 +178,14 @@ const BallotAccess = window.BallotAccess;
     // Energy Independence revolt on carbon-tax
     let g1 = Engine.createGame({ baseTemplateId: 'people' });
     g1 = Engine.partnerWithDarkMoneyBloc(g1, 'energy_independence_pac');
-    g1.passedBills = [{ id: 'carbon-tax', stateId: 'US', year: 2028 }];
+    g1.government.statuteBook.federal.push({ id: 'carbon-tax', playerBacked: true });
     g1 = Engine.checkDonorRedLineRevolts(g1);
     assert(g1.darkMoneyBlocs.blocs.energy_independence_pac.revolted, 'Energy PAC must revolt on carbon tax');
 
     // Pharma revolt on drug-price-caps
     let g2 = Engine.createGame({ baseTemplateId: 'people' });
     g2 = Engine.partnerWithDarkMoneyBloc(g2, 'pharma_health_pac');
-    g2.passedBills = [{ id: 'drug-price-caps', stateId: 'US', year: 2028 }];
+    g2.government.statuteBook.federal.push({ id: 'drug-price-caps', playerBacked: true });
     g2 = Engine.checkDonorRedLineRevolts(g2);
     assert(g2.darkMoneyBlocs.blocs.pharma_health_pac.revolted, 'Pharma PAC must revolt on drug price caps');
 
@@ -199,7 +199,7 @@ const BallotAccess = window.BallotAccess;
     // Grassroots network revolt on corporate PAC alliance bill
     let g4 = Engine.createGame({ baseTemplateId: 'people' });
     g4 = Engine.partnerWithDarkMoneyBloc(g4, 'grassroots_small_dollar_pac');
-    g4.passedBills = [{ id: 'corporate-pac-alliance', stateId: 'US', year: 2028 }];
+    g4.government.statuteBook.federal.push({ id: 'corporate-pac-alliance', playerBacked: true });
     g4 = Engine.checkDonorRedLineRevolts(g4);
     assert(g4.darkMoneyBlocs.blocs.grassroots_small_dollar_pac.revolted, 'Grassroots Network must revolt on corporate PAC alliance');
   });

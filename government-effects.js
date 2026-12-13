@@ -80,6 +80,7 @@
         const row = { birthRate: 0, turnout: 0, factions: {} };
         const entries = api.getEffectiveLaws(game, game.government.statuteBook.states[sid] ? sid : null);
         for (const entry of entries) {
+          if (entry.playerBacked && entry.supportBoost) row.supportBoost = (row.supportBoost || 0) + entry.supportBoost;
           const spec = lawEffects(entry);
           if (!spec) continue;
           const stages = [{ afterCycles: 0, effects: spec.immediate }, ...(spec.delayed || [])];
@@ -144,6 +145,55 @@
       const next = JSON.parse(JSON.stringify(game));
       api.syncFederalLaws(next, law, tier);
       return next;
+    }
+
+    function onLegislativeDecision(game, law, sid, entry, repeal, old) {
+      const policy = sid && law.constituency;
+      const pid = api.getPlayerPartyId(game);
+      if (policy && !repeal && old?.id !== law.id) {
+        const { axis, delta, supporters } = policy;
+        const position = Number(game.player[axis] || 0);
+        const local = clamp(5.5 + (api.STATES.find(s => s.id === sid)?.lean || 0) * 10, 1, 10);
+        const chance = .8 * (1 - Math.abs(clamp(5.5 + position * 4.5, 1, 10) - local) / 9);
+        const key = [sid, law.id, game.year].join(':');
+        const success = api.hash('bill-outcome:' + key + ':' + (game.chairTurn || 0)) < chance;
+        entry.supportBoost = round(success ? 1.5 + api.hash('bill-boost:' + key) * 3.5 : -1 - api.hash('bill-backlash:' + key) * 2);
+        game.player = { ...game.player, [axis]: clamp(position + delta, -1, 1) };
+        game.memberships = (game.memberships || 0) + 4;
+        game.publicMood = clamp((game.publicMood || 0) + 1.1, -8, 12);
+        game.sittingMemberHappiness = clamp((game.sittingMemberHappiness ?? 70) + 2, 0, 100);
+        game.factionStandings = { ...game.factionStandings };
+        for (const id of supporters) api.bumpFactionStanding(game.factionStandings, id, 2);
+      } else if (!repeal && old?.id === law.id && old.supportBoost != null) {
+        entry.supportBoost = old.supportBoost;
+      }
+
+      const profile = law.ideologicalProfile;
+      const stance = value => repeal ? 11 - value : value;
+      const stances = { economic: stance(profile.econ), social: stance(profile.social), local: stance(profile.gov) };
+      if (policy?.axis === 'climate') stances.climate = stances.economic;
+      const systems = api.getPartySystemsEngine();
+      if (systems?.evaluateCoalitionStabilityImpact) game = systems.evaluateCoalitionStabilityImpact(game, {
+        kind: repeal ? 'repeal' : 'enactment', label: law.name, stances,
+      });
+      if (!repeal) {
+        const bolts = [];
+        const text = [law.id, law.domain, law.name, policy?.axis].join(' ').toLowerCase();
+        game.factions = game.factions.map(f => {
+          if (f.partyId !== pid || !f.redLineIssues?.some(issue => {
+            const words = String(issue).toLowerCase().split('-').filter(w => w.length >= 4);
+            return text.includes(String(issue).toLowerCase()) || (words.length >= 2 && words.every(w => text.includes(w)));
+          })) return f;
+          const happiness = clamp((game.factionHappiness?.[f.id] ?? f.happiness ?? 60) - 25, 0, 100);
+          game.factionHappiness = { ...game.factionHappiness, [f.id]: happiness };
+          game.factionStandings = { ...game.factionStandings, [f.id]: happiness };
+          const crossed = (f.redLinesCrossedThisCycle || 0) + 1;
+          if (crossed >= 2) bolts.push(f.id);
+          return { ...f, happiness, frictionIndex: clamp((f.frictionIndex || 0) + 35, 0, 100), redLinesCrossedThisCycle: crossed };
+        });
+        for (const id of bolts) game = api.boltFaction(game, id);
+      }
+      return api.checkDonorRedLineRevolts(game);
     }
 
     function onPassage(game, law, tier, sid, chambers) {
@@ -338,6 +388,7 @@
       const local = sid ? opinion(game, sid) : {};
       const policy = game.government?.policy?.[sid];
       const fatigue = (federal.fatigue?.[pid]?.value || 0) * (pid === api.getPlayerPartyId(game) ? api.mandateFactor(game) : 1) + (local.fatigue?.[pid]?.value || 0);
+      const support = pid === api.getPlayerPartyId(game) ? policy?.supportBoost || 0 : 0;
       const quality = local.party === pid ? local.quality || 0 : 0;
       const media = local.media?.[pid] || 0;
       const approval = quality * 5 + (federal.party === pid ? (federal.quality || 0) * 5 : 0)
@@ -355,7 +406,7 @@
         - (policy?.earlyVoting ? 0 : weather) - (mandate?.turnoutLoss || 0);
       return {
         approval, fatigue, media, turnout, trust,
-        voteMultiplier: clamp(1 + (approval * .6 + trust * .4 + media + 4 * fervor - fatigue * 1.25) / 100, .08, 1.4),
+        voteMultiplier: clamp(1 + (support + approval * .6 + trust * .4 + media + 4 * fervor - fatigue * 1.25) / 100, .08, 1.4),
         recruitment: 1 + .12 * quality + .02 * media + .15 * fervor,
         retention: quality * .15,
         fundraising: (1 + .05 * quality) * clamp(policy?.funding ?? 1, 0, 2),
@@ -411,7 +462,7 @@
       return next;
     }
 
-    return { referAmendment, applyFederalChanges, onPassage, refreshPolicy, coolFactions, finishGovernmentCycle, getGovernmentModifiers, getFactionFervor,
+    return { referAmendment, applyFederalChanges, onLegislativeDecision, onPassage, refreshPolicy, coolFactions, finishGovernmentCycle, getGovernmentModifiers, getFactionFervor,
       getNationalIdeologicalCenter, getGoverningCrisis, respondToGoverningCrisis };
   }
   window.GovernmentEffects = { create };

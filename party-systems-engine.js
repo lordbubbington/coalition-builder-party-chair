@@ -3727,10 +3727,7 @@
           default: 0.35,
         };
       },
-      getBillSignoffRequirement(game, pendingBill) {
-        const endorsements = Array.isArray(pendingBill?.endorsements) ? pendingBill.endorsements : [];
-        const allFactions = Array.isArray(game?.factions) ? game.factions : (getChairData().FACTIONS_CATALOG || []);
-        const resolved = endorsements.map((id) => allFactions.find((f) => f.id === id || f.legacyId === id) || id);
+      getBillSignoffRequirement(game, resolved = []) {
         const hasLabor = resolved.some((f) => isLaborFaction(f));
         const hasBusiness = resolved.some((f) => isBusinessFaction(f));
         const missing = [];
@@ -5362,8 +5359,8 @@
     );
   }
 
-  function getBillSignoffRequirement(game, pendingBill) {
-    return dispatchEraHook(game, 'getBillSignoffRequirement', pendingBill)
+  function getBillSignoffRequirement(game, supportingCaucuses) {
+    return dispatchEraHook(game, 'getBillSignoffRequirement', supportingCaucuses)
       || { required: false, canPass: true, hasLabor: true, hasBusiness: true, missing: [] };
   }
 

@@ -1080,6 +1080,10 @@ function getNationalMandateRallyPP(game, usesOverride = null) {
       ? ` Zero-sum backlash hit ${backlash.length} opposing wing${backlash.length === 1 ? '' : 's'} (${backlash.slice(0, 2).map((b) => `${b.factionName} ${b.happinessDelta}H/+${b.frictionDelta}F`).join(', ')}).`
       : '';
 
+    if (mode === 'policy-concession') {
+      game = { ...game };
+      eng?.queuePolicyConcession?.(game, target);
+    }
     return {
       ...game,
       treasury: nextTreasury,

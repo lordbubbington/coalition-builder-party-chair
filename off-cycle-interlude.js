@@ -2537,7 +2537,7 @@
     const tabs = `
       <nav class="panel section-panel" aria-label="Governing Phase">
         <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Political Actions</button>
-        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Legislation${crisis ? ' • Crisis' : ''}${window.GovernmentUI.badge(working)}</button>
+        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Legislation${working.government?.proposals?.length ? ' • ' + working.government.proposals.length + ' pledged' : ''}${crisis ? ' • Crisis' : ''}${window.GovernmentUI.badge(working)}</button>
       </nav>`;
     if (governing) {
       return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
