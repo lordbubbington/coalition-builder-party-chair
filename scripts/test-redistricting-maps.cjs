@@ -89,7 +89,15 @@ loadScript('party-systems-coalition.js');
 loadScript('party-systems-robots.js');
 loadScript('party-systems-engine.js');
 loadScript('campaign-overhaul.js');
+loadScript('voting-reforms-core.js');
+loadScript('trifecta-reforms-core.js');
+loadScript('voting-reforms-ui.js');
+loadScript('redistricting-ballot-system.js');
+loadScript('lawsCatalog.js');
+loadScript('legislative-engine.js');
+loadScript('government-effects.js');
 loadScript('engine.js');
+loadScript('government-ui.js');
 
 async function runTests() {
   if (sandbox.PartyChairData.VERSION_03_MAPS_READY) {
@@ -205,6 +213,12 @@ async function runTests() {
 
   // Set active game in sandbox
   sandbox.game = game;
+  const dashboard = App.renderElectoralSystemsMap(game);
+  assert(dashboard.includes('data-federal-laws'), 'Federal dashboard links to Legislation');
+  assert(!dashboard.includes('enact-trifecta-reform'), 'Dashboard cannot enact reforms');
+  const amendments = Engine.lawsCatalog.filter(l => l.isConstitutionalAmendment);
+  assert.strictEqual(dashboard.match(/constitutional-amendments-panel/g)?.length, amendments.length);
+  for (const law of amendments) assert(dashboard.includes(law.name.replaceAll('&', '&amp;')), law.name);
   const houseMap = App.nationalMapSvg('house', { forecaster: false });
   assert(houseMap && typeof houseMap.view === 'string', 'nationalMapSvg returns map object with view SVG string');
   assert(houseMap.view.includes('TX-40'), 'House SVG map contains TX-40 district');

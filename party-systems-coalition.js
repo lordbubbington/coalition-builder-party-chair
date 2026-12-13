@@ -467,7 +467,7 @@
       const exactVoters = pFacs.reduce((acc, f) => acc + (refreshedVoterMap[f.id] || 0), 0);
       const pctOfElectorate = round((exactVoters / totalElectorate) * 100, 2);
       const partisanShare = exactVoters / partisanTotalVoters;
-      const projectedHouseSeats = Math.max(0, Math.round(partisanShare * 435));
+      const projectedHouseSeats = Math.max(0, Math.round(partisanShare * (game.federalReforms?.totalHouseSeats || 435)));
       const projectedSenateSeats = Math.max(0, Math.round(partisanShare * 100));
 
       // Update live party baseShare and factionIds
@@ -599,7 +599,7 @@
     const parties = getAllGameParties(game);
     const thresholdPct = getMMPThresholdPct(game);
 
-    // Aggregate nationwide vote shares from all 435 districts (or nationalVote fallback)
+    // Aggregate nationwide vote shares from all districts (or nationalVote fallback)
     const rawVotes = {};
     parties.forEach((p) => { rawVotes[p._partyKey] = 0; });
     const districts = Array.isArray(districtElection.districtResults) ? districtElection.districtResults : [];
@@ -630,11 +630,11 @@
       constituencyHouse[normPid] = (constituencyHouse[normPid] || 0) + 1;
     });
 
-    const MMP_TOTAL_HOUSE_SEATS = 870;
-    const houseMMP = allocateMMPSeats(rawVotes, constituencyHouse, MMP_TOTAL_HOUSE_SEATS, thresholdPct);
-    const senateMMP = allocateMMPSeats(rawVotes, senateSeatsByParty || {}, 100, thresholdPct);
+    const totalHouseSeats = 2 * (game.federalReforms?.totalHouseSeats || game.totalHouseSeats || 435);
+    const houseMMP = allocateMMPSeats(rawVotes, constituencyHouse, totalHouseSeats, thresholdPct);
+    const senateMMP = allocateMMPSeats(rawVotes, senateSeatsByParty || {}, game.federalReforms?.totalSenateSeats || 100, thresholdPct);
 
-    // Preserve all 435 constituency district winners intact
+    // Preserve all constituency district winners intact
     districts.forEach((d) => {
       d.mmpSeatType = 'constituency';
       d.electoralSystem = 'mmp';
@@ -657,8 +657,8 @@
       senateSeatsByParty: senateMMP.finalSeats,
       qualifiedPartyIds: houseMMP.qualifiedPartyIds,
       engineHouseSeats: nextEngineSeats,
-      totalHouseSeats: 870,
-      houseMajorityThreshold: 436,
+      totalHouseSeats,
+      houseMajorityThreshold: Math.floor(totalHouseSeats / 2) + 1,
     };
   }
 
@@ -833,7 +833,7 @@
     const senateSeats = mmpSummary?.senateSeatsByParty || {};
     const voteShares = mmpSummary?.nationalVoteShares || {};
 
-    const totalHouseSeats = mmpSummary?.totalHouseSeats || Object.values(houseSeats).reduce((a, b) => a + Number(b || 0), 0) || 870;
+    const totalHouseSeats = mmpSummary?.totalHouseSeats || Object.values(houseSeats).reduce((a, b) => a + Number(b || 0), 0) || 2 * (game.federalReforms?.totalHouseSeats || 435);
     const houseMajority = Math.floor(totalHouseSeats / 2) + 1;
 
     const rankedParties = Object.keys(houseSeats)
@@ -1243,6 +1243,12 @@
       id: 'era_18_party_coalition',
       onEraEnter(game) {
         const reorg = executeTwoFactionPartyReorganization(game);
+        const federal = game.government?.statuteBook?.federal;
+        if (federal && !federal.some(e => e.id === 'nationwide_mmp')) {
+          game.government = { ...game.government, statuteBook: { ...game.government.statuteBook,
+            federal: [...federal, { id: 'nationwide_mmp', tier: 'standard', passageCycle: game.year, rampProgress: 0 }] } };
+        }
+        game.federalReforms = { ...game.federalReforms, nationwideMmp: true };
         game.partySystems.coalitionSystem = normalizeCoalitionSystemState({
           mmpActive: true,
           enteredYear: Number(game.year || 2040),

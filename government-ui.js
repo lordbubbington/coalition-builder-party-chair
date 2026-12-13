@@ -126,9 +126,7 @@
   }
 
   function picker(g, a, locked, entries) {
-    const eligible = E.lawsCatalog.filter(l => (l.scope === 'both' || l.scope === (ui.sid ? 'state' : 'federal'))
-      && !entries.some(e => e.id === l.id && e.id !== ui.replace)
-      && !(l.isConstitutionalAmendment && (ui.replace || g.dcStatehood || g.constitutionalAmendments?.amendments?.dc_statehood)));
+    const eligible = E.lawsCatalog.filter(l => E.canProposeLaw(g, l, ui.sid, ui.replace));
     const filters = key => Object.fromEntries(eligible.map(l => [l[key], l[key] === 'both' ? 'Federal & state' : title(l[key])]));
     const reason = locked || (a.tier === 2 ? 'At 1–5% you can respond to incoming offers.' : '');
     return `<div class="gov-row">
@@ -139,8 +137,8 @@
       <div class="gov-grid">${eligible.filter(l => (!ui.domain || ui.domain === l.domain) && (!ui.scope || l.scope === ui.scope)).map(l => {
         const tier = ui.strengths[l.id] || 'standard';
         const old = entries.find(e => e.id === ui.replace);
-        const cost = a.tier === 1 ? (ui.sid ? 1 : 5) : Math.max(E.billProposalCost(l, tier, ui.sid),
-          old ? E.billProposalCost(law(old.id), old.tier, ui.sid) : 0);
+        const cost = a.tier === 1 ? (ui.sid ? 1 : 5) : Math.max(E.billProposalCost(l, tier, ui.sid, g),
+          old ? E.billProposalCost(law(old.id), old.tier, ui.sid, g) : 0);
         return `<article><small class="eyebrow">${title(l.domain)} · ${filters('scope')[l.scope]}</small>
           <h3>${esc(l.name)}</h3>${impacts(g, l, tier)}
           <div class="gov-row">${select('strength', 'Strength', strengths(l), tier, l.id)}
@@ -163,7 +161,8 @@
       }
       for (const [key, value] of Object.entries(effects.structuralRules || {})) {
         const label = { votingSystem: 'Voting system', ballotAccess: 'Ballot access', funding: 'Funding ×', amendment: 'Amendment' };
-        (key === 'amendment' ? once : ongoing).push(label[key] + ' ' + value);
+        (key === 'admission' ? once : ongoing).push((label[key] || title(key)) + ' ' +
+          (key === 'congressionalTermLimits' ? '4 House terms, 2 Senate terms' : value));
       }
       for (const [id, f] of Object.entries(effects.factions || {})) {
         if (f.cooling > age) ongoing.push(faction(g, id) + ' cooling · ' + (f.cooling - age) + ' cycles left');
@@ -196,14 +195,16 @@
     const reason = locked || (a.tier < 3 ? 'Requires at least 5% Legitimacy Share and a partner.' : '');
     return entries.map(e => {
       const l = law(e.id);
-      const steps = l?.tiers[e.tier]?.effects.delayed || [];
+      const steps = l?.tiers[e.tier]?.effects?.delayed || [];
       const end = Math.max(0, ...steps.map(s => s.afterCycles));
       return `<article class="gov-row"><div><strong>${esc(l?.name || e.id)} · ${title(e.tier)}</strong>
         <p>Passed ${e.passageCycle} · ${e.rampProgress >= end ? 'Ramp complete' : `Ramp ${e.rampProgress}/${end} cycles`}
         · ${effective.includes(e) ? 'Active' : 'Preempted by federal law'}</p>
         ${effectSummary(g, e, l?.tiers[e.tier]?.effects, effective.includes(e))}</div>
         ${sid !== ui.sid ? button('inspect', 'Open ' + place(sid), sid) :
-          l ? button('repeal', 'Repeal', e.id, reason) + button('replace', 'Replace', e.id, reason) : ''}</article>`;
+          l && !l.permanent ? button('repeal', l.isConstitutionalAmendment ? 'Propose repeal amendment' : 'Repeal', e.id,
+            g.constitutionalAmendments?.amendments?.[e.id]?.status === 'proposed' ? 'Awaiting ratification' : reason) +
+            (l.isConstitutionalAmendment ? '' : button('replace', 'Replace', e.id, reason)) : ''}</article>`;
     }).join('') || '<p>No laws enacted here.</p>';
   }
 
@@ -512,5 +513,5 @@
       refresh();
     };
   }
-  window.GovernmentUI = { render, bind, badge, dossier, standing, share };
+  window.GovernmentUI = { resetJurisdiction: () => { ui = fresh(); }, render, bind, badge, dossier, standing, share };
 })();

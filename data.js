@@ -2356,7 +2356,7 @@ const OVERALL_PRIORITY_QUESTS = [
     difficulty: 'Insane',
     happinessReward: 25,
     acceptanceBonusText: '+3 National Governance Confidence',
-    rewardText: '+25 Member Happiness; unlocks Federal Omnibus Legislation capability.',
+    rewardText: '+25 Member Happiness and 25% lower federal bill proposal costs.',
     description: 'Win the presidential race AND maintain majorities in both House and Senate.',
     eligibilityRequirementText: 'Requires a presidential election year and control of the White House and both chambers.',
     checkEligibility: (game) => {
@@ -2514,14 +2514,14 @@ const OVERALL_PRIORITY_QUESTS = [
   },
   {
     id: 'win-filibuster-proof-majority',
-    name: 'Win filibuster proof majority',
+    name: 'Win a filibuster-proof majority',
     difficulty: 'Insane',
     happinessReward: 30,
     acceptanceBonusText: 'None',
     rewardText: '+30 Member Happiness; Any party not player that is Democratic or Republican loses half of its registered voters.',
-    description: 'Win >= 60 Senate seats (Filibuster-Proof Supermajority).',
-    eligibilityRequirementText: 'Requires control of the Senate entering the election.',
-    checkEligibility: game => priorityControl(game).holdsSenate,
+    description: 'Win at least 60 Senate seats to overcome the filibuster.',
+    eligibilityRequirementText: 'Requires Senate control and an active filibuster.',
+    checkEligibility: game => game.government?.filibuster !== false && priorityControl(game).holdsSenate,
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];

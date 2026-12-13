@@ -750,9 +750,9 @@
   }
 
   /**
-   * Ensures exact 435-seat House parity between currentHouseMap, representatives, and sittingMembers.
+   * Match representatives and sitting members to the active map at any House size.
    */
-  function enforceHouse435Parity(game, year) {
+  function enforceHouseParity(game, year, apportion = null) {
     const mapKey = game.activeHouseMapKey;
     const mapObj = (mapKey && game[mapKey]) || game.currentHouseMap;
     const modelDists = mapObj?.modelDistricts || [];
@@ -761,7 +761,25 @@
     const validIds = new Set(modelDists.map((d) => d.id));
     const distById = Object.fromEntries(modelDists.map((d) => [d.id, d]));
 
-    // 1. Align representatives (exactly 435)
+    const existingHouseById = new Map();
+    const weights = {};
+    for (const m of game.sittingMembers || []) {
+      if (m?.office !== 'house') continue;
+      const id = m.districtId || (m.stateId && m.district ? `${m.stateId}-${m.district}` : null);
+      if (validIds.has(id) && !existingHouseById.has(id)) existingHouseById.set(id, m);
+      const party = m.party || m.partyId;
+      if (!party || !m.stateId || m.vacant) continue;
+      const row = weights[m.stateId] ||= {};
+      row[party] = (row[party] || 0) + 1;
+    }
+    // Retain incumbents and distribute new districts by the state's prior delegation.
+    const additions = {};
+    if (apportion) {
+      for (const [sid, row] of Object.entries(weights)) {
+        const count = modelDists.filter(d => d.stateId === sid && !existingHouseById.has(d.id)).length;
+        additions[sid] = Object.entries(apportion(row, count)).flatMap(([id, n]) => Array(n).fill(id));
+      }
+    }
     const existingRepsById = new Map();
     (game.representatives || []).forEach((r) => {
       if (r && validIds.has(r.districtId) && !existingRepsById.has(r.districtId)) {
@@ -771,10 +789,12 @@
 
     const nextReps = modelDists.map((d) => {
       const existing = existingRepsById.get(d.id);
-      if (existing) return existing;
-      const winnerParty = (Number(d.lean || 0) >= 0) ? 'people' : 'heritage';
+      const member = existingHouseById.get(d.id);
+      const winnerParty = member?.party || member?.partyId || existing?.partyId || additions[d.stateId]?.pop()
+        || (Number(d.lean || 0) >= 0 ? 'people' : 'heritage');
+      if (existing) return { ...existing, partyId: winnerParty, party: winnerParty, incumbentName: member?.name || existing.incumbentName };
       return {
-        districtId: d.id,
+        id: d.id, districtId: d.id, district: d.district, party: winnerParty, incumbentName: member?.name,
         stateId: d.stateId,
         partyId: winnerParty,
         representativeId: `legislator-${year}-${d.id}`,
@@ -788,18 +808,8 @@
       };
     });
 
-    // 2. Align sittingMembers (preserve non-house, ensure exactly 435 house members matching reps 1:1)
+    // Preserve non-House offices and align one representative per district.
     const nonHouse = (game.sittingMembers || []).filter((m) => m && m.office !== 'house');
-    const existingHouseById = new Map();
-    (game.sittingMembers || []).forEach((m) => {
-      if (m && m.office === 'house') {
-        const did = m.districtId || (m.stateId && m.district ? `${m.stateId}-${m.district}` : null);
-        if (did && validIds.has(did) && !existingHouseById.has(did)) {
-          existingHouseById.set(did, m);
-        }
-      }
-    });
-
     const nextHouseSitting = nextReps.map((rep) => {
       const existing = existingHouseById.get(rep.districtId);
       const d = distById[rep.districtId];
@@ -851,7 +861,7 @@
   /**
    * Commits all selected strategies in the Redistricting War Room, updates currentHouseMap,
    * charges treasury/actions, adjusts trust & sitting member happiness, queues court challenges,
-   * and enforces exact 435-seat 1:1 parity.
+   * and enforces exact 1:1 parity.
    */
   function commitDecadeMap(game, options = {}) {
     let nextGame = normalizeRedistrictingBallotState(game);
@@ -963,7 +973,7 @@
       }
     }
 
-    // Apply new leans to modelDistricts (preserving exact 435 count and baselineLean)
+    // Apply new leans to modelDistricts (preserving district count and baselineLean)
     const updatedModelDistricts = baseMap.modelDistricts.map((d) => {
       const baseLean = d.baselineLean !== undefined ? d.baselineLean : d.lean;
       const updatedLean = newLeanByDistId[d.id] !== undefined ? newLeanByDistId[d.id] : d.lean;
@@ -1061,7 +1071,7 @@
       lastNote: `Decade Map (${year}) committed ($${totalCost}M spent, Independents Trust ${netTrustDelta >= 0 ? '+' : ''}${netTrustDelta}).`,
     };
 
-    committed = enforceHouse435Parity(committed, year);
+    committed = enforceHouseParity(committed, year);
     return committed;
   }
 
@@ -1806,7 +1816,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <div>
               <div style="font-size:11px;letter-spacing:0.1em;color:#e2bd70;font-weight:800;text-transform:uppercase;">DECENNIAL REDISTRICTING &amp; GERRYMANDERING WAR ROOM</div>
-              <h2 style="margin:2px 0 0;font-size:20px;">${wr.year} Congressional Map Strategy (435 Seats)</h2>
+              <h2 style="margin:2px 0 0;font-size:20px;">${wr.year} Congressional Map Strategy (${game.currentHouseMap?.modelDistricts?.length || game.totalHouseSeats} Seats)</h2>
             </div>
             <div style="text-align:right;font-size:12px;">
               <div>Treasury: <b>$${round1(game.treasury ?? 0)}M</b></div>
@@ -1860,7 +1870,7 @@
     initializeDecennialWarRoom,
     selectRedistrictingStrategy,
     commitDecadeMap,
-    enforceHouse435Parity,
+    enforceHouseParity,
     resolvePendingCourtChallenges,
     isInitiativeEligibleState,
     getBallotInitiativeCost,

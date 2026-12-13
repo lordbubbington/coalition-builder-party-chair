@@ -111,13 +111,8 @@
       .replace(/'/g, '&#39;');
   }
 
-  function resolvePlayerParty(game) {
-    if (game?.player?.custom) return 'player';
-    return game?.player?.baseTemplateId || game?.player?.id || 'people';
-  }
-
   function getStateRecord(game, stateId) {
-    const raw = game?.stateElectoralSystems?.[stateId];
+    const raw = globalThis.PartyChairEngine?.getStateElectoralSystem?.(game, stateId, 'house') || game?.stateElectoralSystems?.[stateId];
     const npvic = Array.isArray(game?.npvicStates) && game.npvicStates.includes(stateId);
     const defaultEvRule = (stateId === 'ME' || stateId === 'NE') ? 'district_split' : 'winner_take_all';
 
@@ -136,7 +131,7 @@
     const evRaw = String(obj.presidentialEvRule || defaultEvRule).toLowerCase();
 
     return {
-      legislative: legRaw === 'plurality' ? 'fptp' : legRaw,
+      legislative: legRaw === 'plurality' ? 'fptp' : legRaw === 'mmp' ? 'state_mmp' : legRaw,
       singleWinner: singleRaw === 'approval' ? 'approval_voting' : (singleRaw === 'fptp' ? 'plurality' : singleRaw),
       presidentialEvRule: npvic ? 'npvic' : evRaw,
       isNpvic: npvic
@@ -156,42 +151,6 @@
     }
     const found = LEGISLATIVE_SYSTEMS.find((r) => r.id === rec.legislative);
     return found ? found.color : '#475569';
-  }
-
-  function computeTrifectaStatus(game) {
-    const pid = resolvePlayerParty(game);
-    const matches = (v) => v === pid || (pid === 'player' && v === game?.player?.baseTemplateId);
-
-    const hasPres = Boolean(
-      game?.trifectaStatus?.presidency ??
-      (game?.presidentParty && matches(game.presidentParty)) ??
-      (game?.lastElection?.presidential?.winner && matches(game.lastElection.presidential.winner))
-    );
-
-    const houseTotal = Number(game?.federalReforms?.houseSize || game?.representatives?.length || 435);
-    const houseMaj = Math.floor(houseTotal / 2) + 1;
-    const playerHouse = Number.isFinite(Number(game?.seats))
-      ? Number(game.seats)
-      : (Array.isArray(game?.representatives) ? game.representatives.filter((r) => matches(r?.party)).length : 0);
-    const hasHouse = Boolean(game?.trifectaStatus?.house ?? (playerHouse >= houseMaj));
-
-    const senateTotal = Number(game?.federalReforms?.senateSize || 100);
-    const senateMaj = Math.floor(senateTotal / 2) + 1;
-    let playerSenate = Number(game?.senateSeats?.[pid] ?? game?.senateSeatsCount ?? 0);
-    if (!playerSenate && Array.isArray(game?.senateRoster)) {
-      playerSenate = game.senateRoster.filter((s) => matches(s?.caucus || s?.party)).length;
-    }
-    const hasSenate = Boolean(
-      game?.trifectaStatus?.senate ??
-      (playerSenate >= senateMaj || (playerSenate === Math.floor(senateTotal / 2) && hasPres))
-    );
-
-    return {
-      hasPres,
-      hasHouse,
-      hasSenate,
-      hasTrifecta: hasPres && hasHouse && hasSenate
-    };
   }
 
   // --------------------------------------------------------------------------
@@ -298,101 +257,24 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Nationwide Trifecta Federal Reforms Panel
-  // --------------------------------------------------------------------------
-  function renderTrifectaReformsPanel(game, safe) {
-    const esc = typeof safe === 'function' ? safe : defaultSafe;
-    const tri = computeTrifectaStatus(game);
-    const fed = game?.federalReforms || {};
-    const enactedSet = new Set(Array.isArray(fed.enactedIds) ? fed.enactedIds : []);
-    const Eng = (typeof window !== 'undefined' && window.PartyChairEngine) || (typeof globalThis !== 'undefined' && globalThis.PartyChairEngine) || null;
-    const isOrganizing = game?.phase === 'organizing' && !game?.campaign?.active;
-    const canAffordReformPp = !isOrganizing || (Eng && typeof Eng.canAffordPoliticalPower === 'function'
-      ? Eng.canAffordPoliticalPower(game, 10)
-      : (!Number.isFinite(Number(game?.politicalPower)) || Number(game.politicalPower) >= 10));
-    const disabledAttr = !tri.hasTrifecta
-      ? 'disabled title="Requires Nationwide Trifecta (Presidency + U.S. House + U.S. Senate)"'
-      : (!canAffordReformPp ? 'disabled title="Requires 10 Political Power"' : '');
-    const reformCostSuffix = isOrganizing ? ' (10 PP)' : '';
-    const currentHouseRule = fed.houseExpansionRule || (fed.houseSize === 1000 ? 'house_sabato_1000' : (fed.houseSize === 692 ? 'house_cube_root_692' : (fed.houseSize === 573 ? 'house_wyoming_573' : 'house_435')));
-
-    return `
-      <section class="vr-panel" data-vr-trifecta-panel>
-        <div class="vr-header">
-          <div>
-            <h3>Nationwide Trifecta Federal Reforms</h3>
-            <p class="vr-sub">Enact structural constitutional, House apportionment, turnout, and campaign finance reforms while holding a federal trifecta.${isOrganizing ? ' <b>Cost: 10 PP per reform.</b>' : ''}</p>
-          </div>
-          <div class="vr-trifecta-status ${tri.hasTrifecta ? 'active' : ''}">
-            <span>Trifecta:</span>
-            <span class="vr-branch-pill ${tri.hasPres ? 'held' : 'lost'}">Presidency ${tri.hasPres ? '✓' : '✗'}</span>
-            <span class="vr-branch-pill ${tri.hasHouse ? 'held' : 'lost'}">House ${tri.hasHouse ? '✓' : '✗'}</span>
-            <span class="vr-branch-pill ${tri.hasSenate ? 'held' : 'lost'}">Senate ${tri.hasSenate ? '✓' : '✗'}</span>
-          </div>
-        </div>
-
-        <div class="vr-cards-grid">
-          <!-- Card 1: Larry Sabato's 5 Constitutional Proposals -->
-          <div class="vr-card">
-            <h4>Larry Sabato’s 5 Constitutional Proposals</h4>
-            <div class="vr-proposal-list">
-              ${SABATO_PROPOSALS.map((prop) => {
-                const isEnacted = enactedSet.has(prop.id) || Boolean(fed[prop.id]);
-                return `
-                  <div class="vr-proposal-item ${isEnacted ? 'enacted' : ''}">
-                    <div class="vr-proposal-top">
-                      <b>${esc(prop.title)}</b>
-                      ${isEnacted ? '<span class="vr-preview-chip">Enacted ✓</span>' : ''}
-                    </div>
-                    <div class="vr-proposal-desc">${esc(prop.desc)}</div>
-                    <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${esc(prop.id)}" ${isEnacted ? 'disabled' : disabledAttr}>
-                      ${isEnacted ? 'Enacted' : `Enact Proposal${reformCostSuffix}`}
-                    </button>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Card 2: House Expansion Rules -->
-          <div class="vr-card">
-            <h4>U.S. House Expansion Rules</h4>
-            <div class="vr-proposal-list">
-              ${HOUSE_EXPANSION_RULES.map((rule) => {
-                const isCurrent = currentHouseRule === rule.id;
-                return `
-                  <div class="vr-proposal-item ${isCurrent ? 'enacted' : ''}">
-                    <div class="vr-proposal-top">
-                      <b>${esc(rule.label)}</b>
-                      <span class="vr-preview-chip">${esc(rule.seats)} House · ${esc(rule.evs)} EVs</span>
-                    </div>
-                    <div class="vr-proposal-desc">${esc(rule.desc)}</div>
-                    <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${esc(rule.id)}" ${isCurrent ? 'disabled' : disabledAttr}>
-                      ${isCurrent ? 'Active Rule' : `Set ${rule.seats}-Seat House${reformCostSuffix}`}
-                    </button>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Card 3: National Turnout & Campaign Finance -->
-          <div class="vr-card">
-            <h4>National Turnout &amp; Campaign Finance</h4>
-            <div class="vr-proposal-list">
-              <div class="vr-proposal-item ${fed.compulsoryVoting ? 'enacted' : ''}">
-                <div class="vr-proposal-top">
-                  <b>Compulsory Voting</b>
-                  <span class="vr-preview-chip">${fed.compulsoryVoting ? 'Active (+Turnout)' : 'Voluntary'}</span>
-                </div>
-                <div class="vr-proposal-desc">Requires universal voter participation with civic exemptions, lifting turnout and stabilizing electorate swings.</div>
-                <button type="button" class="vr-action-btn" data-action="enact-trifecta-reform" data-reform-id="${fed.compulsoryVoting ? 'repeal_compulsory_voting' : 'compulsory_voting'}" ${disabledAttr}>
-                  ${(fed.compulsoryVoting ? 'Repeal Compulsory Voting' : 'Enact Compulsory Voting') + reformCostSuffix}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>`;
+  // Federal law is managed exclusively through the governing phase.
+  function renderFederalLawsPanel(game, safe = defaultSafe) {
+    const engine = window.PartyChairEngine;
+    const effective = engine.getEffectiveLaws(game);
+    const active = new Set(effective.map(e => e.id));
+    const rows = game.government.statuteBook.federal.map(e => {
+      const law = engine.lawsCatalog.find(l => l.id === e.id);
+      return `<li>${safe(law?.name || e.id)} · ${active.has(e.id) ? 'In force' : 'Preempted'} · ${e.passageCycle}</li>`;
+    });
+    const fed = game.federalReforms;
+    return `<section class="panel section-panel">
+      <div class="eyebrow">Effective federal law</div>
+      <h3>${fed.totalHouseSeats} House seats · ${fed.totalSenateSeats} Senate seats · ${fed.totalEv} electoral votes</h3>
+      <ul>${rows.join('') || '<li>No federal laws enacted yet.</li>'}</ul>
+      <button type="button" class="button" data-main-tab="governing" data-federal-laws>Open federal Legislation</button>
+    </section>`;
   }
+
 
   // --------------------------------------------------------------------------
   // Event Binding Helper
@@ -417,11 +299,10 @@
         return;
       }
 
-      const actionBtn = e.target?.closest?.('[data-action="enact-trifecta-reform"], [data-action="toggle-npvic"]');
+      const actionBtn = e.target?.closest?.('[data-action="toggle-npvic"]');
       if (actionBtn) {
         const action = actionBtn.getAttribute('data-action');
         callbacks?.onAction?.(action, {
-          reformId: actionBtn.getAttribute('data-reform-id'),
           stateId: actionBtn.getAttribute('data-state-id')
         });
       }
@@ -446,9 +327,8 @@
     SINGLE_WINNER_SYSTEMS,
     SABATO_PROPOSALS,
     HOUSE_EXPANSION_RULES,
-    computeTrifectaStatus,
     renderElectoralSystemsVisualMap,
-    renderTrifectaReformsPanel,
+    renderFederalLawsPanel,
     bindVotingReformsEvents
   };
 });

@@ -11,9 +11,10 @@
     if (!condition) throw new LegislativeRuleError(message);
   }
 
-  function billProposalCost(law, tier, stateId = null) {
+  function billProposalCost(law, tier, stateId = null, game = null) {
     check(law.tiers[tier] && strengths.includes(tier) && Object.hasOwn(sizes, law.size), 'Invalid size or strength');
-    return Math.ceil((stateId ? 10 : 100) * sizes[law.size] * [0.75, 1, 1.5][strengths.indexOf(tier)]);
+    const base = stateId ? 10 : game?.federalBillDiscount ? 75 : 100;
+    return Math.ceil(base * sizes[law.size] * [0.75, 1, 1.5][strengths.indexOf(tier)]);
   }
 
   function create(api) {
@@ -100,10 +101,31 @@
       return { aligned: repeal ? gap > 0 : gap <= 0, distance, whipCost: Math.ceil(5 * (1 + Math.abs(gap)) ** 2) };
     }
 
+    function stateRatifies(game, stateId, law, tier, repeal) {
+      const chambers = chambersFor(game, stateId);
+      return chambers.length > 0 && chambers.every(c =>
+        sum(Object.keys(c.seats).flatMap(id => factionSeats(caucus(game, id), c, id)
+          .map(({ f, seats }) => stance(f, law, tier, repeal).aligned ? seats : 0))) > c.total / 2);
+    }
+
+    function canProposeLaw(game, law, stateId, replaceId) {
+      const book = game.government.statuteBook;
+      const entries = stateId ? book.states[stateId] : book.federal;
+      if (!law || (law.scope !== 'both' && law.scope !== (stateId ? 'state' : 'federal'))) return false;
+      if (law.isConstitutionalAmendment && (stateId || replaceId || law.scope !== 'federal' ||
+          game.constitutionalAmendments?.amendments?.[law.id]?.status === 'proposed')) return false;
+      if (law.permanent && replaceId) return false;
+      return !entries.some(e => e.id !== replaceId && (e.id === law.id ||
+        (law.exclusiveGroup && law.exclusiveGroup === lookup(e.id)?.exclusiveGroup)));
+    }
+
     function getEffectiveLaws(game, stateId) {
-      const { federal, states } = game.government.statuteBook;
+      const book = game.government.statuteBook;
+      const states = book.states;
+      const federal = book.federal.filter(e => !book.federal.some(other =>
+        lookup(other.id)?.preempts?.includes(e.id)));
       if (!stateId) return [...federal];
-      return [...federal, ...states[stateId].filter(entry => {
+      return [...federal, ...(states[stateId] || []).filter(entry => {
         const local = lookup(entry.id);
         return !local || local.constitutionalDomain === 'state_reserved' || !federal.some(f => {
           const national = lookup(f.id);
@@ -121,11 +143,12 @@
       const old = repealId && entries.find(e => e.id === repealId);
       check(!repealId || old, 'No such active law');
       const law = lookup(lawId || repealId);
-      check(law && (law.scope === 'both' || law.scope === (stateId ? 'state' : 'federal')), 'Invalid law or jurisdiction');
-      check(!entries.some(e => e.id === lawId && e !== old), 'Already enacted');
-      check(!law.isConstitutionalAmendment || (law.id === 'dc_statehood' && !stateId && !old &&
-        !game.dcStatehood && !game.constitutionalAmendments?.amendments?.dc_statehood), 'Invalid amendment');
       const repeal = !lawId && !!old;
+      const previous = old && lookup(old.id);
+      check(!old || (previous && !previous.permanent && (!previous.isConstitutionalAmendment || repeal)), 'Invalid repeal or replacement');
+      check(!repeal || game.constitutionalAmendments?.amendments?.[old.id]?.status !== 'proposed', 'Repeal already proposed');
+      check(law && (law.scope === 'both' || law.scope === (stateId ? 'state' : 'federal')), 'Invalid law or jurisdiction');
+      check(repeal || canProposeLaw(game, law, stateId, repealId), 'Already enacted, proposed or conflicting law');
       let tier = repeal ? old.tier : request.tier || 'standard';
       check(strengths.includes(tier) && law.tiers[tier], 'Unavailable strength');
       if (compromise) {
@@ -133,8 +156,8 @@
         tier = strengths.slice(0, strengths.indexOf(tier)).reverse().find(t => law.tiers[t]);
         check(tier, 'No weaker strength');
       }
-      const cost = billProposalCost(law, tier, stateId);
-      return { law, tier, repeal, old, cost: old ? Math.max(cost, billProposalCost(lookup(old.id), old.tier, stateId)) : cost };
+      const cost = billProposalCost(law, tier, stateId, game);
+      return { law, tier, repeal, old, cost: old ? Math.max(cost, billProposalCost(previous, old.tier, stateId, game)) : cost };
     }
 
     const canonical = (game, id) => id === 'player' ? getPlayerPartyId(game) : id;
@@ -385,10 +408,7 @@
       const represented = ids.filter(id => id !== player && game.parties[id] && !game.dissolvedParties?.includes(id));
       if (!represented.length) return;
       for (const law of api.lawsCatalog) {
-        if (law.scope !== 'both' && law.scope !== (stateId ? 'state' : 'federal')) continue;
-        if (active.some(e => e.id === law.id)) continue;
-        if (law.isConstitutionalAmendment && (law.id !== 'dc_statehood' || game.dcStatehood ||
-          game.constitutionalAmendments?.amendments?.dc_statehood)) continue;
+        if (!canProposeLaw(game, law, stateId) || active.some(e => e.id === law.id)) continue;
         for (const tier of ['standard', 'moderate', 'bold']) {
           if (!law.tiers[tier]) continue;
           const changes = law.tiers[tier].effects?.immediate?.conditions || {};
@@ -480,12 +500,14 @@
     }
 
     function recordPassage(game, stateId, law, tier, chambers, old, repeal) {
-      if (!law.isConstitutionalAmendment) {
-        const book = game.government.statuteBook;
-        const entries = stateId ? book.states[stateId] : book.federal;
-        if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
-        if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
+      if (law.isConstitutionalAmendment) {
+        return api.effects.referAmendment(game, law, tier, chambers, repeal);
       }
+      const book = game.government.statuteBook;
+      const entries = stateId ? book.states[stateId] : book.federal;
+      if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
+      if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
+      if (!stateId) game = api.effects.applyFederalChanges(game, repeal ? null : law, tier, old);
       return repeal ? game : api.effects.onPassage(game, law, tier, stateId, chambers);
     }
 
@@ -650,7 +672,7 @@
 
     return { runAIGoverning, previewIncomingOffer, declineIncomingOffer, isRaceRestricted, grantBargainingChip,
       quotePartner, previewPact: pact, projectVotingLawGain, getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
-      submitLegislation, abolishFilibuster, getEffectiveLaws, finishLegislativeCycle };
+      submitLegislation, abolishFilibuster, stateRatifies, canProposeLaw, getEffectiveLaws, finishLegislativeCycle };
   }
   window.LegislativeEngine = { create };
 })();

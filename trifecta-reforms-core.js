@@ -1,14 +1,5 @@
-// ============================================================================
-// Coalition Builder: Party Chair — Nationwide Trifecta Constitutional & Federal Reforms
-// ============================================================================
-// Implements:
-//   1. Strict Nationwide Trifecta Gate (Presidency + U.S. House + U.S. Senate)
-//   2. Huntington-Hill House Apportionment Engine (435 / 573 / 692 / 1,000)
-//   3. All 5 Larry Sabato Proposals (136-Senate, 1000-House+Nonpartisan, Mended EC,
-//      Rotating 4-Month Regional Primaries, Term & Cycle Overhaul)
-//   4. Reversible Compulsory Voting & Ban Super-PACs statutory reforms
-//   5. Enactment/Repeal handler with automatic Congress & EV synchronization
-// ============================================================================
+// Federal representation, election calendars and turnout calculations.
+// The legislation engine owns proposals and the federal statute book.
 
 (function TrifectaReformsCoreModule(root) {
   'use strict';
@@ -57,167 +48,6 @@
     // Switchable to true later to derive Wyoming Rule total dynamically from live statePopulations
     dynamicWyomingPop: false,
   };
-
-  // --------------------------------------------------------------------------
-  // 2. Reform Catalog (5 Sabato Proposals + House Expansion + Turnout/Finance)
-  // --------------------------------------------------------------------------
-
-  const TRIFECTA_REFORM_CATALOG = [
-    {
-      id: 'sabato_senate_136',
-      category: 'sabato',
-      proposalNumber: 1,
-      name: 'Sabato Proposal I: Expanded 136-Seat U.S. Senate',
-      shortLabel: '136-Seat Senate',
-      constitutional: true,
-      reversible: true,
-      repealId: 'repeal_sabato_senate_136',
-      summary: 'Expands the U.S. Senate to 136 seats (+2 each for top 10 populous states, +1 each for next 15, +1 for D.C.; majority 69) and admits former Presidents/VPs as honorary National Senators.',
-      effectsSummary: 'Senate: 100 -> 136 seats · Majority: 69 · D.C. +1 Senator · Honorary National Senators',
-    },
-    {
-      id: 'sabato_house_1000',
-      category: 'sabato',
-      proposalNumber: 2,
-      name: 'Sabato Proposal II: 1,000-Seat House & Nonpartisan Redistricting',
-      shortLabel: '1,000-Seat House',
-      constitutional: true,
-      reversible: true,
-      repealId: 'standard_435',
-      summary: 'Reapportions the U.S. House to 1,000 seats via Huntington-Hill and mandates nonpartisan redistricting nationwide, locking out partisan gerrymandering.',
-      effectsSummary: 'House: 1,000 seats · Majority: 501 · Mandatory Nonpartisan Redistricting',
-    },
-    {
-      id: 'sabato_mended_ec',
-      category: 'sabato',
-      proposalNumber: 3,
-      name: 'Sabato Proposal III: Mended Electoral College',
-      shortLabel: 'Mended Electoral College',
-      constitutional: true,
-      reversible: true,
-      repealId: 'repeal_sabato_mended_ec',
-      summary: 'Preserves state-by-state Electoral College contests while adding population-weighted bonus electors to the 15 most populous states to sharply reduce EV/popular-vote splits.',
-      effectsSummary: 'Adds population-weighted bonus electors across Top 15 populous states',
-    },
-    {
-      id: 'sabato_regional_primaries',
-      category: 'sabato',
-      proposalNumber: 4,
-      name: 'Sabato Proposal IV: Rotating 4-Month Regional Lottery Primaries',
-      shortLabel: 'Regional Lottery Primaries',
-      constitutional: false,
-      reversible: true,
-      repealId: 'repeal_sabato_regional_primaries',
-      summary: 'Replaces Iowa/New Hampshire front-loading with a deterministic per-cycle lottery ordering 4 regional primary waves (Northeast, South, Midwest, West).',
-      effectsSummary: 'Eliminates single-state front-loading · 4 rotating regional primary waves',
-    },
-    {
-      id: 'sabato_term_cycle_overhaul',
-      category: 'sabato',
-      proposalNumber: 5,
-      name: 'Sabato Proposal V: 6-Year Term & Congressional Cycle Overhaul',
-      shortLabel: 'Term & Cycle Overhaul',
-      constitutional: true,
-      reversible: true,
-      repealId: 'repeal_sabato_term_cycle_overhaul',
-      summary: 'Institutes a 6-year Presidential term (with optional +2 retention referendum flag), syncs Senate elections to Presidential cycles, imposes 4-House/2-Senate term limits, and cuts campaign burn by 25% via partial public financing.',
-      effectsSummary: '6-Yr Presidency (+2 retention flag) · Synced Senate · 4H/2S Term Limits · -25% Burn',
-    },
-    {
-      id: 'wyoming_rule',
-      category: 'apportionment',
-      name: 'House Expansion: The Wyoming Rule (573 Seats)',
-      shortLabel: 'Wyoming Rule (573)',
-      constitutional: false,
-      reversible: true,
-      repealId: 'standard_435',
-      summary: 'Sizes the U.S. House so each district roughly equals the least populous state, expanding Congress to 573 seats (majority 287).',
-      effectsSummary: 'House: 573 seats · Majority: 287 · Recalculates state EVs',
-    },
-    {
-      id: 'cube_root_rule',
-      category: 'apportionment',
-      name: 'House Expansion: The Cube Root Rule (692 Seats)',
-      shortLabel: 'Cube Root Rule (692)',
-      constitutional: false,
-      reversible: true,
-      repealId: 'standard_435',
-      summary: 'Expands the U.S. House to the cube root of the national population (692 seats; majority 347) via Huntington-Hill.',
-      effectsSummary: 'House: 692 seats · Majority: 347 · Recalculates state EVs',
-    },
-    {
-      id: 'standard_435',
-      category: 'apportionment',
-      name: 'Restore Standard 435-Seat House Apportionment',
-      shortLabel: 'Restore 435 House',
-      constitutional: false,
-      reversible: false,
-      summary: 'Restores the standard 435-seat U.S. House apportionment (majority 218).',
-      effectsSummary: 'House: 435 seats · Majority: 218',
-    },
-    {
-      id: 'compulsory_voting',
-      category: 'statutory',
-      name: 'Universal Civic Turnout: Compulsory Voting Act',
-      shortLabel: 'Compulsory Voting',
-      constitutional: false,
-      reversible: true,
-      repealId: 'repeal_compulsory_voting',
-      summary: 'Mandates civic ballot participation nationwide, raising voter turnout to an 88%–92% floor and compressing turnout-gap swings by 65%.',
-      effectsSummary: 'Turnout floor: 88%–92% · Turnout-gap swings compressed by 65%',
-    },
-    {
-      id: 'repeal_compulsory_voting',
-      category: 'repeal',
-      name: 'Repeal Compulsory Voting Act',
-      shortLabel: 'Repeal Compulsory Voting',
-      constitutional: false,
-      reversible: true,
-      reverses: 'compulsory_voting',
-      summary: 'Repeals federal mandatory voting requirements and restores voluntary turnout baselines.',
-      effectsSummary: 'Restores baseline voluntary voter turnout',
-    },
-    {
-      id: 'repeal_sabato_senate_136',
-      category: 'repeal',
-      name: 'Restore 100-Seat U.S. Senate',
-      shortLabel: 'Restore 100 Senate',
-      constitutional: true,
-      reverses: 'sabato_senate_136',
-      summary: 'Restores the standard 2-Senators-per-state, 100-seat U.S. Senate (majority 51).',
-      effectsSummary: 'Senate: 100 seats · Majority: 51',
-    },
-    {
-      id: 'repeal_sabato_mended_ec',
-      category: 'repeal',
-      name: 'Restore Standard Electoral College Allocation',
-      shortLabel: 'Restore Standard EC',
-      constitutional: true,
-      reverses: 'sabato_mended_ec',
-      summary: 'Removes Mended EC population bonus electors and restores standard House + Senate EV counts.',
-      effectsSummary: 'Removes bonus EVs from Top 15 populous states',
-    },
-    {
-      id: 'repeal_sabato_regional_primaries',
-      category: 'repeal',
-      name: 'Restore Traditional Primary Calendar',
-      shortLabel: 'Restore Primary Order',
-      constitutional: false,
-      reverses: 'sabato_regional_primaries',
-      summary: 'Reverts rotating regional primary blocks back to the traditional primary schedule.',
-      effectsSummary: 'Restores traditional early-state primary order',
-    },
-    {
-      id: 'repeal_sabato_term_cycle_overhaul',
-      category: 'repeal',
-      name: 'Restore 4-Year Presidential & Staggered Senate Cycles',
-      shortLabel: 'Restore 4-Yr Cycles',
-      constitutional: true,
-      reverses: 'sabato_term_cycle_overhaul',
-      summary: 'Reverts Presidential term length to 4 years, restores staggered Senate classes, removes federal term limits, and restores normal campaign burn.',
-      effectsSummary: 'Restores 4-yr Presidency, staggered Senate, no term limits, 1.0x burn',
-    },
-  ];
 
   // --------------------------------------------------------------------------
   // 3. Utility Helpers & Federal Reform State Normalization
@@ -475,7 +305,7 @@
   }
 
   function getSenateTotalSeats(game) {
-    if (game?.federalReforms?.senateExpanded136) return 136;
+    if (game?.federalReforms?.senateExpanded136) return 136 + (game.prStatehood ? 2 : 0) + (game.dcStatehood ? 1 : 0);
     if (Number.isFinite(game?.federalReforms?.totalSenateSeats) && game.federalReforms.totalSenateSeats > 0) {
       return game.federalReforms.totalSenateSeats;
     }
@@ -483,7 +313,7 @@
   }
 
   function getSenateMajorityThreshold(game) {
-    if (game?.federalReforms?.senateExpanded136) return 69;
+    if (game?.federalReforms?.senateExpanded136) return Math.floor(getSenateTotalSeats(game) / 2) + 1;
     if (Number.isFinite(game?.federalReforms?.senateMajorityThreshold) && game.federalReforms.senateMajorityThreshold > 0) {
       return game.federalReforms.senateMajorityThreshold;
     }
@@ -768,16 +598,21 @@
   }
 
   // --------------------------------------------------------------------------
-  // 10. Enactment & Repeal Handler + Downstream Sync
+  // 10. Synchronize chamber sizes, state allocations and electoral votes
   // --------------------------------------------------------------------------
 
-  function syncFederalReformsDownstream(game) {
+  function syncFederalReformsDownstream(game, seats = null, pops = resolveStatePopulations(game)) {
     const reforms = ensureFederalReforms(game);
-    const pops = resolveStatePopulations(game);
-
-    const houseApp = computeHouseApportionment(reforms.houseApportionmentMode || 'standard_435', pops);
+    const mode = reforms.houseApportionmentMode;
+    const seatsByState = seats || computeHouseApportionment(mode, pops).seatsByState;
+    const totalSeats = Object.values(seatsByState).reduce((n, count) => n + count, 0);
+    const houseApp = { mode, seatsByState, totalSeats, majorityThreshold: Math.floor(totalSeats / 2) + 1 };
     const senApp = computeSenateApportionment(Boolean(reforms.senateExpanded136));
-    const evApp = computeElectoralVotes(game, houseApp.seatsByState, senApp.seatsByState, pops);
+    if (game.prStatehood) senApp.seatsByState.PR = 2;
+    if (game.dcStatehood) senApp.seatsByState.DC = senApp.dcSeats = 2;
+    senApp.totalSeats = Object.values(senApp.seatsByState).reduce((n, count) => n + count, 0);
+    senApp.majorityThreshold = Math.floor(senApp.totalSeats / 2) + 1;
+    const evApp = computeElectoralVotes(game, seatsByState, senApp.seatsByState, pops);
 
     reforms.apportionedHouseSeats = houseApp.seatsByState;
     reforms.totalHouseSeats = houseApp.totalSeats;
@@ -812,137 +647,13 @@
     if (Array.isArray(game.states)) {
       game.states = game.states.map((st) => ({
         ...st,
-        districtCount: st.id === 'DC' ? 0 : (houseApp.seatsByState[st.id] ?? st.districtCount ?? 1),
+        districtCount: st.id === 'DC' && !game.dcStatehood ? 0 : (houseApp.seatsByState[st.id] ?? st.districtCount ?? 1),
         senateSeats: senApp.seatsByState[st.id] ?? (st.id === 'DC' ? 0 : 2),
         ev: evApp.evByState[st.id] ?? st.ev ?? 3,
       }));
     }
 
     return { houseApp, senApp, evApp };
-  }
-
-  function applyTrifectaReform(game, reformId, actorPartyId = 'player') {
-    if (!game || typeof game !== 'object') {
-      return { ok: false, enacted: false, error: 'Invalid game state.' };
-    }
-    const reform = TRIFECTA_REFORM_CATALOG.find((r) => r.id === reformId);
-    if (!reform) {
-      return { ok: false, enacted: false, error: `Unknown federal reform: ${reformId}` };
-    }
-
-    const actor = resolveCanonicalParty(actorPartyId, game);
-    if (!hasNationwideTrifecta(game, actor)) {
-      return {
-        ok: false,
-        enacted: false,
-        error: `Nationwide Trifecta required: ${actor} must control the Presidency, U.S. House (${getHouseMajorityThreshold(game)}+), and U.S. Senate (${getSenateMajorityThreshold(game)}+).`,
-      };
-    }
-
-    const reforms = ensureFederalReforms(game);
-    const year = Number(game.year || 2028);
-
-    switch (reformId) {
-      case 'sabato_senate_136':
-        reforms.senateExpanded136 = true;
-        reforms.totalSenateSeats = 136;
-        reforms.senateMajorityThreshold = 69;
-        break;
-      case 'repeal_sabato_senate_136':
-        reforms.senateExpanded136 = false;
-        reforms.totalSenateSeats = 100;
-        reforms.senateMajorityThreshold = 51;
-        break;
-
-      case 'sabato_house_1000':
-        reforms.houseApportionmentMode = 'sabato_1000';
-        reforms.mandatoryNonpartisanRedistricting = true;
-        break;
-      case 'wyoming_rule':
-        reforms.houseApportionmentMode = 'wyoming_rule';
-        break;
-      case 'cube_root_rule':
-        reforms.houseApportionmentMode = 'cube_root_rule';
-        break;
-      case 'standard_435':
-        reforms.houseApportionmentMode = 'standard_435';
-        reforms.mandatoryNonpartisanRedistricting = false;
-        break;
-
-      case 'sabato_mended_ec':
-        reforms.mendedElectoralCollege = true;
-        break;
-      case 'repeal_sabato_mended_ec':
-        reforms.mendedElectoralCollege = false;
-        break;
-
-      case 'sabato_regional_primaries':
-        reforms.regionalPrimaries = true;
-        reforms.regionalPrimarySchedule = getRegionalPrimarySchedule(game.seed || 2028, year);
-        break;
-      case 'repeal_sabato_regional_primaries':
-        reforms.regionalPrimaries = false;
-        delete reforms.regionalPrimarySchedule;
-        break;
-
-      case 'sabato_term_cycle_overhaul':
-        reforms.termCycleOverhaul = true;
-        reforms.presidentialTermYears = 6;
-        reforms.presidentialRetentionReferendum = true;
-        reforms.syncedSenateCycles = true;
-        reforms.congressionalTermLimits = { enabled: true, houseMaxTerms: 4, senateMaxTerms: 2 };
-        reforms.publicCongressionalFinancing = true;
-        reforms.campaignBurnMultiplier = 0.75;
-        break;
-      case 'repeal_sabato_term_cycle_overhaul':
-        reforms.termCycleOverhaul = false;
-        reforms.presidentialTermYears = 4;
-        reforms.presidentialRetentionReferendum = false;
-        reforms.syncedSenateCycles = false;
-        reforms.congressionalTermLimits = { enabled: false, houseMaxTerms: null, senateMaxTerms: null };
-        reforms.publicCongressionalFinancing = false;
-        reforms.campaignBurnMultiplier = 1.0;
-        break;
-
-      case 'compulsory_voting':
-        reforms.compulsoryVoting = true;
-        break;
-      case 'repeal_compulsory_voting':
-        reforms.compulsoryVoting = false;
-        break;
-
-      default:
-        break;
-    }
-
-    const synced = syncFederalReformsDownstream(game);
-    const logRecord = {
-      id: `reform-${reformId}-${year}-${reforms.history.length + 1}`,
-      reformId,
-      name: reform.name,
-      category: reform.category,
-      actorPartyId: actor,
-      year,
-      turn: game.chairTurn ?? game.generalCampaignTurn ?? 0,
-      summary: reform.effectsSummary,
-    };
-    reforms.history.push(logRecord);
-
-    if (Array.isArray(game.log)) {
-      game.log.unshift(`[Federal Trifecta Reform ${year}] ${actor}: Enacted "${reform.name}" (${reform.effectsSummary}).`);
-    }
-    game.lastNote = `Federal Trifecta Reform enacted: ${reform.name}.`;
-
-    return {
-      ok: true,
-      enacted: true,
-      reform,
-      federalReforms: reforms,
-      apportionment: synced.houseApp,
-      senate: synced.senApp,
-      electoralCollege: synced.evApp,
-      logRecord,
-    };
   }
 
   function isNonpartisanRedistrictingMandated(game) {
@@ -962,7 +673,8 @@
   // --------------------------------------------------------------------------
 
   const api = {
-    TRIFECTA_REFORM_CATALOG,
+    getDefaultFederalReforms,
+    resolveStatePopulations,
     APPORTIONMENT_MODES,
     APPORTIONMENT_CONFIG,
     DEFAULT_STATE_POPULATIONS,
@@ -989,7 +701,6 @@
     getPresidentialTermYears,
     ensureFederalReforms,
     syncFederalReformsDownstream,
-    applyTrifectaReform,
   };
 
   if (typeof window !== 'undefined') {

@@ -86,7 +86,7 @@
           if (spec.perCycle) stages.push({ afterCycles: 1, effects: spec.perCycle, repeats: entry.rampProgress });
           for (const { afterCycles, effects, repeats = 1 } of stages) {
             const age = entry.rampProgress - afterCycles;
-            if (age < 0) continue;
+            if (age < 0 || !effects) continue;
             row.birthRate += (effects.demographics?.birthRate || 0) * repeats;
             row.turnout += (effects.demographics?.turnout || 0) * repeats;
             Object.assign(row, effects.structuralRules);
@@ -131,6 +131,20 @@
       }
     }
 
+    function referAmendment(game, law, tier, chambers, repeal) {
+      const next = JSON.parse(JSON.stringify(game));
+      const congressionalVote = Object.fromEntries(chambers.map(c => [c.office, c.yes]));
+      return api.evaluateConstitutionalAmendmentsCycle(next, game.year, { lawId: law.id, tier, repeal, congressionalVote });
+    }
+
+    function applyFederalChanges(game, law, tier, old) {
+      if (!law?.tiers[tier]?.effects?.immediate?.structuralRules &&
+          !lawEffects(old || {})?.immediate?.structuralRules) return game;
+      const next = JSON.parse(JSON.stringify(game));
+      api.syncFederalLaws(next, law, tier);
+      return next;
+    }
+
     function onPassage(game, law, tier, sid, chambers) {
       const key = sid || 'federal';
       const row = opinion(game, sid);
@@ -144,13 +158,6 @@
       if (!sid) game.presidentialApproval = clamp(game.presidentialApproval - backlash, 15, 85);
 
       const effect = law.tiers[tier].effects?.immediate;
-      if (effect?.structuralRules?.amendment === 'dc_statehood') {
-        // Ratification can seat officeholders and change the list of states.
-        game = JSON.parse(JSON.stringify(game));
-        const congressionalVote = Object.fromEntries(chambers.map(c => [c.office, c.yes]));
-        api.evaluateConstitutionalAmendmentsCycle(game, game.year, { congressionalVote });
-        game.government = api.normalizeGovernment(game);
-      }
       const localEntry = sid && game.government.statuteBook.states[sid].find(e => e.id === law.id);
       if (!sid || api.getEffectiveLaws(game, sid).includes(localEntry)) {
         const drift = driftMap(game);
@@ -392,7 +399,7 @@
       return next;
     }
 
-    return { onPassage, refreshPolicy, coolFactions, finishGovernmentCycle, getGovernmentModifiers, getFactionFervor,
+    return { referAmendment, applyFederalChanges, onPassage, refreshPolicy, coolFactions, finishGovernmentCycle, getGovernmentModifiers, getFactionFervor,
       getNationalIdeologicalCenter, getGoverningCrisis, respondToGoverningCrisis };
   }
   window.GovernmentEffects = { create };

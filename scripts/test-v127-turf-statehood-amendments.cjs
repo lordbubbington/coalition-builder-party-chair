@@ -380,19 +380,22 @@ function runTests() {
   assert.strictEqual(spec1.nonCitizens, Math.round(spec0.nonCitizens * 1.05), 'PR nonCitizens must grow +5% per cycle');
   assert.strictEqual(spec1.factions.pr_liberal_statehooders, Math.round(spec0.factions.pr_liberal_statehooders * 1.05), 'PR factions must grow +5% per cycle');
 
-  // Trigger check: does NOT trigger with 59 senators
+  // A trifecta alone cannot admit a territory. Hold a negotiated roll call.
   prGame.governingParty = 'people';
+  prGame.partyLegitimacy = { people: 60, heritage: 40 };
+  prGame.phase = 'off-cycle-interlude';
+  prGame.offCycle = { active: true };
+  prGame.factions = prGame.factions.map(f => ({ ...f, sliders: {
+    economic: f.partyId === 'people' ? 4 : 10, social: f.partyId === 'people' ? 4 : 10,
+    governance: f.partyId === 'people' ? 4 : 10,
+  } }));
   setChamberPartySeats(prGame, 'senate', 59, 100);
   setChamberPartySeats(prGame, 'house', 225, 435);
-  const prNoTrigger = Engine.checkAndTriggerPuertoRicoStatehood(prGame, 2030);
-  assert.strictEqual(prNoTrigger, false, 'PR statehood must NOT trigger with only 59 Dem Senators');
-  assert.strictEqual(prGame.prStatehood, false);
-
-  // Trigger check: DOES trigger with >=60 Senate, >=218 House, and Dem Presidency
+  assert.equal(Engine.submitLegislation(prGame, { lawId: 'pr_statehood' }).result.passed, false);
   setChamberPartySeats(prGame, 'senate', 60, 100);
   setChamberPartySeats(prGame, 'house', 218, 435);
-  const prTriggered = Engine.checkAndTriggerPuertoRicoStatehood(prGame, 2030);
-  assert.strictEqual(prTriggered, true, 'PR statehood must trigger with 60 Dem Sen, 218 Dem House, Dem Pres');
+  assert.equal(prGame.prStatehood, false);
+  Object.assign(prGame, Engine.submitLegislation(prGame, { lawId: 'pr_statehood' }).game);
   assert.strictEqual(prGame.prStatehood, true, 'prStatehood must now be true');
 
   const prVoterState = prGame.voterModel.states.find((s) => s.stateId === 'PR');
@@ -455,7 +458,9 @@ function runTests() {
   // Phase 1: Does NOT propose below 2/3 Senate & 2/3 House
   setChamberPartySeats(dcGame, 'senate', 66, 100);
   setChamberPartySeats(dcGame, 'house', 290, 435);
-  Engine.evaluateConstitutionalAmendmentsCycle(dcGame, 2030);
+  Engine.evaluateConstitutionalAmendmentsCycle(dcGame, 2030, {
+    lawId: 'dc_statehood', congressionalVote: { house: 290, senate: 66 },
+  });
   assert.strictEqual(dcGame.constitutionalAmendments.amendments.dc_statehood, undefined, 'DC amendment must NOT propose with 66/100 Senate (< 2/3)');
 
   // Phase 1: Proposes with >= 2/3 Senate (67/100) AND >= 2/3 House (290/435)
@@ -472,6 +477,10 @@ function runTests() {
   });
 
   Engine.evaluateConstitutionalAmendmentsCycle(dcGame, 2030);
+  assert.equal(dcGame.constitutionalAmendments.amendments.dc_statehood, undefined);
+  Engine.evaluateConstitutionalAmendmentsCycle(dcGame, 2030, {
+    lawId: 'dc_statehood', congressionalVote: { house: 290, senate: 67 },
+  });
   const dcAmend1 = dcGame.constitutionalAmendments.amendments.dc_statehood;
   assert.ok(dcAmend1, 'DC amendment must be created once proposed');
   assert.strictEqual(dcAmend1.status, 'proposed', 'DC amendment must transition to proposed at 2/3 Senate & 2/3 House');

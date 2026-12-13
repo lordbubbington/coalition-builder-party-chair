@@ -4884,7 +4884,7 @@ function forecastersMarkup() {
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div>
                   <span class="eyebrow" style="font-size:11px;color:var(--gold)">${safe(activeOutletName)}</span>
-                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">U.S. House District Projections (435 Districts)</h4>
+                  <h4 style="margin:2px 0 0;font-size:16px;font-family:'Spectral',Georgia,serif">U.S. House District Projections (${game.federalReforms?.totalHouseSeats || 435} Districts)</h4>
                 </div>
               </div>
               ${forecasterMapSource === 'consensus' ? `
@@ -5612,39 +5612,12 @@ function renderFinanceTab(game) {
 function renderElectoralSystemsMap(targetGame) {
   const g = targetGame || game || {};
   const Eng = window.PartyChairEngine;
-  const TrCore = window.TrifectaReformsCore;
   const VrUi = window.VotingReformsUI;
   const npvicEv = Eng?.getNpvicTotalEV ? Eng.getNpvicTotalEV(g) : (g.npvicTotalEV || 205);
   const evThreshold = Number(g?.federalReforms?.evMajorityThreshold || g?.evMajorityThreshold || 270);
   const isCompactActive = Eng?.isNpvicActive ? Eng.isNpvicActive(g) : npvicEv >= evThreshold;
   const compactStates = new Set(g?.npvicStates || []);
 
-  const pid = g?.player?.custom ? 'player' : (g?.player?.baseTemplateId || g?.player?.id || 'people');
-  const presHolder = g?.governingParty || g?.lastElection?.presidentialWinner || null;
-  const hasPres = Boolean(presHolder && (presHolder === pid || (pid === 'player' && presHolder === g?.player?.baseTemplateId)));
-  const houseTotal = Number(g?.federalReforms?.totalHouseSeats || g?.totalHouseSeats || 435);
-  const houseMaj = Math.floor(houseTotal / 2) + 1;
-  const pHouse = Number.isFinite(Number(g?.seats))
-    ? Number(g.seats)
-    : (Array.isArray(g?.sittingMembers) ? g.sittingMembers.filter((m) => m && m.office === 'house' && (m.caucus === pid || m.party === pid || m.partyId === pid)).length : 0);
-  const senateTotal = Number(g?.federalReforms?.totalSenateSeats || g?.totalSenateSeats || 100);
-  const senateMaj = Math.floor(senateTotal / 2) + 1;
-  const pSenate = Array.isArray(g?.sittingMembers)
-    ? g.sittingMembers.filter((m) => m && m.office === 'senate' && (m.caucus === pid || m.party === pid || m.partyId === pid)).length
-    : Number(g?.senateSeats?.[pid] ?? g?.senateSeatsCount ?? 0);
-  const hasTrifectaLive = TrCore?.hasNationwideTrifecta
-    ? TrCore.hasNationwideTrifecta(g, pid)
-    : (hasPres && pHouse >= houseMaj && (pSenate >= senateMaj || (pSenate === Math.floor(senateTotal / 2) && hasPres)));
-  const uiGame = {
-    ...g,
-    presidentParty: presHolder || 'heritage',
-    trifectaStatus: {
-      presidency: hasPres,
-      house: pHouse >= houseMaj,
-      senate: pSenate >= senateMaj || (pSenate === Math.floor(senateTotal / 2) && hasPres),
-      hasTrifecta: Boolean(hasTrifectaLive),
-    },
-  };
 
   let fptpCount = 0, rcvCount = 0, approvalCount = 0, propCount = 0;
   (STATES || []).forEach((st) => {
@@ -5656,16 +5629,16 @@ function renderElectoralSystemsMap(targetGame) {
   });
 
   const visualMapHtml = VrUi?.renderElectoralSystemsVisualMap
-    ? VrUi.renderElectoralSystemsVisualMap(uiGame, votingReformsUiState.lensMode, votingReformsUiState.selectedStateId, safe)
+    ? VrUi.renderElectoralSystemsVisualMap(g, votingReformsUiState.lensMode, votingReformsUiState.selectedStateId, safe)
     : '';
-  const trifectaPanelHtml = VrUi?.renderTrifectaReformsPanel
-    ? VrUi.renderTrifectaReformsPanel(uiGame, safe)
+  const federalPanelHtml = VrUi?.renderFederalLawsPanel
+    ? VrUi.renderFederalLawsPanel(g, safe)
     : '';
 
   return `
     <div class="panel-stack">
       ${visualMapHtml}
-      ${trifectaPanelHtml}
+      ${federalPanelHtml}
       <details class="panel section-panel">
         <summary style="cursor:pointer;font-weight:700;font-size:15px">50-State Electoral Systems Roster &amp; NPVIC Tracker (${compactStates.size} NPVIC States · ${rcvCount} RCV · ${approvalCount} Approval · ${propCount} PR/STV/MMP)</summary>
         <div class="npvic-tracker-panel" style="background:#0e1724;border:1px solid #1e293b;border-radius:8px;padding:14px;margin:12px 0 16px">
@@ -5700,42 +5673,41 @@ function renderElectoralSystemsMap(targetGame) {
             }).join('')}
           </div>
         </div>
-        ${(() => {
-          const amSys = g?.constitutionalAmendments?.amendments || {};
-          const dcAm = amSys.dc_statehood || null;
-          const allTrackedStates = (STATES || []).filter((s) => s.id !== 'DC' && (s.id !== 'PR' || Boolean(g?.prStatehood)));
-          const ratifiedSet = new Set(Array.isArray(dcAm?.ratifiedStates) ? dcAm.ratifiedStates : []);
-          const reqStates = Number(dcAm?.requiredStates || 38);
+        ${Eng.lawsCatalog.filter(l => l.scope === 'federal' && l.isConstitutionalAmendment).map(law => {
+          const am = g.constitutionalAmendments?.amendments?.[law.id];
+          const allTrackedStates = Object.keys(g.government.statuteBook.states).sort().map(id => ({ id }));
+          const ratifiedSet = new Set(am?.ratifiedStates || []);
+          const reqStates = am?.requiredStates || Math.ceil(allTrackedStates.length * 3 / 4);
           const ratCount = ratifiedSet.size;
-          const statusLabel = !dcAm
-            ? 'NOT YET PROPOSED (REQUIRES DEM 2/3 SENATE &amp; 2/3 HOUSE)'
-            : dcAm.status === 'ratified'
-              ? `✓ RATIFIED (${dcAm.ratifiedYear || ''}) — D.C. STATEHOOD ENACTED`
-              : `PROPOSED (${dcAm.proposedYear || ''}) · ${Math.max(0, reqStates - ratCount)} STATES NEEDED`;
-          const statusCls = dcAm?.status === 'ratified' ? 'status-active' : 'status-pending';
+          const statusLabel = !am ? 'Requires two-thirds in each chamber'
+            : am.status === 'proposed' ? (am.repeal ? 'Repeal proposed' : 'Proposed') + ' · ' + am.proposedYear + ' · ' + Math.max(0, reqStates - ratCount) + ' more states needed'
+            : (am.status === 'repealed' ? 'Repealed' : 'Ratified') + ' · ' + am.ratifiedYear;
+          const statusCls = am?.status === 'ratified' ? 'status-active' : 'status-pending';
           return `
         <div class="constitutional-amendments-panel" style="background:#0e1724;border:1px solid #1e293b;border-radius:8px;padding:14px;margin:0 0 16px">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
             <div>
               <div class="eyebrow" style="color:var(--gold)">Constitutional Amendments Tracker (Read-Only)</div>
-              <h3 style="margin:2px 0 0;font-size:17px;color:var(--text)">D.C. Statehood Amendment</h3>
+              <h3 style="margin:2px 0 0;font-size:17px;color:var(--text)">${safe(law.name)}</h3>
             </div>
             <span class="npvic-status-pill ${statusCls}">${statusLabel}</span>
           </div>
           <p style="font-size:12px;color:var(--text-muted);margin:6px 0 8px">
-            Phase 1: Proposed permanently if Democrats end any cycle with ≥ 2/3 of the U.S. Senate and ≥ 2/3 of the U.S. House.
-            Phase 2: Any state where Republicans do not control the State House, State Senate, or Governorship ratifies automatically each cycle (38 states required).
+            ${law.ratificationRule === 'nonRepublicanControl'
+              ? 'States ratify when Republicans control neither legislative chamber nor the governorship.'
+              : 'States ratify when a majority in each legislative chamber supports the measure.'}
+            Ratification requires three-fourths of the states.
           </p>
-          <div style="margin:8px 0 6px">
+          ${am?.legacy ? 'In force before migration. State votes unavailable.' : `<div style="margin:8px 0 6px">
             <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:4px">
               <span><b>${ratCount}</b> of ${reqStates} States Ratified</span>
               <span>${Math.round((ratCount / Math.max(1, reqStates)) * 100)}% of Threshold</span>
             </div>
             <div class="npvic-progress-bar" style="height:10px;background:#1e293b;border-radius:5px;overflow:hidden;position:relative">
-              <div class="npvic-meter-fill" style="width:${Math.min(100, (ratCount / Math.max(1, reqStates)) * 100)}%;height:100%;background:${dcAm?.status === 'ratified' ? 'linear-gradient(90deg,#10b981,#059669)' : 'linear-gradient(90deg,#8b5cf6,#6366f1)'}"></div>
+              <div class="npvic-meter-fill" style="width:${Math.min(100, (ratCount / Math.max(1, reqStates)) * 100)}%;height:100%;background:${am?.status === 'ratified' ? 'linear-gradient(90deg,#10b981,#059669)' : 'linear-gradient(90deg,#8b5cf6,#6366f1)'}"></div>
             </div>
           </div>
-          ${dcAm ? `
+          ${am ? `
             <div class="eyebrow" style="margin-top:10px">Ratifying States (${ratCount}) — Read-Only</div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
               ${allTrackedStates.map((s) => {
@@ -5744,8 +5716,9 @@ function renderElectoralSystemsMap(targetGame) {
               }).join('')}
             </div>
           ` : ''}
+          `}
         </div>`;
-        })()}
+        }).join('')}
         <div class="table-wrap" style="max-height:420px;overflow-y:auto;margin-top:8px">
           <table class="data-table" style="width:100%;font-size:12.5px">
             <thead>
@@ -13765,6 +13738,7 @@ function bind() {
 
   // Top-level Fullscreen Tab Bar (REQ-01)
   document.querySelectorAll('[data-main-tab]').forEach((button) => button.addEventListener('click', () => {
+    if (button.hasAttribute('data-federal-laws')) window.GovernmentUI.resetJurisdiction();
     dispatchAction('set-active-tab', { tab: button.dataset.mainTab });
     render();
   }));
@@ -15726,15 +15700,6 @@ if (typeof document !== 'undefined' && !window.__v0180WarRoomBound) {
     if (vrStateEl) {
       votingReformsUiState.selectedStateId = vrStateEl.getAttribute('data-vr-state') || 'PA';
       render();
-      return;
-    }
-    const trifectaBtn = e.target?.closest?.('[data-action="enact-trifecta-reform"]');
-    if (trifectaBtn && game) {
-      const reformId = trifectaBtn.getAttribute('data-reform-id');
-      if (reformId) {
-        dispatchAction('enact-trifecta-reform', { reformId });
-        render();
-      }
       return;
     }
     const overlayBtn = e.target?.closest?.('[data-toggle-voting-overlay]');
