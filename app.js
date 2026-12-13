@@ -928,6 +928,16 @@ function currentStep() {
   return Math.max(1, Math.min(5, Number(game?.turnStep || 1)));
 }
 
+function presidentialMapText(g) {
+  const reforms = g.federalReforms;
+  const total = Number(reforms?.totalEv || g.totalEv || STATES.reduce((sum, s) =>
+    sum + Number(reforms?.electoralVotesByState?.[s.id] ?? s.ev ?? 0), STATES.some(s => s.id === 'DC') ? 0 : 3));
+  const threshold = Number(reforms?.evMajorityThreshold || g.evMajorityThreshold || Math.floor(total / 2) + 1);
+  const nominees = [...new Set(Object.values(g.presidentialTicket || {}).filter(name => typeof name === 'string' && name.trim()))];
+  const matchup = nominees.length ? ' for ' + new Intl.ListFormat('en').format(nominees) : '';
+  return `The presidential map projects Electoral College results${matchup} (${total} EV total, ${threshold} to win). Top-of-the-ticket margins carry a 34% coattail effect into U.S. House districts.`;
+}
+
 function tutorialSteps() {
   if (!game) return [];
   const has = (selector) => Boolean(document.querySelector(selector));
@@ -947,7 +957,7 @@ function tutorialSteps() {
       requiredTab: 'map',
       selector: '[data-map="presidential"]',
       title: 'The Presidential Map',
-      body: 'The presidential map projects the Electoral College battle between Jon Ossoff and J. D. Vance (538 EV total, 270 to win). Top-of-the-ticket margins carry a 34% coattail effect into U.S. House districts.',
+      body: presidentialMapText(game),
     },
     {
       key: 'senate-class-i',
@@ -9349,6 +9359,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
             </div>
           </div>
 
+          ${window.GovernmentUI.dossier(game, activeState.id)}
           <!-- [v1.2.5] State Demographics & Non-Voting Populations Breakdown -->
           ${(() => {
             const vmSt = Array.isArray(game?.voterModel?.states)
@@ -9935,13 +9946,15 @@ function partyInfoTabMarkup() {
     ? window.PartyChairEngine.computePartyLegitimacy(game, 'player')
     : { legitimacy: Number(game?.legitimacy || 0), heldOfficeCount: 0, totalPeopleRepresented: 0, breakdown: {} };
   const legMap = game?.partyLegitimacy || {};
+  const legTotal = Object.values(legMap).reduce((sum, points) => sum + points, 0);
   const legEntries = Object.entries(legMap).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
   const legitimacyPanelMarkup = `
     <section class="panel section-panel v126-legitimacy-panel" style="border-color:rgba(226,189,112,0.45)">
       <div class="section-heading">
         <div>
           <div class="eyebrow">Institutional Standing · Static Party Metric</div>
-          <h2>Party Legitimacy</h2>
+          <h2>Legitimacy Points</h2>
+          <b>Legitimacy Share (%) · ${window.GovernmentUI.share(window.PartyChairEngine.getGoverningTier(game).percent)}</b>
           ${game.baseTrustProtectedUntil >= game.year ? `<p>Supporter Trust protected through the ${game.baseTrustProtectedUntil} election.</p>` : ''}
         </div>
         <div style="text-align:right">
@@ -9967,7 +9980,7 @@ function partyInfoTabMarkup() {
           <b>${(((legData.breakdown?.governors || 0) + (legData.breakdown?.statewideExec || 0) + (legData.breakdown?.stateHouse || 0) + (legData.breakdown?.stateSenate || 0)) / 100000).toFixed(2)}</b>
         </div>
       </div>
-      ${legEntries.length > 1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--text-muted)">${legEntries.map(([pid, val]) => `<span style="padding:3px 8px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1)">${safe(templateForDisplay(pid))}: <b style="color:var(--text)">${Number(val || 0).toFixed(2)}</b></span>`).join('')}</div>` : ''}
+      ${legEntries.length > 1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--text-muted)">${legEntries.map(([pid, val]) => `<span style="padding:3px 8px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1)">${safe(templateForDisplay(pid))}: <b style="color:var(--text)">${Number(val || 0).toFixed(2)} points · ${window.GovernmentUI.share(legTotal ? val * 100 / legTotal : 0)}</b></span>`).join('')}</div>` : ''}
     </section>`;
 
   // [v0.18.9 STAGE 3] Leadership & Rules/Bylaws now live in Step 1; Party Platform now lives here in Party Information
@@ -11886,7 +11899,7 @@ function campaignMarkup() {
           ${game?.minorityGovernments?.active ? '<span class="v07-happiness-pill" style="border-color:#94a3b8;color:#cbd5e1">Minority Gov · No Party Control</span>' : ''}
           ${window.PartySystemsUI?.renderCoalitionStabilityHud ? window.PartySystemsUI.renderCoalitionStabilityHud(game) : ''}
           <span class="v07-happiness-pill" data-hud-pill="political-power">Political Power: <b>${currentPpDisplay}/9,999 PP</b></span>
-            <span class="v07-happiness-pill" data-hud-pill="legitimacy" title="Static Party Legitimacy (1.00 per 100,000 represented)">Legitimacy: <b>${Number(game?.legitimacy ?? 0).toFixed(2)}</b></span>
+            <span class="v07-happiness-pill" data-hud-pill="legitimacy" title="1 point per 100,000 represented. Your share of all points determines governing access.">${window.GovernmentUI.standing(window.PartyChairEngine.getGoverningTier(game))}</span>
           <span class="v07-happiness-pill">Sitting Member Happiness: <b>${Math.round(game.sittingMemberHappiness ?? 70)}/100</b></span>
           ${game.campaign?.active
             ? `<span class="v07-happiness-pill">Campaign Actions: <b>${game.campaign.monthlyActionsLeft ?? game.campaign.weeklyActionsLeft ?? 8}/${game.campaign.maxMonthlyActions || 8}</b></span>

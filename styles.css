@@ -7441,6 +7441,15 @@ table, td, th, output,
 .gov-panel p { margin: 8px 0; color: #b9cadb; font-size: 15px; }
 .gov-panel progress { width: 100%; height: 9px; display: block; margin: 6px 0; accent-color: var(--green); }
 .gov-panel progress[aria-label="Federal Debt"] { accent-color: var(--gold); }
+.gov-panel .gov-debt-warning progress[aria-label="Federal Debt"] { accent-color: var(--red); }
+.gov-panel .gov-debt-warning small { color: var(--red); }
+.gov-panel meter { width: 100%; height: 12px; }
+.gov-panel [tabindex][title] { cursor: help; }
+.gov-panel summary { cursor: pointer; color: var(--gold); }
+.gov-panel details ul { max-height: 15rem; overflow: auto; }
+.gov-dossier { margin: 14px 0; }
+.gov-dossier .gov-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 6px; }
+.gov-dossier .gov-grid > div { padding: 8px; font-size: 14px; }
 .gov-badge { display: inline-block; border-radius: 20px; padding: 2px 9px; background: var(--gold); color: #111b26; font-size: 13px; vertical-align: middle; }
 .gov-panel dialog { width: min(900px, 95vw); max-height: 90vh; overflow: auto; margin: auto; color: var(--text); background: var(--panel); }
 .gov-panel dialog::backdrop { background: #050912cf; }

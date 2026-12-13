@@ -652,7 +652,7 @@
       activeAutopsyModal: false,
       ...(baseWithRewards.redistrictingWarRoom ? { redistrictingWarRoom: { ...baseWithRewards.redistrictingWarRoom, active: false } } : {}),
       offCycle,
-      lastNote: `${resolvedOddYear} Governing Phase begins (${races.length} active odd-year contests). Spend your ${maxActions}-action budget.`,
+      lastNote: `${resolvedOddYear} Governing Phase begins (${races.length} active odd-year contests). You have ${maxActions} Political Actions.`,
     };
     return getEngine()?.runAIGoverning?.(active) ?? active;
   }
@@ -696,7 +696,7 @@
       return { ok: false, reason: 'Governing Phase is not active or is already resolved.' };
     }
     if ((oc.actionsRemaining || 0) < 1) {
-      return { ok: false, reason: 'No off-cycle actions remaining.' };
+      return { ok: false, reason: 'No Political Actions remaining.' };
     }
     const treasury = Number(game.treasury || 0);
     if (cashCost > 0 && treasury + 1e-6 < cashCost) {
@@ -2004,7 +2004,7 @@
       const demand = game?.offCycle?.pendingCourtDemand;
       if (!demand) return game;
       const refundedRem = Number(game.offCycle?.actionsRemaining ?? 0) + 1;
-      const note = `Declined ${demand.memberName}'s demand for ${demand.roleLabel}; off-cycle action refunded.`;
+      const note = `Declined ${demand.memberName}'s demand for ${demand.roleLabel}; political action refunded.`;
       return {
         ...game,
         offCycle: {
@@ -2050,7 +2050,7 @@
         return { ...game, lastNote: 'Courting sitting lawmakers requires Tier 3 (unless lawmaker Happiness <= 10).' };
       }
       if ((game.offCycle?.actionsRemaining ?? 0) < 1) {
-        return { ...game, lastNote: 'No Off-Cycle actions remaining.' };
+        return { ...game, lastNote: 'No Political Actions remaining.' };
       }
       // [v0.19.6] Check if politician's ideology is closer to another faction (besides their own) than the player's party
       if (target && !payload?.bypassDemand && typeof eng.getPartyEconSocialSliders === 'function' && typeof eng.getPoliticianEconSocialSliders === 'function') {
@@ -2124,7 +2124,7 @@
         return { ...game, lastNote: 'Faction recruitment unlocks at Tier 4.' };
       }
       if ((game.offCycle?.actionsRemaining ?? 0) < 1) {
-        return { ...game, lastNote: 'No Off-Cycle actions remaining.' };
+        return { ...game, lastNote: 'No Political Actions remaining.' };
       }
       const engAction = actionId === 'oc-court-independent' ? 'court-independent-faction' : 'drive-coalition-wedge';
       const tempGame = { ...game, organizingActionsRemaining: Math.max(1, Number(game.offCycle?.actionsRemaining ?? 1)) };
@@ -2513,11 +2513,11 @@
         <div class="oc-header-main">
           <div>
             <div class="eyebrow">${safeHtml(oc.fromYear)} → ${safeHtml(oc.nextFederalYear)} Inter-Cycle Bridge · Tier ${tier}</div>
-            <h1>${safeHtml(oc.oddYear)} Governing Phase · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Actions Remaining`}</h1>
+            <h1>${safeHtml(oc.oddYear)} Governing Phase · ${oc.resolved ? 'Resolved' : `${oc.actionsRemaining} / ${oc.maxActions} Political Actions Remaining`}</h1>
             <div class="oc-header-badges">
               <span class="oc-stat-badge">Treasury: <b>$${treasury.toFixed(1)}M</b></span>
               <span class="oc-stat-badge">Political Power: <b>${currentPp.toLocaleString('en-US')} / 9,999 PP</b></span>
-              <span class="oc-stat-badge">Actions Spent: <b>${totalSpent} / ${oc.maxActions}</b></span>
+              <span class="oc-stat-badge">Political Actions Spent: <b>${totalSpent} / ${oc.maxActions}</b></span>
             </div>
           </div>
           ${!oc.resolved && (oc.actionsRemaining || 0) <= 0 ? `
@@ -2536,8 +2536,8 @@
     const crisis = getEngine()?.getGoverningCrisis?.(working);
     const tabs = `
       <nav class="panel section-panel" aria-label="Governing Phase">
-        <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Off-Cycle Actions</button>
-        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Governing${crisis ? ' • Crisis' : ''}${window.GovernmentUI.badge(working)}</button>
+        <button type="button" class="button ${!governing ? 'button-gold' : ''}" aria-pressed="${!governing}" data-oc-tab="actions">Political Actions</button>
+        <button type="button" class="button ${governing ? 'button-gold' : ''}" aria-pressed="${governing}" data-oc-tab="governing">Legislation${crisis ? ' • Crisis' : ''}${window.GovernmentUI.badge(working)}</button>
       </nav>`;
     if (governing) {
       return `${topbarHtml}<main class="screen oc-screen">${headerHtml}${tabs}
@@ -2564,7 +2564,7 @@
         <button type="button" class="oc-posture-card ${isSelected ? 'selected' : ''}" data-oc-posture="${safeHtml(pid)}" ${isLockedOut ? 'disabled' : ''}>
           <div class="oc-posture-card-head">
             <b>${safeHtml(spec.label)}</b>
-            <span class="oc-posture-budget">${spec.maxActions} Actions</span>
+            <span class="oc-posture-budget">${spec.maxActions} Political Actions</span>
           </div>
           <small>${safeHtml(spec.summary)}</small>
           <span class="oc-posture-state">${isSelected ? '✓ Active Posture' : isLockedOut ? 'Locked after 1st action' : 'Select Posture'}</span>
@@ -2636,7 +2636,7 @@
 
     const describeAvailability = (_track, cashCost, customBlockReason = null) => {
       if (customBlockReason) return { disabled: true, reason: customBlockReason };
-      if ((oc.actionsRemaining || 0) < 1) return { disabled: true, reason: 'No actions remaining' };
+      if ((oc.actionsRemaining || 0) < 1) return { disabled: true, reason: 'No Political Actions remaining' };
       if (cashCost > 0 && treasury + 1e-6 < cashCost) return { disabled: true, reason: `Needs $${cashCost.toFixed(1)}M` };
       return { disabled: false, reason: '' };
     };
@@ -2682,7 +2682,7 @@
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="button button-small button-gold" data-oc-action="oc-court-demand-accept">Accept &amp; Grant ${safeHtml(oc.pendingCourtDemand.roleLabel)}</button>
-          <button type="button" class="button button-small" data-oc-action="oc-court-demand-decline">Decline &amp; Refund Action</button>
+          <button type="button" class="button button-small" data-oc-action="oc-court-demand-decline">Decline &amp; Refund Political Action</button>
         </div>
       </section>
     ` : '';
@@ -2692,8 +2692,8 @@
         <div class="oc-track-block">
           <div class="oc-track-head">
             <div>
-              <div class="eyebrow">Off-Cycle Actions</div>
-              <h3>All Off-Cycle Actions</h3>
+              <div class="eyebrow">Governing Phase</div>
+              <h3>All Political Actions</h3>
             </div>
           </div>
 
@@ -2922,7 +2922,7 @@
 
     const actionLogHtml = (oc.actionLog || []).length ? `
       <section class="panel oc-log-panel">
-        <div class="eyebrow">Off-Cycle Action Log</div>
+        <div class="eyebrow">Political Action Log</div>
         <div class="oc-log-list">
           ${oc.actionLog.slice(-6).reverse().map((entry) => `<div class="oc-log-item">${safeHtml(entry.note || entry.actionId)}</div>`).join('')}
         </div>

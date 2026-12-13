@@ -200,7 +200,7 @@ const recession = performance(30);
 const crisis = engine.getGoverningCrisis(recession);
 assert.equal(crisis.responses.length, 3);
 assert.equal(meters(tick(recession)).economy, 24);
-assert.ok(phase.renderScreen(recession).includes('Governing • Crisis'));
+assert.ok(phase.renderScreen(recession).includes('Legislation • Crisis'));
 let works;
 phase.bindUI(recession, { setGame(g) { works = g; }, render() {} });
 for (const click of listeners) click({ target: {

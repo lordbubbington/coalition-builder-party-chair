@@ -12,7 +12,7 @@
     civilLibertiesInstitutions: 'Civil Liberties & Institutions', federalDebt: 'Federal Debt' };
   const modes = { readOnly: 'Read-Only', symbolic: 'Symbolic', incoming: 'Incoming offers',
     proactive: 'Proactive offers', kingmaker: 'Kingmaker', coalition: 'Coalition',
-    majority: 'Majority', unilateral: 'Majority / Trifecta' };
+    majority: 'Majority', unilateral: 'Unilateral Authority' };
   const fresh = () => ({ sid: '', view: 'Laws', domain: '', scope: '', strengths: {}, notice: '' });
   let ui = fresh(), current;
   const option = (value, label, selected) =>
@@ -42,27 +42,87 @@
     return `<p>${[...signs, ...spec.directionalPreview].map(esc).join(' · ')}</p>`;
   }
 
+  const signed = n => (n > 0 ? '+' : '') + Number(n.toFixed(3));
+  const share = n => n > 0 && n < .01 ? '&lt;0.01%' : Math.floor(n * 100) / 100 + '%';
+  function standing(a) {
+    return `<span>Legitimacy Points <b>${a.points.toFixed(2)}</b></span> ·
+      <span>Legitimacy Share (%) <b>${share(a.percent)}</b></span>`;
+  }
+
+  function progress(a) {
+    const next = [
+      [0, 'Introduce symbolic bills'], [1, 'Respond to incoming offers'],
+      [5, 'Make proactive offers'], [10, 'Force votes, bundle bills and block eligible offers'],
+      [25, 'Set the agenda with a chamber plurality and partner, or with legislative majorities'],
+      [50, 'Unilateral Authority · Set the agenda without a partner. Vote thresholds still apply.'],
+    ][a.tier];
+    if (!next) return '<p>Highest tier reached · Floor votes still require chamber approval.</p>';
+    const [goal, power] = next;
+    return `<p>Next Legitimacy Share threshold · ${goal || 'Above 0'}% — ${power}</p>
+      <meter aria-label="Legitimacy Share progress" min="0" max="${goal || 1}" value="${a.percent}"></meter>`;
+  }
+
+  function fatigueInfo(g, sid, pid) {
+    const record = g.government.opinion[sid || 'federal']?.fatigue?.[pid];
+    const value = record?.value || 0;
+    const cycles = record?.left ?? (!value ? 0 : record.peak >= 35 ? 4 : record.peak >= 20 ? 3 : 2);
+    const total = pid ? E.getGovernmentModifiers(g, pid, sid || null).fatigue : 0;
+    const tip = `${sid ? 'Combined federal and state' : 'Federal'} fatigue penalties before final caps: turnout −${+Math.min(24, total * .5).toFixed(2)} points, electoral support −${+(total * 1.25).toFixed(2)}%. Recovery: ${cycles} cycles out of ${sid ? 'state' : 'federal'} office.`;
+    return `<strong tabindex="0" title="${esc(tip)}">${+value.toFixed(1)} ⓘ</strong>`;
+  }
+
+  function conditionGrid(g, id) {
+    const fed = E.getConditionMeters(g);
+    return `<div class="gov-grid">${Object.entries(E.getConditionMeters(g, id || null)).map(([k, n]) => {
+      const debt = k === 'federalDebt';
+      const tip = debt ? 'Above 70, each 2 debt points reduce Economy by 1. Bills cannot raise debt above 100.'
+        : 'Average of five core meters: below 50 hurts governing quality, 50–60 is neutral, above 60 helps.'
+          + (!id && k === 'economy' ? ' Below 40 risks recession.' : '');
+      return `<div tabindex="0" class="${debt && n > 70 ? 'gov-debt-warning' : ''}" title="${tip}"><b>${meters[k]} · ${+n.toFixed(2)}</b>
+        <progress max="100" value="${n}" aria-label="${meters[k]}"></progress>
+        <small>${debt ? '↓ Lower is better' : '↑ Higher is better'}${id ? ` · Local ${g.government.conditions.local[id][k]} · Federal ${fed[k]}` :
+          k === 'economy' && fed.federalDebt > 70 ? ` · Debt drag −${(fed.federalDebt - 70) / 2}` : ''}</small></div>`;
+    }).join('')}</div>`;
+  }
+
+  function dossier(g, id) {
+    if (!g.government?.conditions?.local?.[id]) return '';
+    const pid = E.getPlayerPartyId(g);
+    const governor = g.governorships?.[id] === 'player' ? pid : g.governorships?.[id];
+    const mods = E.getGovernmentModifiers(g, pid, id);
+    const labels = { approval: 'Approval', turnout: 'Turnout', media: 'Media', voteMultiplier: 'Vote weight',
+      recruitment: 'Recruitment', retention: 'Retention', fundraising: 'Fundraising' };
+    const changes = Object.entries(labels).flatMap(([key, label]) => {
+      const factor = ['voteMultiplier', 'recruitment', 'fundraising'].includes(key);
+      const delta = mods[key] - Number(factor);
+      return delta ? [label + ' ' + (factor || key === 'retention' ? signed(delta * 100) + '%' : signed(delta))] : [];
+    });
+    const policy = g.government.policy?.[id];
+    if (policy?.votingSystem) changes.push('Voting system · ' + policy.votingSystem.toUpperCase());
+    if (policy?.ballotAccess) changes.push('Ballot access · ' + policy.ballotAccess);
+    return `<section class="gov-panel gov-dossier"><h3>Conditions &amp; Government</h3>
+      <p>State Fatigue · ${esc(party(g, governor))} ${fatigueInfo(g, id, governor)}
+        ${governor !== pid ? ` · Your party ${fatigueInfo(g, id, pid)}` : ''}</p>
+      <p>${esc(party(g, pid))} · ${esc(changes.join(' · ') || 'No active modifiers')}</p>
+      <small>Effective conditions · 50% federal and 50% local</small>${conditionGrid(g, id)}</section>`;
+  }
+
   function overview(g, a, states) {
-    const id = ui.sid, gov = g.government, fed = E.getConditionMeters(g);
-    const ruler = (id ? g.governorships[id] : g.governingParty);
+    const id = ui.sid;
+    const ruler = id ? g.governorships[id] : g.governingParty;
     const pid = ruler === 'player' ? E.getPlayerPartyId(g) : ruler;
-    const fatigue = gov.opinion[id || 'federal']?.fatigue?.[pid]?.value || 0;
-    const percent = Math.floor(a.percent * 100) / 100;
+    const unified = id ? pid && a.chambers.length && a.chambers.every(c => c.seats[pid] > c.total / 2)
+      : pid && window.TrifectaReformsCore.hasNationwideTrifecta(g, pid);
     return `<div class="gov-row">
       ${select('sid', 'Jurisdiction', { '': place(), ...states }, id)}
-      <div><small class="eyebrow">Legitimacy</small><h2>${a.percent && !percent ? '&lt;0.01' : percent}%
-        <span class="gov-badge">${modes[a.mode]}</span></h2></div>
-      <div><small class="eyebrow">Ruling party</small><strong>${esc(party(g, pid))}</strong></div>
-      <div><small class="eyebrow">${id ? 'State Fatigue' : 'Federal Voter Fatigue'}</small>
-        <strong>${+fatigue.toFixed(1)}${id ? a.caretaker ? ' · Caretaker' : ' · Active' : ''}</strong></div>
+      ${standing(a)}<span class="gov-badge">${modes[a.mode]}</span>
+      <div><small>Ruling party</small><strong>${esc(party(g, pid))}</strong> · Trifecta: ${unified ? 'Yes' : 'No'}</div>
+      <div><small>${id ? 'State Fatigue' : 'Federal Voter Fatigue'}</small>
+        ${fatigueInfo(g, id, pid)}${id ? a.caretaker ? ' · Caretaker' : ' · Active' : ''}</div>
     </div>
+    ${progress(a)}
     ${id ? '<p>State conditions combine 50% federal and 50% local.</p>' : ''}
-    <div class="gov-grid">${Object.entries(E.getConditionMeters(g, id || null)).map(([k, n]) =>
-      `<div><b>${meters[k]} · ${+n.toFixed(2)}</b>
-        <progress max="100" value="${n}" aria-label="${meters[k]}"></progress>
-        ${id ? `<small>Federal ${fed[k]} · Local ${gov.conditions.local[id][k]}</small>` :
-          k === 'economy' && fed.federalDebt > 70 ? `<small>Debt drag −${(fed.federalDebt - 70) / 2}</small>` : ''}</div>`).join('')}
-    </div>`;
+    ${conditionGrid(g, id)}`;
   }
 
   function picker(g, a, locked, entries) {
@@ -88,16 +148,60 @@
       }).join('') || '<p>No new bills match. Review active laws in the Statute Book.</p>'}</div>`;
   }
 
+  function effectSummary(g, entry, spec, active) {
+    if (!spec) return '';
+    if (!active) return '<details><summary>Effects</summary>No active modifiers. Federal preemption pauses future effects.</details>';
+    const current = [], future = [], applied = [];
+    function describe(effects, age, target) {
+      const ongoing = target || current, once = target || applied;
+      for (const [key, n] of Object.entries(effects.conditions || {})) once.push(meters[key] + ' ' + signed(n));
+      for (const [key, n] of Object.entries(effects.ideologicalDrift || {})) once.push(title(key) + ' drift ' + signed(n));
+      for (const [key, n] of Object.entries(effects.demographics || {})) {
+        if (key === 'birthRate') ongoing.push('Birth rate ' + signed(n * 100) + '%');
+        else if (key === 'turnout') ongoing.push('Turnout ' + signed(n));
+        else once.push((key === 'minors' ? 'Minors ' : 'Non-citizens ') + signed(n));
+      }
+      for (const [key, value] of Object.entries(effects.structuralRules || {})) {
+        const label = { votingSystem: 'Voting system', ballotAccess: 'Ballot access', funding: 'Funding ×', amendment: 'Amendment' };
+        (key === 'amendment' ? once : ongoing).push(label[key] + ' ' + value);
+      }
+      for (const [id, f] of Object.entries(effects.factions || {})) {
+        if (f.cooling > age) ongoing.push(faction(g, id) + ' cooling · ' + (f.cooling - age) + ' cycles left');
+        if (f.fervor) ongoing.push(faction(g, id) + ' fervor ' + signed(f.fervor));
+      }
+    }
+    describe(spec.immediate, entry.rampProgress);
+    for (const step of spec.delayed || []) {
+      const age = entry.rampProgress - step.afterCycles;
+      if (age >= 0) describe(step.effects, age);
+      else {
+        const items = [];
+        describe(step.effects, 0, items);
+        future.push(`In ${-age} cycle${age === -1 ? '' : 's'}: ${items.join(', ')}`);
+      }
+    }
+    if (spec.perCycle) {
+      const items = [];
+      describe(spec.perCycle, 0, items);
+      current.push('Each cycle: ' + items.join(', '));
+    }
+    return `<details><summary>Effects</summary>
+      <p>Active modifiers · ${esc(current.join(' · ') || 'None')}</p>
+      <p>Upcoming effects · ${esc(future.join(' · ') || 'None')}</p>
+      ${applied.length ? `<small>Already applied · ${esc(applied.join(' · '))}</small>` : ''}</details>`;
+  }
+
   function statutes(g, a, locked, entries, sid = ui.sid) {
     const effective = E.getEffectiveLaws(g, sid);
-    const reason = locked || (a.tier < 3 ? 'Requires at least 5% legitimacy and a partner.' : '');
+    const reason = locked || (a.tier < 3 ? 'Requires at least 5% Legitimacy Share and a partner.' : '');
     return entries.map(e => {
       const l = law(e.id);
       const steps = l?.tiers[e.tier]?.effects.delayed || [];
       const end = Math.max(0, ...steps.map(s => s.afterCycles));
       return `<article class="gov-row"><div><strong>${esc(l?.name || e.id)} · ${title(e.tier)}</strong>
         <p>Passed ${e.passageCycle} · ${e.rampProgress >= end ? 'Ramp complete' : `Ramp ${e.rampProgress}/${end} cycles`}
-        · ${effective.includes(e) ? 'Active' : 'Preempted by federal law'}</p></div>
+        · ${effective.includes(e) ? 'Active' : 'Preempted by federal law'}</p>
+        ${effectSummary(g, e, l?.tiers[e.tier]?.effects, effective.includes(e))}</div>
         ${sid !== ui.sid ? button('inspect', 'Open ' + place(sid), sid) :
           l ? button('repeal', 'Repeal', e.id, reason) + button('replace', 'Replace', e.id, reason) : ''}</article>`;
     }).join('') || '<p>No laws enacted here.</p>';
@@ -111,6 +215,19 @@
       ${other.length ? `<details><summary>All other jurisdictions (${other.length})</summary>
         ${other.map(id => `<h3>${esc(place(id))}</h3>${statutes(g, a, locked, groups[id], id)}`).join('')}
       </details>` : ''}`;
+  }
+
+  function pactDetails(g, o) {
+    if (o.reward.type !== 'nonCompete') return '';
+    const { districts } = E.previewPact(g, o.sponsor, o.stateId, o.reward.type);
+    const members = new Map(g.sittingMembers.filter(m => m.office === 'house' && !m.vacant).map(m => [m.districtId, m.name]));
+    const rows = Object.entries(districts).sort().map(([race, holder]) => {
+      const district = race.slice(6);
+      const restriction = holder === o.sponsor ? 'You cannot recruit here' : 'Protected from sponsor recruitment';
+      return `<li>${esc(district)} · ${esc(members.get(district) || 'Incumbent')} (${esc(party(g, holder))}) — ${restriction}</li>`;
+    });
+    return `<details><summary>${g.year + 2} protected incumbents and recruitment (${rows.length})</summary>
+      <ul>${rows.join('') || '<li>No affected districts</li>'}</ul></details>`;
   }
 
   function incoming(g, offers, locked) {
@@ -128,7 +245,7 @@
           + (q.canBlock ? button('block', 'Block', o.offerId, locked) : '');
       } catch (err) { controls = esc(err.message); }
       return `<article><small class="eyebrow">${esc(place(o.stateId))} · ${esc(party(g, o.sponsor))}</small>
-        <h3>${esc(law(o.lawId).name)} · ${title(o.tier)}</h3><p>${esc(reward)}</p>
+        <h3>${esc(law(o.lawId).name)} · ${title(o.tier)}</h3><p>${esc(reward)}</p>${pactDetails(g, o)}
         <div class="gov-row">${controls}${local ? button('decline', 'Decline', o.offerId, locked) : ''}</div></article>`;
     }).join('');
   }
@@ -144,6 +261,26 @@
         ${button('abolish', 'Abolish Filibuster', '', locked)}` : ''}`;
   }
 
+  function withdrawalRaces(g, r, partner) {
+    const year = g.year + 2, fed = g.federalReforms;
+    const presidential = fed?.presidentialTermYears === 6 ? year === Number(fed.nextPresidentialYear) : year % 4 === 0;
+    const next = { ...g, year };
+    const reserved = new Set([...g.government.legislativeDeals, ...r.offers.filter(o => o.partyId !== partner)].map(d => d.raceId));
+    const races = {};
+    function add(kind, sid, target = sid) {
+      const key = kind + ':' + target;
+      if ((r.stateId && sid !== r.stateId) || reserved.has(key) ||
+          E.isRaceRestricted(next, 'player', key)) return;
+      if (kind !== 'house' && !Object.hasOwn(g.government.statuteBook.states, sid)) return;
+      races[key] = kind === 'house' ? 'House · ' + target : title(kind) + ' · ' + place(sid);
+    }
+    for (const { stateId } of E.getActiveSenateRaces(g, year)) add('senate', stateId);
+    for (const sid of E.getActiveGubernatorialStates(year)) add('governor', sid);
+    if (presidential) for (const sid of Object.keys(g.government.statuteBook.states)) add('presidential', sid);
+    for (const d of E.legislativeDistricts(g)) add('house', d.stateId, d.id);
+    return races;
+  }
+
   function bargaining(g, a, r) {
     const pid = E.getPlayerPartyId(g);
     const parties = [...new Set(a.chambers.flatMap(c => Object.keys(c.seats)))].filter(id => id !== pid && g.parties[id]);
@@ -152,12 +289,26 @@
     if (['coalition', 'majority', 'unilateral'].includes(a.mode)) actions.agenda = 'Set agenda';
     return `<div class="gov-row">${select('action', 'Floor action', actions, r.action)}
       ${parties.map(id => {
-        const terms = { '': 'No offer', pp: 'Pay PP', voteTrade: 'Promise a vote', nonAggression: 'Protect House districts next election' };
-        for (const d of g.government.legislativeDeals.filter(d => d.partyId === id)) {
-          if (d.type === 'chip') terms.chip = 'Spend bargaining chip';
-          if (d.type === 'voteCredit' && d.stateId === r.stateId) terms.voteCredit = 'Redeem vote credit';
+        const { amount, resistant } = E.quotePartner(g, r, id);
+        const terms = { '': 'No offer', pp: `Pay ${amount} PP${resistant ? ' · Voting-law resistance premium (2× bill cost)' : ''}` };
+        const prior = g.government.legislativeDeals.filter(d => d.partyId === id);
+        const committed = type => prior.some(d => d.type === type && d.stateId === r.stateId);
+        const offer = r.offers.find(o => o.partyId === id);
+        if (!resistant) {
+          if (!committed('voteTrade')) terms.voteTrade = 'Promise a vote';
+          if (!committed('nonAggression')) terms.nonAggression = 'Protect House districts next election';
+          if (!committed('dropSpoiler')) terms.dropSpoiler = 'Withdraw from Race';
+          if (prior.some(d => d.type === 'chip')) terms.chip = 'Spend bargaining chip';
+          if (committed('voteCredit')) terms.voteCredit = 'Redeem vote credit';
         }
-        return select('partner', party(g, id), terms, r.offers.find(o => o.partyId === id)?.type || '', id);
+        const label = party(g, id) + ' · ' + amount + ' PP' + (resistant ? ' · Voting-law premium' : '');
+        let controls = select('partner', label, terms, offer?.type || '', id);
+        if (offer?.type === 'dropSpoiler') {
+          const races = withdrawalRaces(g, r, id);
+          controls += select('race', `${g.year + 2} withdrawal for ${party(g, id)}`,
+            { '': Object.keys(races).length ? 'Select contest' : 'No eligible contests', ...races }, offer.raceId || '', id);
+        }
+        return controls;
       }).join('')}
       ${r.action === 'bundle' ? select('sponsor', 'Lead partner', { '': 'Select sponsor',
         ...Object.fromEntries(r.offers.map(o => [o.partyId, party(g, o.partyId)])) }, r.sponsor) : ''}</div>`;
@@ -165,8 +316,12 @@
 
   function floor(g, a) {
     const r = ui.draft, l = law(r.lawId || r.repealId);
-    let vote, error;
+    let vote, error, negotiation = '';
     try { vote = E.resolveLegislativeVotes(g, r); } catch (err) { error = err.message; }
+    if (!r.offerId && a.tier > 1) {
+      try { negotiation = bargaining(g, a, r); }
+      catch (err) { error = err.message; }
+    }
     const tier = vote?.tier || r.tier;
     const canWeaken = r.lawId && !r.offerId && Object.keys(l.tiers).indexOf(r.tier) > 0;
     return `<dialog class="panel section-panel" aria-label="Floor vote">
@@ -175,7 +330,7 @@
       ${r.lawId ? impacts(g, l, tier) : '<p>Ends ongoing effects. Past changes remain.</p>'}
       ${procedure(g, a, '')}
       ${canWeaken ? button('compromise', r.compromise ? 'Restore strength' : 'Compromise · step down') : ''}
-      ${r.offerId || a.tier === 1 ? '' : bargaining(g, a, r)}
+      ${negotiation}
       ${error ? `<p role="alert">${esc(error)}</p>` : rollCall(g, vote, r)}
       <p role="status">${esc(ui.notice)}</p></dialog>`;
   }
@@ -205,12 +360,45 @@
       ${button('vote', symbolic ? 'Introduce symbolic bill' : 'Call vote', '', pp < vote.cost + (vote.penalty || 0) ? 'Insufficient PP' : '', true)}`;
   }
 
+  function commitments(g) {
+    return `<article><h3>Commitments</h3>${g.government.promises.map(p => {
+      const f = g.factions.find(f => f.id === p.factionId);
+      const loss = Math.min(30, g.factionHappiness?.[p.factionId] ?? f?.happiness ?? 50);
+      const friction = Math.min(45, 100 - (f?.frictionIndex || 0));
+      return `<p><b>${esc(faction(g, p.factionId))}</b> · Pass ${esc(law(p.priority)?.name || p.priority)} in ${p.dueYear}
+        · Projected breach: −${loss} happiness, +${friction} friction</p>`;
+    }).join('') || '<small>No outstanding faction promises.</small>'}</article>`;
+  }
+
+  function voteSummary(before, after, result, sid) {
+    if (result.action === 'block') return 'Bill blocked.';
+    const outcome = result.action === 'symbolic' ? 'Symbolic bill introduced' : result.passed ? 'Vote passed' : 'Vote failed';
+    const { chambers } = E.getGoverningTier(before, sid);
+    const totals = result.chambers.map(c => {
+      const seats = chambers.find(chamber => chamber.office === c.office).seats;
+      const occupied = Object.values(seats).reduce((sum, n) => sum + n, 0);
+      return `${title(c.office)} ${c.yes} yes / ${occupied - c.yes} no (${c.threshold} needed)`;
+    });
+    const happiness = (g, f) => g.factionHappiness?.[f.id] ?? f.happiness ?? 50;
+    const updated = new Map(after.factions.map(f => [f.id, f]));
+    const shifts = before.factions.flatMap(f => {
+      const next = updated.get(f.id);
+      const delta = next && happiness(after, next) - happiness(before, f);
+      return delta ? [f.name + ' ' + signed(delta)] : [];
+    });
+    const old = E.getConditionMeters(before, sid || null);
+    const changes = Object.entries(E.getConditionMeters(after, sid || null)).flatMap(([k, n]) =>
+      n === old[k] ? [] : [meters[k] + ' ' + signed(n - old[k])]);
+    return [outcome, ...totals, (result.cost + (result.penalty || 0)) + ' PP spent',
+      'Happiness: ' + (shifts.join(', ') || 'unchanged'), 'Conditions: ' + (changes.join(', ') || 'unchanged')].join(' · ');
+  }
+
   function render(g) {
     if (current !== g) { current = g; ui = fresh(); }
     const book = g.government.statuteBook;
     const states = Object.fromEntries(Object.keys(book.states).sort((a,b) => place(a).localeCompare(place(b))).map(id => [id, place(id)]));
     const a = E.getGoverningTier(g, ui.sid);
-    const locked = !a.tier ? 'Read-Only · Gain legitimacy here to propose or negotiate.' :
+    const locked = !a.tier ? 'Read-Only · Gain Legitimacy Points here to propose or negotiate.' :
       g.phase !== 'off-cycle-interlude' || !g.offCycle?.active || g.offCycle.resolved ? 'Legislative actions open during the Governing Phase.' : '';
     const offers = E.getIncomingOffers(g);
     const here = offers.filter(o => (o.stateId || '') === ui.sid);
@@ -220,6 +408,7 @@
       ${overview(g, a, states)}
       ${locked ? `<p>${locked}</p>` : ''}
       ${procedure(g, a, locked)}
+      ${commitments(g)}
       <div class="gov-row">${['Laws', 'Statute Book'].map(v => button('view', v, v, '', ui.view === v)).join('')}
       <strong>${E.getPoliticalPower(g)} PP</strong><span role="status">${esc(ui.notice)}</span></div>
       ${offers.length ? `<h3>Incoming offers</h3><div class="gov-grid">${incoming(g, here, locked)}</div>
@@ -232,7 +421,7 @@
 
   function bind(g, update) {
     const panel = document.querySelector('.gov-panel');
-    if (!panel) return;
+    if (!panel || panel.classList?.contains('gov-dossier')) return;
     const dialog = panel.querySelector('dialog');
     if (dialog) {
       dialog.oncancel = () => { ui.draft = null; };
@@ -270,6 +459,8 @@
         r.offers = r.offers.filter(o => o.partyId !== key);
         if (value) r.offers.push({ partyId: key, type: value });
         else if (r.sponsor === key) delete r.sponsor;
+      } else if (field === 'race') {
+        r.offers.find(o => o.partyId === key).raceId = value;
       } else if (field === 'action') {
         r.action = value;
         delete r.sponsor;
@@ -309,18 +500,17 @@
             whips: {}, offers: [] };
         }
         if (action === 'decline') return refresh(E.declineIncomingOffer(g, key));
-        if (action === 'review') ui.draft = { ...offer, whips: {} };
+        if (action === 'review') ui.draft = E.previewIncomingOffer(g, offer).request;
         if (['accept', 'block', 'vote'].includes(action)) {
           const request = action === 'vote' ? ui.draft : action === 'block' ?
             { ...offer, action: 'block' } : E.previewIncomingOffer(g, offer).request;
           const { game, result } = E.submitLegislation(g, request);
-          ui = { ...fresh(), sid: ui.sid, view: ui.view, notice: result.action === 'block' ? 'Bill blocked.' :
-            result.action === 'symbolic' ? 'Symbolic bill introduced.' : result.passed ? 'Vote passed.' : 'Vote failed.' };
+          ui = { ...fresh(), sid: ui.sid, view: ui.view, notice: voteSummary(g, game, result, stateId) };
           return refresh(game);
         }
       } catch (err) { ui.notice = err.message; }
       refresh();
     };
   }
-  window.GovernmentUI = { render, bind, badge };
+  window.GovernmentUI = { render, bind, badge, dossier, standing, share };
 })();

@@ -68,7 +68,8 @@ assert.equal(legacy.lastNote, 'Governing Phase begins');
 
 let screen = phase.renderScreen(loaded);
 assert.match(screen, /Governing Phase/);
-assert.match(screen, /Off-Cycle Actions/);
+assert.match(screen, /Political Actions/);
+assert.match(screen, /Legislation/);
 assert.match(screen, /oc-chapter-drive/);
 phase.bindUI(loaded, { render() { screen = phase.renderScreen(loaded); } });
 function selectTab(tab) {

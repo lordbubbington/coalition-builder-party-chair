@@ -67,7 +67,7 @@
       const plurality = chambers.some(c => c.seats[pid] === Math.max(...Object.values(c.seats)));
       let mode = modes[tier];
       if (tier === 5) mode = majority ? 'majority' : plurality ? 'coalition' : 'kingmaker';
-      return { percent, tier, mode, majority, plurality, chambers,
+      return { points: points[pid] || 0, percent, tier, mode, majority, plurality, chambers,
         caretaker: !!stateId && !game.government.legislativeActivity[stateId] };
     }
 
@@ -193,6 +193,15 @@
       return { ...game, government };
     }
 
+    function partnerPrice(game, partyId, stateId, { cost, law, tier }) {
+      const resistant = reluctant(game, partyId, law, tier, stateId);
+      return { resistant, amount: Math.ceil(cost * (resistant ? 2 : .5)) };
+    }
+
+    function quotePartner(game, request, partyId) {
+      return partnerPrice(game, partyId, request.stateId, proposal(game, request));
+    }
+
     // A deal commits a partner's caucus. The player must still whip their own votes.
     function negotiate(game, access, request, cost, law, tier) {
       const pid = getPlayerPartyId(game);
@@ -203,9 +212,8 @@
         check(access.tier >= 3 && partyId !== pid && !partners.has(partyId) &&
           access.chambers.some(c => c.seats[partyId]) && game.parties?.[partyId], 'Invalid proactive offer');
         const prior = game.government.legislativeDeals.filter(d => d.partyId === partyId);
-        const resistant = reluctant(game, partyId, law, tier, request.stateId);
+        const { resistant, amount } = partnerPrice(game, partyId, request.stateId, { cost, law, tier });
         check(!resistant || type === 'pp', 'Major party requires PP for voting reform');
-        const amount = Math.ceil(cost * (resistant ? 2 : .5));
         if (type === 'pp') price += amount;
         else if (type === 'chip' || type === 'voteCredit') check(prior.some(d => d.type === type &&
           (type === 'chip' || d.stateId === request.stateId)), 'No bargaining chip or vote credit');
@@ -641,7 +649,7 @@
     }
 
     return { runAIGoverning, previewIncomingOffer, declineIncomingOffer, isRaceRestricted, grantBargainingChip,
-      projectVotingLawGain, getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
+      quotePartner, previewPact: pact, projectVotingLawGain, getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
       submitLegislation, abolishFilibuster, getEffectiveLaws, finishLegislativeCycle };
   }
   window.LegislativeEngine = { create };
