@@ -618,8 +618,8 @@ const FALLBACK_INSTITUTIONAL_TIERS = [
   { tier: 0, id: 'extremist', name: 'Extremist Movement', shortLabel: 'Extremist', maxFocusSlots: 1, badgeColor: '#b91c1c', description: 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.', nextRequirement: 'Build a broad grassroots base, win state legislative footholds, secure multi-state ballot access, or break through in federal voting to become a recognized Fringe Party.' },
   { tier: 1, id: 'fringe', name: 'Fringe Party', shortLabel: 'Fringe', maxFocusSlots: 3, badgeColor: '#6b7280', description: 'Operating outside national broadcast coverage with limited ballot lines.', nextRequirement: 'Reach 2% national presidential vote or secure full ballot access in 10+ states to become Ballot-Qualified.' },
   { tier: 2, id: 'ballot_qualified', name: 'Ballot-Qualified Minor', shortLabel: 'Ballot-Qualified', maxFocusSlots: 4, badgeColor: '#0284c7', description: 'Unlocks Faction Recruitment, Courting Politicians, Fusion cross-endorsement deals, 4 Focus Slots, and 40 starting Statehouse slates.', nextRequirement: 'Hold >= 1 state legislature, win >= 5% presidential vote, or hold >= 10 combined House/Gov/Senate seats.' },
-  { tier: 3, id: 'federally_recognized', name: 'Federally Recognized Party', shortLabel: 'Recognized', maxFocusSlots: 5, badgeColor: '#7c3aed', description: 'Removes spoiler effect in states where you hold federal/gov office, unlocks Regional Chapter Momentum (+2% neighbor spillover), Super PACs, 5 Focus Slots, and 100 starting Statehouse slates.', nextRequirement: 'Hold >= 5 state legislatures, win >= 10% presidential vote, hold >= 50 House + >= 5 Sen/Gov, or hold >= 10 Sen/Gov.' },
-  { tier: 4, id: 'debate_contender', name: 'Debate-Qualified Contender', shortLabel: 'Contender', maxFocusSlots: 6, badgeColor: '#d97706', description: 'Shatters Media Blackout, guarantees Debate qualification, massive compatible Super PAC advantages, halves Duverger spoiler in ALL races, 6 Focus Slots, and 250 starting Statehouse slates.', nextRequirement: 'Hold >= 15 state legislatures, win >= 20% presidential vote, or hold >= 100 House + 10 Governors + 10 Senators.' },
+  { tier: 3, id: 'federally_recognized', name: 'Federally Recognized Party', shortLabel: 'Recognized', maxFocusSlots: 5, badgeColor: '#7c3aed', description: 'Removes spoiler effect in states where you hold federal/gov office, unlocks Regional Chapter Momentum (+2% neighbor spillover), 5 Focus Slots, and 100 starting Statehouse slates.', nextRequirement: 'Hold >= 5 state legislatures, win >= 10% presidential vote, hold >= 50 House + >= 5 Sen/Gov, or hold >= 10 Sen/Gov.' },
+  { tier: 4, id: 'debate_contender', name: 'Debate-Qualified Contender', shortLabel: 'Contender', maxFocusSlots: 6, badgeColor: '#d97706', description: 'Shatters Media Blackout, guarantees Debate qualification, halves Duverger spoiler in ALL races, 6 Focus Slots, and 250 starting Statehouse slates.', nextRequirement: 'Hold >= 15 state legislatures, win >= 20% presidential vote, or hold >= 100 House + 10 Governors + 10 Senators.' },
   { tier: 5, id: 'major_party', name: 'Major Party', shortLabel: 'Major', maxFocusSlots: 7, badgeColor: '#059669', description: 'Full national institutional parity with 7 Party Focus slots and immunity to tactical wasted-vote squeezes.', nextRequirement: 'Maximum institutional standing achieved.' },
 ];
 
@@ -2366,12 +2366,6 @@ const QUEST_REQUIREMENTS_MAP = {
   'take-back-white-house': 'Requires a Presidential election year where your party does not hold the White House but has won the Presidency within the last 20 years.',
   'win-white-house': 'Requires a Presidential election year for an emerging party that has not held the White House in the last 20 years, with at least 20.0% national polling/generic ballot.',
   'building-brand': 'Requires a Presidential election year for an out-of-power party with fewer than 100K registered members.',
-  'holding-the-house': 'Requires holding an active House majority (at least 218 House seats) entering the election cycle.',
-  'holding-the-senate': 'Requires holding an active Senate majority (at least 50 Senate seats) entering the election cycle.',
-  'win-the-house': 'Requires entering the election cycle with a minority of House seats (fewer than 218 seats) as a major party.',
-  'win-the-senate': 'Requires entering the election cycle with a minority of Senate seats (fewer than 50 seats) as a major party.',
-  'holding-house-and-senate': 'Requires holding majorities in both congressional chambers (≥ 218 House seats & ≥ 50 Senate seats).',
-  'holding-the-trifecta': 'Requires holding a federal trifecta (the White House, ≥ 218 House seats, and ≥ 50 Senate seats).',
   'win-first-seat': 'Requires being a minor or emerging party with 0 current seats in Congress or governorships.',
   'win-first-house-seat': 'Requires being a minor or emerging party with 0 current U.S. House seats.',
   'win-first-senate-seat': 'Requires being a minor or emerging party with 0 current U.S. Senate seats.',
@@ -3753,6 +3747,8 @@ function step4WorkMarkup() {
           const regSpec = window.PartyChairEngine?.getRegistrationTierSpec
             ? window.PartyChairEngine.getRegistrationTierSpec(regTier)
             : { cost: 0, ppCost: Math.max(1, regTier * 2), yield: [250, 1000, 2500, 5000, 7500, 10000][regTier] ?? 250 };
+          const regYield = Math.round(regSpec.yield * (game.registrationRateMultiplier || 1) *
+            (window.CoalitionPoliticsSystem?.getEligibilityVoterRegMultiplier?.(game, 'player') ?? 1));
           const regPpCost = Math.max(1, Number.isFinite(Number(regSpec.ppCost)) ? Number(regSpec.ppCost) : Math.max(1, regTier * 2));
           const regStateId = getSelectedActionState('reg-state', mapState);
           const regUsedInState = Math.max(0, Math.round(Number(game.stateOutreachVotersThisCycle?.[regStateId] || 0)));
@@ -3773,7 +3769,7 @@ function step4WorkMarkup() {
             ? window.PartyChairEngine.getStateNonVoterRecruitmentModifier(game, 'player', sid, _regCenterMap)
             : null);
           const regMod = getRecruitMod(regStateId);
-          const regEffYield = regMod ? Math.max(1, Math.round(regSpec.yield * regMod.finalMultiplier)) : regSpec.yield;
+          const regEffYield = regMod ? Math.max(1, Math.round(regYield * regMod.finalMultiplier)) : regYield;
           const regProjectedVoters = regNonVotersDepleted
             ? 0
             : Math.min(regEffYield, regNvRec ? regNonVotersAvail : regEffYield, Math.max(0, regStateCap - regUsedInState));
@@ -3798,7 +3794,7 @@ function step4WorkMarkup() {
               const sCapK = `${Math.round(sCap / 1000)}k`;
               const sNv = getNvRec(s.id);
               const sMod = getRecruitMod(s.id);
-              const sRawYield = sMod ? Math.max(1, Math.round(regSpec.yield * sMod.finalMultiplier)) : regSpec.yield;
+              const sRawYield = sMod ? Math.max(1, Math.round(regYield * sMod.finalMultiplier)) : regYield;
               const sAvail = sNv ? Math.max(0, Number(sNv.nonVoters || 0)) : sRawYield;
               const sProj = Math.min(sRawYield, sAvail, Math.max(0, sCap - sUsed));
               const votersTag = ` · +${sProj.toLocaleString()} voters`;
@@ -6739,7 +6735,7 @@ function campaignDashboardMarkup() {
           : 1.0;
         const normalPerStateCamp = Math.max(300, Math.round(2500 * tierMultCamp * eligRegMultCamp));
         const isRegionMode = scope === 'region' && !regionGateLocked;
-        const perStateBaseCamp = Math.round(normalPerStateCamp * (isRegionMode || pTierCamp < 3 ? 1 : 3));
+        const perStateBaseCamp = Math.round(normalPerStateCamp * (game.registrationRateMultiplier || 1) * (isRegionMode || pTierCamp < 3 ? 1 : 3));
         const targetStateIdsCamp = isRegionMode
           ? (availRegions.find((r) => r.id === selRegion)?.states || [])
           : [selState];
@@ -9946,6 +9942,7 @@ function partyInfoTabMarkup() {
         <div>
           <div class="eyebrow">Institutional Standing · Static Party Metric</div>
           <h2>Party Legitimacy</h2>
+          ${game.baseTrustProtectedUntil >= game.year ? `<p>Supporter Trust protected through the ${game.baseTrustProtectedUntil} election.</p>` : ''}
         </div>
         <div style="text-align:right">
           <div style="font-size:26px;font-weight:800;color:var(--gold)">${Number(legData.legitimacy || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
@@ -10654,7 +10651,7 @@ function forecastTabMarkup() {
             <small>Opponent Party Members</small>
             <b>${trust.opponents.toFixed(1)} <small>/ 100</small></b>
             <div class="meter"><i style="width:${trust.opponents}%;--meter:hsl(32 48% 48%)"></i></div>
-            <span>RCV / 3-Party Transfer Weight: <b>${(trustFx.transferAppealWeight * 100).toFixed(1)}%</b></span>
+            <span>RCV / 3-Party Transfer Weight: <b>${(trustFx.transferAppealWeight * (1 + (game.transferAppealBonus || 0)) * 100).toFixed(1)}%</b></span>
           </div>
           <div class="v07-trust-card">
             <small>Sitting Member Happiness</small>

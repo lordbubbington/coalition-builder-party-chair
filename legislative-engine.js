@@ -251,7 +251,9 @@
       if (action === 'symbolic' || access.tier === 1) {
         check(!sponsor && !old && !request.offers?.length && !Object.keys(whips).length &&
           ['symbolic', 'agenda'].includes(action), 'Symbolic bills cannot negotiate');
-        return { action: 'symbolic', tier, positions, passed: false, cost: stateId ? 1 : 5, chambers: [] };
+        const rewardKey = JSON.stringify([game.year, stateId || 'federal', law.id]);
+        return { action: 'symbolic', tier, positions, passed: false, cost: stateId ? 1 : 5, chambers: [],
+          rewardKey, rewarded: !game.government.symbolicRewards?.[rewardKey] };
       }
       const incoming = action === 'incoming' || action === 'block';
       if (!stateId && !repeal && action !== 'block') {
@@ -313,7 +315,7 @@
       const passed = chambers.every(c => c.yes >= c.threshold);
       const penalty = !passed && action !== 'block' ? Math.ceil(cost / 4) : 0;
       return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty,
-        cost: (incoming ? 0 : cost) + whipCost + deal.price, whipCost, contracts: deal.contracts };
+        cost: (incoming ? 0 : cost) + whipCost + (passed ? deal.price : 0), partnerCost: passed ? deal.price : 0, whipCost, contracts: deal.contracts };
     }
 
     function getIncomingOffers(game, stateId) {
@@ -561,27 +563,30 @@
       const { law, old, repeal, tier } = proposal(game, request);
       const { action, cost, passed, positions } = result;
       const balance = getPoliticalPower(game);
-      check(balance >= cost, 'Insufficient PP');
+      check(balance >= cost + (result.penalty || 0), 'Insufficient PP');
       let next = setPoliticalPower(game, balance - cost - (result.penalty || 0));
       const gov = next.government = api.normalizeGovernment(game);
       const key = stateId || 'federal';
       const issues = new Set(gov.legislativeActivity[key] || []);
       const deltas = {};
       if (action === 'symbolic') {
-        for (const [id, p] of Object.entries(positions)) if (p.aligned) deltas[id] = 1;
-        next.trust = { ...next.trust, supporters: clamp((next.trust?.supporters ?? 50) + 1) };
-      } else if (action !== 'block') {
-        gov.promises.push(...result.promises);
-        for (const contract of result.contracts) {
-          const { partyId, type, amount } = contract;
-          if (type === 'pp') next = setPoliticalPower(next, getPoliticalPower(next, partyId) + amount, partyId);
-          else if (type === 'chip' || type === 'voteCredit') {
-            gov.legislativeDeals.splice(gov.legislativeDeals.findIndex(d => d.partyId === partyId && d.type === type &&
-              (type === 'chip' || d.stateId === stateId)), 1);
-          } else gov.legislativeDeals.push(contract);
+        if (result.rewarded) {
+          gov.symbolicRewards[result.rewardKey] = true;
+          for (const [id, p] of Object.entries(positions)) if (p.aligned) deltas[id] = 1;
+          next.trust = { ...next.trust, supporters: clamp((next.trust?.supporters ?? 50) + 1) };
         }
+      } else if (action !== 'block') {
         for (const [id, p] of Object.entries(positions)) deltas[id] = passed ? (p.aligned ? 4 : -5) : -3;
         if (passed) {
+          gov.promises.push(...result.promises);
+          for (const contract of result.contracts) {
+            const { partyId, type, amount } = contract;
+            if (type === 'pp') next = setPoliticalPower(next, getPoliticalPower(next, partyId) + amount, partyId);
+            else if (type === 'chip' || type === 'voteCredit') {
+              gov.legislativeDeals.splice(gov.legislativeDeals.findIndex(d => d.partyId === partyId && d.type === type &&
+                (type === 'chip' || d.stateId === stateId)), 1);
+            } else gov.legislativeDeals.push(contract);
+          }
           if (action === 'incoming') {
             const { reward } = gov.incomingOffers.find(o => o.offerId === request.offerId);
             if (reward.type === 'pp') {

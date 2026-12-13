@@ -933,6 +933,7 @@
     if (choice.trustDelta) {
       if (!game.trust) game.trust = { supporters: 65, independents: 35, opponents: 12 };
       ['supporters', 'independents', 'opponents'].forEach((k) => {
+        if (k === 'supporters' && game.baseTrustProtectedUntil >= game.year && choice.trustDelta[k] < 0) return;
         if (choice.trustDelta[k]) {
           game.trust[k] = clamp(round1(Number(game.trust[k] ?? 35) + choice.trustDelta[k] * trustScale), 0, 100);
         }

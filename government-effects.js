@@ -170,6 +170,9 @@
         states: game.voterModel.states.map(st => ({ ...st, factions: { ...st.factions }, affiliations: { ...st.affiliations } })) };
       const dissolved = [];
       const changed = new Set();
+      const cap = window.DynamicFactionLifecycle?.THRESHOLDS?.HARD_CAP_MAX_VOTERS ?? 20_000_000;
+      const capacity = new Map(game.factions.map(f => [f.id, Math.max(0, cap -
+        vm.states.reduce((sum, st) => sum + (st.factions[f.id] || 0), 0))]));
       for (const f of game.factions) {
         if (!cooling.has(f.id) || f.inactive || f.locked || !f.sliders) continue;
         const distance = other => Math.hypot(...tracks.map(k => f.sliders[k] - other.sliders[k]));
@@ -177,7 +180,7 @@
           .sort((a, b) => distance(a) - distance(b));
         // Prefer the closest two in the same party so cooling does not create a party switch.
         const allies = neighbors.filter(n => n.partyId === f.partyId);
-        const recipients = (allies.length ? allies : neighbors).slice(0, 2);
+        const recipients = [...allies, ...neighbors.filter(n => n.partyId !== f.partyId)];
         if (!recipients.length) continue;
         let total = 0, removed = 0;
         for (const st of vm.states) {
@@ -188,10 +191,16 @@
           // Recompute from live voters, including recruits since the last cycle.
           let loss = Math.ceil(count / (remaining + 1));
           if (count - loss < 100) loss = count;
-          st.factions[f.id] -= loss;
-          removed += loss;
-          recipients.forEach((n, i) => {
-            const moved = recipients.length === 1 ? loss : i ? Math.floor(loss / 3) : Math.ceil(loss * 2 / 3);
+          let pending = loss;
+          // Preserve the 2:1 split, then retry the closest ally before spilling into other factions.
+          const order = recipients.length > 1 ? [recipients[0], recipients[1], recipients[0], ...recipients.slice(2)] : recipients;
+          for (const [i, n] of order.entries()) {
+            if (!pending) break;
+            const wanted = i === 0 && order.length > 1 && allies.length !== 1 ? Math.ceil(loss * 2 / 3) : pending;
+            const moved = Math.min(wanted, capacity.get(n.id));
+            if (!moved) continue;
+            capacity.set(n.id, capacity.get(n.id) - moved);
+            pending -= moved;
             st.factions[n.id] = (st.factions[n.id] || 0) + moved;
             changed.add(n.id);
             if (n.partyId !== f.partyId) {
@@ -200,7 +209,9 @@
               aff[f.partyId] = (aff[f.partyId] || 0) - transfer;
               aff[n.partyId] = (aff[n.partyId] || 0) + transfer;
             }
-          });
+          }
+          st.factions[f.id] -= loss - pending;
+          removed += loss - pending;
         }
         if (!removed) continue;
         changed.add(f.id);
@@ -286,7 +297,7 @@
         for (const row of [federal, local]) {
           if (!row.party) continue;
           const target = stances[row.party] ||= api.getPartyIdeology3Axis(game, row.party);
-          const fatigue = row.fatigue[row.party]?.value || 0;
+          const fatigue = (row.fatigue[row.party]?.value || 0) * (row === federal ? api.mandateFactor(game) : 1);
           for (const k of tracks) {
             const gap = target[k] - center[k];
             drift[sid][k] += clamp(gap, -1, 1) * row.quality * .12;
@@ -314,7 +325,7 @@
       const federal = opinion(game, null);
       const local = sid ? opinion(game, sid) : {};
       const policy = game.government?.policy?.[sid];
-      const fatigue = (federal.fatigue?.[pid]?.value || 0) + (local.fatigue?.[pid]?.value || 0);
+      const fatigue = (federal.fatigue?.[pid]?.value || 0) * (pid === api.getPlayerPartyId(game) ? api.mandateFactor(game) : 1) + (local.fatigue?.[pid]?.value || 0);
       const quality = local.party === pid ? local.quality || 0 : 0;
       const media = local.media?.[pid] || 0;
       const approval = quality * 5 + (federal.party === pid ? (federal.quality || 0) * 5 : 0)

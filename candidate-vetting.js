@@ -948,7 +948,7 @@
     working.vpScandalPollingPenalty = (working.vpScandalPollingPenalty || 0) - 3.0;
 
     // Inflict -8 Supporter Trust
-    if (working.trust) {
+    if (working.trust && !(working.baseTrustProtectedUntil >= working.year)) {
       const curSupporters = working.trust.supporters ?? working.trust.base ?? 70;
       working.trust = {
         ...working.trust,

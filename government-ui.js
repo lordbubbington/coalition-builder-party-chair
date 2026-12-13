@@ -198,8 +198,11 @@
           }).join('')}
           ${p.aligned || symbolic ? p.aligned ? 'Supports' : 'Opposes' : select('whip', 'Hesitant', options, r.whips[id], id)}</article>`;
       }).join('')}
-      <p>${vote.cost} PP including ${vote.whipCost || 0} for whips${vote.penalty ? ' + ' + vote.penalty + ' PP failure penalty' : ''} · ${pp} PP available</p>
-      ${button('vote', symbolic ? 'Introduce symbolic bill' : 'Call vote', '', pp < vote.cost ? 'Insufficient PP' : '', true)}`;
+      <p>${vote.cost + (vote.penalty || 0)} PP total · ${vote.cost - (vote.whipCost || 0) - (vote.partnerCost || 0)} base and ${vote.whipCost || 0} whip PP nonrefundable
+        ${vote.partnerCost ? ' · ' + vote.partnerCost + ' PP to partners on passage' : ''}
+        ${vote.penalty ? ' · ' + vote.penalty + ' PP failure penalty' : ''} · ${pp} PP available</p>
+      ${symbolic && !vote.rewarded ? '<p>Already introduced here this cycle. No further trust or happiness reward.</p>' : ''}
+      ${button('vote', symbolic ? 'Introduce symbolic bill' : 'Call vote', '', pp < vote.cost + (vote.penalty || 0) ? 'Insufficient PP' : '', true)}`;
   }
 
   function render(g) {

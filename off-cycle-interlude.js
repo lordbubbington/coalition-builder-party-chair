@@ -1916,7 +1916,7 @@
     const playerSign = playerPid === 'heritage' ? -1 : (playerPid === 'people' ? 1 : 0);
     const wave = clamp(Number(bonus.bellwetherWave || 0), -3.5, 3.5);
     const donorDelta = Number(bonus.donorDelta || 0);
-    const trustDelta = clamp(Math.round(Number(bonus.trustDelta || 0)), -5, 5);
+    const trustDelta = clamp(Math.round(Number(bonus.trustDelta || 0)), game.baseTrustProtectedUntil >= game.year ? 0 : -5, 5);
 
     const nextEnv = clamp(round(Number(game.nationalEnvironment || 0) + (wave * playerSign), 2), -25, 25);
     const nextTreasury = Math.max(0, round(Number(game.treasury || 0) + donorDelta, 1));

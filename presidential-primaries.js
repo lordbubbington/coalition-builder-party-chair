@@ -1027,6 +1027,9 @@
   }
 
     // REQ-202 & REQ-280: Keynote Speaker Candidates (party-aligned fallbacks)
+    if (game.vpNameRecognitionBonus && partyId === (game.player?.custom ? 'player' : game.player?.baseTemplateId)) {
+      vpRoster = vpRoster.map(v => ({ ...v, fame: Math.min(100, (v.fame ?? 50) + game.vpNameRecognitionBonus) }));
+    }
     const keynoteSpeakers = sittingMembers.filter((m) => m.party === partyId && (m.fame || 40) >= 50).slice(0, 3);
     if (keynoteSpeakers.length === 0) {
       const kBench = PARTY_KEYNOTE_FALLBACKS[partyId] || [{ name: `${customLabel} Keynote Chair Alex Mercer`, stateId: 'PA' }];

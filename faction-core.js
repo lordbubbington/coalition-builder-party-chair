@@ -51,10 +51,10 @@
           }
         }
         const pName = game.player?.name || 'Your Party';
-        const crisisMsg = `LEADERSHIP CRISIS: ${pName}'s coalition fractured, forcing an emergency reorganization (-20 Member Morale, -15 Supporter Trust). Institutional officeholders kept the party intact.`;
+        const crisisMsg = `LEADERSHIP CRISIS: ${pName}'s coalition fractured, forcing an emergency reorganization (-20 Member Morale, ${game.baseTrustProtectedUntil >= game.year ? 'Supporter Trust protected' : '-15 Supporter Trust'}). Institutional officeholders kept the party intact.`;
         const nextTrust = {
           ...(game.trust || {}),
-          supporters: Math.max(0, Math.round((Number(game.trust?.supporters ?? 50) - 15) * 10) / 10),
+          supporters: Math.max(0, Math.round((Number(game.trust?.supporters ?? 50) - (game.baseTrustProtectedUntil >= game.year ? 0 : 15)) * 10) / 10),
         };
         return {
           ...game,

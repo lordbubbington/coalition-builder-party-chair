@@ -781,7 +781,7 @@
     }
 
     // 2. Treasury [0, 250]
-    const treasuryDelta = Number(fx.treasury ?? fx.treasuryDelta ?? fx.fundsDelta ?? 0);
+    const treasuryDelta = fx.treasury === 'cap_250' ? 250 : Number(fx.treasury ?? fx.treasuryDelta ?? fx.fundsDelta ?? 0);
     if (treasuryDelta !== 0) {
       next.treasury = clamp(Math.round((Number(next.treasury || 0) + treasuryDelta) * 10) / 10, 0, 250);
     }
@@ -794,7 +794,7 @@
       next.trust = next.trust || { supporters: 50, independents: 50, opponents: 20 };
       const allDelta = Number(fx.trustDelta || 0);
       const curSup = Number(next.trust.supporters ?? next.trust.base ?? 50);
-      const nextSup = clamp(curSup + allDelta + Number(supTrustDelta || 0), 0, 100);
+      const nextSup = clamp(curSup + allDelta + Number(supTrustDelta || 0), game.baseTrustProtectedUntil >= game.year ? curSup : 0, 100);
       next.trust.supporters = nextSup;
       if (next.trust.base !== undefined) next.trust.base = nextSup;
       next.trust.independents = clamp(Number(next.trust.independents ?? 50) + allDelta + Number(indTrustDelta || 0), 0, 100);
@@ -1160,18 +1160,12 @@
       }
     }
 
-    // 19. Boost Super PACs
-    if (fx.boostSuperPacs && !next.federalReforms?.superPacsBanned && Array.isArray(next.superPacs)) {
-      next.superPacs = next.superPacs.map((pac) => {
-        if (!pac) return pac;
-        const aligned = Array.isArray(pac.alignedParties) && pac.alignedParties.includes(pid);
-        if (!aligned) return pac;
-        return {
-          ...pac,
-          pool: Math.round((Number(pac.pool || 0) + 6.0) * 10) / 10,
-          standing: clamp(Number(pac.standing ?? 65) + 8, 0, 100),
-        };
-      });
+    // Preserve the donor reward in pending pre-update Autopsy choices too.
+    const power = fx.politicalPower ?? (fx.boostSuperPacs ? 6 : 0);
+    if (power) {
+      const engine = globalThis.PartyChairEngine;
+      if (engine?.addPoliticalPower) Object.assign(next, engine.addPoliticalPower(next, power));
+      else next.politicalPower = clamp((next.politicalPower || 0) + power, 0, 9999);
     }
 
     // 20. Rival Treasury
