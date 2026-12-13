@@ -101,6 +101,7 @@
         row.turnout = clamp(row.turnout, -20, 20);
         if (entries.length) policy[sid] = row;
       }
+      api.syncStateLaws?.(game);
     }
 
     function applyStage(game, sid, effects, drift) {
@@ -157,6 +158,10 @@
       game.government.opinion[key] = { ...row, backlash: drag, bold: (row.bold || 0) + Number(tier === 'bold') };
       if (!sid) game.presidentialApproval = clamp(game.presidentialApproval - backlash, 15, 85);
 
+      if (law.id === 'strict-photo-id') {
+        game.factionStandings = { ...game.factionStandings };
+        for (const group of ['traditionalists', 'patriots']) api.bumpFactionStanding?.(game.factionStandings, group, 4);
+      }
       const effect = law.tiers[tier].effects?.immediate;
       const localEntry = sid && game.government.statuteBook.states[sid].find(e => e.id === law.id);
       if (!sid || api.getEffectiveLaws(game, sid).includes(localEntry)) {
@@ -340,10 +345,17 @@
       let fervor = 0;
       for (const [id, effect] of Object.entries(policy?.factions || {}))
         if (effect.fervor && game.factions.some(f => f.id === id && f.partyId === pid)) fervor += effect.fervor;
-      const turnout = (policy?.turnout || 0) + 4 * fervor - Math.min(24, fatigue * .5);
+      const mandate = local.overturn?.party === pid && game.year <= local.overturn.until ? local.overturn : null;
+      const trust = mandate ? -mandate.trustLoss : 0;
+      const weather = sid ? Number(game.electionDayWeatherPenalty?.[sid] ??
+        (api.hash([game.seed, game.year, sid, 'weather'].join(':')) < .12 ? 3 : 0)) : 0;
+      const working = game.factions?.some(f => f.partyId === pid && /labor|union|worker|working.class|blue.collar/i.test(f.id + ' ' + f.name));
+      const turnout = (policy?.turnout || 0) + 4 * fervor - Math.min(24, fatigue * .5)
+        + (policy?.mailVoting ? 2.5 : 0) + (policy?.earlyVoting && working ? 1.8 : 0)
+        - (policy?.earlyVoting ? 0 : weather) - (mandate?.turnoutLoss || 0);
       return {
-        approval, fatigue, media, turnout,
-        voteMultiplier: clamp(1 + (approval * .6 + media + 4 * fervor - fatigue * 1.25) / 100, .08, 1.4),
+        approval, fatigue, media, turnout, trust,
+        voteMultiplier: clamp(1 + (approval * .6 + trust * .4 + media + 4 * fervor - fatigue * 1.25) / 100, .08, 1.4),
         recruitment: 1 + .12 * quality + .02 * media + .15 * fervor,
         retention: quality * .15,
         fundraising: (1 + .05 * quality) * clamp(policy?.funding ?? 1, 0, 2),

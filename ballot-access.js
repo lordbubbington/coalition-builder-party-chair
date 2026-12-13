@@ -99,14 +99,17 @@
     return data.STATUTORY_BALLOT_RULES || FALLBACK_STATUTORY_RULES;
   }
 
-  function getStatutoryBallotRule(stateId) {
+  function getStatutoryBallotRule(stateId, game) {
     const rules = getStatutoryRules();
-    return rules[stateId] || {
+    const base = rules[stateId] || {
       stateId,
       signaturesRequired: 10000,
       filingDeadlineMonth: 'August',
       retentionThresholdPct: 2.0,
     };
+    const p = game?.government?.policy?.[stateId];
+    return { ...base, signaturesRequired: Math.ceil(base.signaturesRequired * (p?.signatureFactor || 1) * (p?.photoId ? 1.2 : 1)),
+      retentionThresholdPct: base.retentionThresholdPct * (p?.retentionFactor || 1) };
   }
 
   function getPartyInstitutionalTier(game, partyId) {
@@ -185,7 +188,7 @@
         } else {
           // Tier 2+: Check prior cycle statewide returns for retention qualification
           const priorVotePct = Number(game?.lastElection?.presidential?.[stId]?.shares?.[partyId] || 0);
-          const stRule = getStatutoryBallotRule(stId);
+          const stRule = getStatutoryBallotRule(stId, game);
           // [MC-BALANCE-TUNE] MC-02: State chapters strengthen automatic ballot-retention stability
           const pMatch = partyId === 'player' || partyId === (game?.player?.custom ? 'player' : game?.player?.baseTemplateId);
           const stChCount = Number(
@@ -222,13 +225,13 @@
    * REQ-207: Calculates petition drive signatures, dollar costs, and chapter/statutory discounts.
    */
   function calculatePetitionCost(game, stateId, bufferTier = 'prudent', partyId = 'player') {
-    const rule = getStatutoryBallotRule(stateId);
+    const rule = getStatutoryBallotRule(stateId, game);
     let baseSignatures = rule.signaturesRequired || 10000;
 
     // REQ-211: Strict Photo ID voting law increases required petition signature hurdle by +20%
     const stateLaws = game?.stateVotingLaws?.[stateId] || [];
     const hasPhotoId = stateLaws.includes('strict-photo-id');
-    if (hasPhotoId) {
+    if (hasPhotoId && !game.government?.policy?.[stateId]?.photoId) {
       baseSignatures = Math.round(baseSignatures * 1.20);
     }
 
@@ -761,100 +764,6 @@
     return states.filter((s) => hasPartyStateVotingReformAuthority(game, s.id, partyId));
   }
 
-  function canEnactStateVotingLaw(game, stateId, billId, partyId = 'player') {
-    if (!game || !stateId || !billId) return false;
-    const resolvedId = (partyId === 'player' && game.player?.custom) ? 'player' : (partyId === 'player' ? (game.player?.baseTemplateId || 'people') : partyId);
-    if (!hasPartyStateVotingReformAuthority(game, stateId, resolvedId)) return false;
-
-    const alreadyEnacted = (game.stateVotingLaws?.[stateId] || []).includes(billId);
-    if (alreadyEnacted) return false;
-
-    if (game.campaign?.active) {
-      return Number(game.campaign.weeklyActionsLeft || 0) >= 1;
-    }
-    const Engine = getEngine();
-    const reformPpCost = Engine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
-    if (Engine && typeof Engine.canAffordPoliticalPower === 'function') {
-      return Engine.canAffordPoliticalPower(game, reformPpCost);
-    }
-    if (Number.isFinite(Number(game.politicalPower))) {
-      return Number(game.politicalPower) >= reformPpCost;
-    }
-    return true;
-  }
-
-  function enactStateVotingLaw(game, payload = {}) {
-    const stateId = payload.stateId;
-    const billId = payload.billId;
-    const partyId = payload.partyId || (game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people'));
-    const Engine = getEngine();
-    const reformPpCost = Engine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
-
-    if (!canEnactStateVotingLaw(game, stateId, billId, partyId)) {
-      let reason = `Cannot enact voting law in ${stateId || 'selected state'}.`;
-      if (!stateId || !billId) {
-        reason = 'Select both a state and a voting-law bill before enacting.';
-      } else if (!hasPartyStateVotingReformAuthority(game, stateId, partyId)) {
-        reason = `Cannot enact voting law in ${stateId}: requires a State Trifecta or a 2/3 majority in both legislative chambers (or Nebraska's unicameral legislature).`;
-      } else if ((game.stateVotingLaws?.[stateId] || []).includes(billId)) {
-        reason = `This voting law is already enacted in ${stateId}.`;
-      } else if (game.campaign?.active && (game.campaign.weeklyActionsLeft || 0) < 1) {
-        reason = `Cannot enact voting law in ${stateId}: no campaign actions remaining this week.`;
-      } else if (!game.campaign?.active) {
-        reason = `Cannot enact voting law in ${stateId}: requires ${reformPpCost} Political Power.`;
-      }
-      return { ...game, lastNote: reason, lastError: reason };
-    }
-
-    const nextStateVotingLaws = { ...(game.stateVotingLaws || {}) };
-    nextStateVotingLaws[stateId] = [...(nextStateVotingLaws[stateId] || []), billId];
-
-    const nextTreasury = Number(game.treasury || 0);
-    let nextActions = game.actionsLeft;
-    let nextGame = { ...game };
-    if (game.campaign?.active) {
-      nextGame.campaign = {
-        ...game.campaign,
-        weeklyActionsLeft: Math.max(0, (game.campaign.weeklyActionsLeft || 1) - 1),
-      };
-    } else if (Engine && typeof Engine.spendRecruitmentPoliticalPower === 'function') {
-      const ppRes = Engine.spendRecruitmentPoliticalPower(nextGame, reformPpCost, `Enact Voting Trifecta Reform (${stateId})`);
-      if (!ppRes.ok) return { ...game, lastNote: ppRes.note, lastError: ppRes.note };
-      nextGame = ppRes.game;
-    } else if (Number.isFinite(Number(nextGame.politicalPower))) {
-      nextGame.politicalPower = Math.max(0, Math.round(Number(nextGame.politicalPower)) - reformPpCost);
-    }
-
-    // Apply immediate trust/effects
-    let nextFactionStandings = { ...(nextGame.factionStandings || {}) };
-    if (billId === 'strict-photo-id') {
-      if (typeof Engine.bumpFactionStanding === 'function') {
-        Engine.bumpFactionStanding(nextFactionStandings, 'traditionalists', 4, partyId);
-        Engine.bumpFactionStanding(nextFactionStandings, 'patriots', 4, partyId);
-      }
-    }
-
-    const billNames = {
-      'strict-photo-id': 'Strict Photo Voter ID & Signature Match Mandate',
-      'universal-vote-by-mail': 'Universal Vote-by-Mail & Automatic Registration',
-      'early-voting-expansion': 'Early Voting Window & Drop-Box Expansion',
-    };
-    const bName = billNames[billId] || billId;
-    const viaSuper = !hasPartyStateTrifecta(nextGame, stateId, partyId);
-    const costLabel = game.campaign?.active ? '(-1 action, Free)' : `(-${reformPpCost} PP, Free)`;
-    const note = `${viaSuper ? '2/3 Supermajority Override Enacted' : 'State Trifecta Enacted'}: ${bName} officially signed into law in ${stateId} ${costLabel}.`;
-
-    return {
-      ...nextGame,
-      treasury: nextTreasury,
-      actionsLeft: nextActions,
-      stateVotingLaws: nextStateVotingLaws,
-      factionStandings: nextFactionStandings,
-      lastNote: note,
-      yearLog: [...(nextGame.yearLog || []), { year: nextGame.year, turn: (nextGame.chairTurn || 0) + 1, action: note }].slice(-80),
-    };
-  }
-
   /**
    * REQ-206: Sitting Politician Courting Guard (Tier 3+, or Happiness <= 10 at any tier).
    */
@@ -864,78 +773,6 @@
     }
     const tier = getPartyInstitutionalTier(game, partyId);
     return tier >= 3;
-  }
-
-  /**
-   * Process a state electoral system reform (Approval Voting, Open-List Proportional, RCV, or FPTP).
-   * Updates game.stateElectoralSystems, logs the transition, and records in electoralReformHistory.
-   */
-  function processStateElectoralReform(game, stateId, newSystem, options = {}) {
-    if (!game || !stateId) return game;
-    const normSys = String(newSystem || '').toLowerCase().trim();
-    let sysKey = 'fptp';
-    if (normSys === 'approval' || normSys === 'approval_voting') {
-      sysKey = 'approval_voting';
-    } else if (normSys === 'proportional' || normSys === 'open_list_proportional') {
-      sysKey = 'open_list_proportional';
-    } else if (normSys === 'rcv' || normSys === 'ranked_choice') {
-      sysKey = 'rcv';
-    }
-
-    const nextSystems = { ...(game.stateElectoralSystems || {}) };
-    const cur = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-
-    if (sysKey === 'approval_voting') {
-      nextSystems[stateId] = {
-        ...cur,
-        allRaces: 'approval_voting',
-        approvalVotingActive: true,
-      };
-    } else if (sysKey === 'open_list_proportional') {
-      nextSystems[stateId] = {
-        ...cur,
-        legislative: 'open_list_proportional',
-        openListProportionalActive: true,
-      };
-    } else if (sysKey === 'rcv') {
-      nextSystems[stateId] = {
-        ...cur,
-        allRaces: 'rcv',
-        rcvActive: true,
-      };
-    } else {
-      nextSystems[stateId] = {
-        ...cur,
-        allRaces: 'plurality',
-        legislative: 'plurality',
-      };
-    }
-
-    const sysDefs = (typeof getData === 'function' && getData().STATE_ELECTORAL_SYSTEMS)
-      || (typeof globalThis !== 'undefined' && globalThis.PartyChairData?.STATE_ELECTORAL_SYSTEMS)
-      || {};
-    const sysDef = sysDefs[sysKey] || { name: sysKey };
-
-    const reformEntry = {
-      stateId,
-      newSystem: sysKey,
-      systemName: sysDef.name || sysKey,
-      year: game.year || 2028,
-      turn: (game.chairTurn || 0) + 1,
-      source: options.source || 'legislative_reform',
-      timestamp: Date.now(),
-    };
-
-    const nextHistory = [...(game.electoralReformHistory || []), reformEntry];
-    const note = `Electoral Reform Enacted: ${stateId} has adopted ${sysDef.name || sysKey}.`;
-
-    return {
-      ...game,
-      stateElectoralSystems: nextSystems,
-      electoralReformHistory: nextHistory,
-      lastNote: note,
-      yearLog: [...(game.yearLog || []), { year: game.year || 2028, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
-    };
   }
 
   return {
@@ -954,9 +791,6 @@
     hasPartyStateSupermajority,
     hasPartyStateVotingReformAuthority,
     getEligibleTrifectaStates,
-    canEnactStateVotingLaw,
-    enactStateVotingLaw,
     canCourtPoliticians,
-    processStateElectoralReform,
   };
 });

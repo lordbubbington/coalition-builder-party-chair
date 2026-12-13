@@ -116,6 +116,11 @@
   ];
 
   const REDISTRICTING_STRATEGIES = {
+    nonpartisan: {
+      id: 'nonpartisan', name: 'Non-Partisan Redistricting', cost: 0, actionCost: 0,
+      indTrustDelta: 0, sittingHappinessDelta: 0, courtStrikeRisk: 0, oppTurnoutBonus: 0,
+      description: 'Independent drawing with all political parties excluded.',
+    },
     fair_compact: {
       id: 'fair_compact',
       name: 'Fair & Compact',
@@ -283,7 +288,7 @@
       leanSensitivity: 0.30,
       wedgeEnthusiasmPenalty: 0,
       wedgeIndTrustPenalty: 0,
-      description: 'If passed (>50%), permanently adopts Ranked Choice Voting in stateElectoralSystems across all future cycles.',
+      description: 'If passed (>50%), adopts Ranked Choice Voting in stateElectoralSystems across all future cycles.',
     },
     {
       id: 'nonpartisan_top4',
@@ -297,7 +302,7 @@
       leanSensitivity: 0.20,
       wedgeEnthusiasmPenalty: 0,
       wedgeIndTrustPenalty: 0,
-      description: 'If passed (>50%), permanently switches state to Nonpartisan Top-4 Primary + RCV general in stateElectoralSystems.',
+      description: 'If passed (>50%), switches state to Nonpartisan Top-4 Primary + RCV general in stateElectoralSystems.',
     },
     {
       id: 'independent_redistricting',
@@ -311,7 +316,7 @@
       leanSensitivity: 0.15,
       wedgeEnthusiasmPenalty: 0,
       wedgeIndTrustPenalty: 0,
-      description: 'If passed (>50%), permanently establishes an Independent Redistricting Commission (forces fair_compact maps on decennial years).',
+      description: 'If passed (>50%), establishes an Independent Redistricting Commission (forces fair_compact maps on decennial years).',
     },
     {
       id: 'auto_voter_registration',
@@ -325,7 +330,7 @@
       leanSensitivity: 0.35,
       wedgeEnthusiasmPenalty: -2,
       wedgeIndTrustPenalty: -2,
-      description: 'If passed (>50%), permanently enables Automatic Voter Registration in stateElectoralSystems with lasting turnout lift.',
+      description: 'If passed (>50%), enables Automatic Voter Registration in stateElectoralSystems with lasting turnout lift.',
     },
   ];
 
@@ -459,7 +464,7 @@
 
     const baseSeatsForParty = baseDistricts.filter((d) => (d.lean * sign) > 0).length;
 
-    if (strategy === 'fair_compact' || strategy === 'special_master') {
+    if (['nonpartisan', 'fair_compact', 'special_master'].includes(strategy)) {
       return {
         districts: baseDistricts.map((d) => ({ ...d, newLean: round2(d.lean) })),
         baseSeats: baseSeatsForParty,
@@ -639,7 +644,7 @@
 
       if (isCommission) {
         controlType = 'commission';
-        defaultStrategy = 'fair_compact';
+        defaultStrategy = 'nonpartisan';
       } else if (govCtrl.isTrifecta) {
         controlType = govCtrl.controllingParty === playerId ? 'player_trifecta' : 'rival_trifecta';
         controllingParty = govCtrl.controllingParty;
@@ -714,8 +719,8 @@
     if (entry.controlType !== 'player_trifecta' && entry.controlType !== 'split') {
       return nextGame;
     }
-    // Split-control states only allow incumbent_protection or special_master
-    if (entry.controlType === 'split' && !['incumbent_protection', 'special_master'].includes(strategy)) {
+    // Only trifectas can propose partisan gerrymanders.
+    if (entry.controlType === 'split' && !['nonpartisan', 'incumbent_protection', 'special_master'].includes(strategy)) {
       return nextGame;
     }
     // Trifecta states allow fair_compact, incumbent_protection, aggressive_gerrymander
@@ -864,9 +869,35 @@
    * and enforces exact 1:1 parity.
    */
   function commitDecadeMap(game, options = {}) {
+    const wr = game.redistrictingWarRoom;
+    if (!wr?.active) return game;
+    const selections = { ...wr.selections };
+    if (options.forceFairCompact) for (const st of wr.controlledStates) {
+      if (['player_trifecta', 'split'].includes(st.controlType)) selections[st.stateId] = 'nonpartisan';
+    }
+    return { ...game, redistrictingWarRoom: { ...wr, active: false, selections },
+      lastNote: 'Map drafts saved. Propose each plan in state Legislation during Governing.' };
+  }
+
+  function canAdoptMap(game, sid, strategy) {
+    const wr = game.redistrictingWarRoom;
+    const st = wr?.controlledStates?.find(s => s.stateId === sid);
+    if (!st || wr.pendingChallenges?.some(c => c.stateId === sid && c.struckDown && c.enactedYear === wr.year) ||
+        wr.active || !wr.year || game.year < wr.year || game.year > wr.year + 2 ||
+        isIndependentCommissionState(game, sid) || !REDISTRICTING_STRATEGIES[strategy]) return false;
+    if (strategy !== 'nonpartisan' && wr.selections[sid] !== strategy) return false;
+    if (st.controlType.endsWith('split') && !['incumbent_protection', 'special_master', 'nonpartisan'].includes(strategy)) return false;
+    const payer = st.controlType === 'rival_trifecta' ? game.parties?.[st.controllingParty] : game;
+    return Number(payer?.treasury || 0) >= REDISTRICTING_STRATEGIES[strategy].cost;
+  }
+
+  function applyEnactedMap(game, sid, strategy) {
+    if (!canAdoptMap(game, sid, strategy) ||
+        !game.government.statuteBook.states[sid]?.some(e => e.id === 'map_' + strategy && e.passageCycle === game.year)) return game;
     let nextGame = normalizeRedistrictingBallotState(game);
     const wr = nextGame.redistrictingWarRoom;
-    if (!wr || !wr.active) return nextGame;
+    const adopted = wr.controlledStates.filter(st => st.stateId === sid);
+    wr.selections[sid] = strategy;
 
     const year = wr.year || nextGame.year || 2030;
     const playerId = getPlayerIdentity(nextGame);
@@ -884,7 +915,7 @@
       };
     }
 
-    // Compute total player cost & action cost
+    // Charge only the adopted state, leaving all other drafts untouched.
     let totalCost = 0;
     let totalActionCost = 0;
     let fairCompactCount = 0;
@@ -896,8 +927,8 @@
     const newLeanByDistId = {};
     const logLines = [];
 
-    wr.controlledStates.forEach((stEntry) => {
-      const stratKey = (options && options.forceFairCompact && (stEntry.controlType === 'player_trifecta' || stEntry.controlType === 'split')) ? 'fair_compact' : (wr.selections?.[stEntry.stateId] || stEntry.selectedStrategy || 'fair_compact');
+    adopted.forEach((stEntry) => {
+      const stratKey = strategy;
       const strat = REDISTRICTING_STRATEGIES[stratKey] || REDISTRICTING_STRATEGIES.fair_compact;
       const isPlayerChoice = stEntry.controlType === 'player_trifecta'
         || (stEntry.controlType === 'split' && stratKey === 'special_master');
@@ -918,7 +949,8 @@
       } else if (stEntry.controlType === 'rival_trifecta' && stEntry.controllingParty && nextGame.parties?.[stEntry.controllingParty]) {
         // Deduct rival treasury
         const rp = nextGame.parties[stEntry.controllingParty];
-        rp.treasury = round2(Math.max(0, Number(rp.treasury || 0) - strat.cost));
+        nextGame.parties = { ...nextGame.parties, [stEntry.controllingParty]: { ...rp,
+          treasury: round2(Math.max(0, Number(rp.treasury || 0) - strat.cost)) } };
       }
 
       const stDistricts = baseMap.modelDistricts.filter((d) => d.stateId === stEntry.stateId);
@@ -995,11 +1027,9 @@
         if (sid) seatsByState[sid] = (seatsByState[sid] || 0) + 1;
       });
       const swappedById = new Map();
-      wr.controlledStates.forEach((stEntry) => {
+      adopted.forEach((stEntry) => {
         const sid = stEntry.stateId;
-        const stratKey = (options && options.forceFairCompact && (stEntry.controlType === 'player_trifecta' || stEntry.controlType === 'split'))
-          ? 'fair_compact'
-          : (wr.selections?.[sid] || stEntry.selectedStrategy || 'fair_compact');
+        const stratKey = strategy === 'nonpartisan' ? 'fair_compact' : strategy;
         const vIdx = dml.getStrategyVariantIndex ? dml.getStrategyVariantIndex(stratKey) : 0;
         const slices = dml.getStateDistrictsSync ? dml.getStateDistrictsSync(sid, seatsByState[sid] || 1, vIdx) : null;
         if (slices && slices.length === (seatsByState[sid] || 1)) {
@@ -1172,6 +1202,17 @@
       },
       yearLog: [...(nextGame.yearLog || []), ...logEntries].slice(-80),
     };
+    if (struckStates.size && out.government?.statuteBook) {
+      const book = out.government.statuteBook;
+      const states = { ...book.states };
+      const voting = { ...out.stateVotingLaws };
+      for (const sid of struckStates) {
+        states[sid] = (states[sid] || []).filter(e => e.id !== 'map_aggressive_gerrymander');
+        voting[sid] = (voting[sid] || []).filter(id => id !== 'map_aggressive_gerrymander');
+      }
+      out.government = { ...out.government, statuteBook: { ...book, states } };
+      out.stateVotingLaws = voting;
+    }
     if (updatedMap) {
       out.currentHouseMap = updatedMap;
       if (mapKey) out[mapKey] = updatedMap;
@@ -1241,11 +1282,9 @@
       return isPlayer ? { ...nextGame, lastNote: `${arch.name} is already on the ${stateId} ballot this cycle.` } : nextGame;
     }
 
-    // Prevent re-sponsoring an already permanently passed structural reform in this state
-    const alreadyPassed = Array.isArray(nextGame.passedStateInitiatives?.[stateId])
-      && nextGame.passedStateInitiatives[stateId].includes(archetypeId);
-    if (arch.category === 'structural_reform' && alreadyPassed) {
-      return isPlayer ? { ...nextGame, lastNote: `${arch.name} is already permanently enacted in ${stateId}.` } : nextGame;
+    const statuteId = archetypeId === 'ranked_choice_voting' ? 'ranked_ballots' : archetypeId;
+    if (nextGame.government?.statuteBook.states[stateId]?.some(e => e.id === statuteId)) {
+      return isPlayer ? { ...nextGame, lastNote: arch.name + ' is already in force.' } : nextGame;
     }
 
     const cost = getBallotInitiativeCost(nextGame, stateId);
@@ -1479,7 +1518,8 @@
           const structArchs = BALLOT_INITIATIVE_ARCHETYPES.filter((a) => a.category === 'structural_reform');
           if (eligibleDomino.length > 0 && structArchs.length > 0) {
             const targetStId = eligibleDomino[0];
-            const passed = nextGame.passedStateInitiatives?.[targetStId] || [];
+            const passed = (nextGame.government?.statuteBook.states[targetStId] || [])
+              .map(e => e.id === 'ranked_ballots' ? 'ranked_choice_voting' : e.id);
             const unpassed = structArchs.find((a) => !passed.includes(a.id));
             if (unpassed) {
               nextGame = sponsorBallotInitiative(nextGame, { stateId: targetStId, archetypeId: unpassed.id }, oppId);
@@ -1543,6 +1583,7 @@
     const cycleYear = Number(nextGame.year || 2028);
     const active = (nextGame.activeBallotInitiatives || []).filter((i) => Number(i.cycleYear) === cycleYear);
 
+    if (active.length && active.every(i => i.resolved)) return nextGame;
     if (active.length === 0) {
       return {
         ...nextGame,
@@ -1552,13 +1593,12 @@
 
     const statesCat = getStatesCatalog(nextGame);
     const stateById = Object.fromEntries(statesCat.map((s) => [s.id, s]));
-    const nextSystems = JSON.parse(JSON.stringify(nextGame.stateElectoralSystems || {}));
-    const nextCommissions = { ...(nextGame.redistrictingCommissions || {}) };
     const nextPassed = JSON.parse(JSON.stringify(nextGame.passedStateInitiatives || {}));
     const logEntries = [];
     const results = [];
 
     active.forEach((init) => {
+      if (init.resolved) { results.push(init); return; }
       const arch = getBallotInitiativeArchetype(init.archetypeId) || {
         baseSupport: 52,
         leanSensitivity: 0.35,
@@ -1585,23 +1625,8 @@
         if (!nextPassed[init.stateId].includes(init.archetypeId)) {
           nextPassed[init.stateId].push(init.archetypeId);
         }
-
-        if (arch.category === 'structural_reform') {
-          const curSys = nextSystems[init.stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-          if (arch.reformKey === 'rcv') {
-            nextSystems[init.stateId] = { ...curSys, allRaces: 'rcv' };
-            reformAppliedText = 'Ranked Choice Voting permanently enacted';
-          } else if (arch.reformKey === 'top4') {
-            nextSystems[init.stateId] = { ...curSys, allRaces: 'rcv', primarySystem: 'top4' };
-            reformAppliedText = 'Nonpartisan Top-4 Primary permanently enacted';
-          } else if (arch.reformKey === 'irc') {
-            nextCommissions[init.stateId] = true;
-            reformAppliedText = 'Independent Redistricting Commission permanently enacted';
-          } else if (arch.reformKey === 'avr') {
-            nextSystems[init.stateId] = { ...curSys, autoVoterRegistration: true };
-            reformAppliedText = 'Automatic Voter Registration permanently enacted';
-          }
-        }
+        nextGame = root.PartyChairEngine.enactBallotResult(nextGame, init, yesPct);
+        reformAppliedText = 'Enacted by ballot initiative in the state Statute Book';
       }
 
       const resRec = {
@@ -1623,8 +1648,6 @@
 
     return {
       ...nextGame,
-      stateElectoralSystems: nextSystems,
-      redistrictingCommissions: nextCommissions,
       passedStateInitiatives: nextPassed,
       activeBallotInitiatives: results,
       lastBallotInitiativeResults: results,
@@ -1698,7 +1721,7 @@
     return `
       <div class="action-card" id="v0184-ballot-initiative-card" style="border-color:rgba(245,158,11,0.45);background:linear-gradient(145deg,#1d1912,#111b26)">
         <div class="action-head"><i style="color:#f59e0b">🗳</i><b>Sponsor Ballot Initiative (${activeByPlayer.length}/3 Active)</b><span>3 PP · $3–6M</span></div>
-        <p>Engineer down-ballot coattails in ${eligibleStates.length} initiative-eligible states. Turnout Drivers boost aligned turnout (+4–7%) and wedge rival nominees; Structural Reforms permanently reshape state election rules if passed (&gt;50%).</p>
+        <p>Engineer down-ballot coattails in ${eligibleStates.length} initiative-eligible states. Turnout Drivers boost aligned turnout (+4–7%) and wedge rival nominees; Structural Reforms reshape state election rules if passed (&gt;50%).</p>
         <div class="inline-controls" style="flex-wrap:wrap;gap:6px">
           <select id="ballot-init-state">${stateOpts}</select>
           <select id="ballot-init-archetype">${archOpts}</select>
@@ -1777,8 +1800,8 @@
         : '';
 
       const opts = allowTrifecta
-        ? ['fair_compact', 'incumbent_protection', 'aggressive_gerrymander']
-        : ['incumbent_protection', 'special_master'];
+        ? ['nonpartisan', 'fair_compact', 'incumbent_protection', 'aggressive_gerrymander']
+        : ['nonpartisan', 'incumbent_protection', 'special_master'];
 
       const selectHtml = `<select class="war-room-strat-select" data-state="${escHtml(st.stateId)}">
         ${opts.map((k) => {
@@ -1839,14 +1862,15 @@
           </div>
 
           <div style="font-size:12px;color:#94a3b8;margin-bottom:16px;line-height:1.5;">
-            <b>Independent Commissions (${commStates.length}):</b> ${commStates.map((s) => s.stateId).join(', ') || 'None'} (automatic Fair &amp; Compact).<br/>
+            Save drafts here, then propose each map in state Legislation. Costs apply on passage.<br/>
+            <b>Independent Commissions (${commStates.length}):</b> ${commStates.map((s) => s.stateId).join(', ') || 'None'} (automatic non-partisan maps).<br/>
             <b>Rival Trifectas (${rivalStates.length}):</b> ${rivalStates.map((s) => `${s.stateId} (${REDISTRICTING_STRATEGIES[s.selectedStrategy]?.name || s.selectedStrategy})`).join(', ') || 'None'}.
           </div>
 
-          ${totalCost > (game.treasury ?? 0) ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:6px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.45);color:#fecaca;font-size:12px;">Selected strategies cost <b>$${totalCost}M</b>, which exceeds your treasury (<b>$${round1(game.treasury ?? 0)}M</b>). Lower your strategy selections above or click <b>Commit Fair &amp; Compact ($0M)</b> to proceed.</div>` : ''}
+          ${totalCost > (game.treasury ?? 0) ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:6px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.45);color:#fecaca;font-size:12px;">Selected strategies cost <b>$${totalCost}M</b>, which exceeds your treasury (<b>$${round1(game.treasury ?? 0)}M</b>). Lower your strategy selections above or click <b>Save Non-Partisan Drafts ($0M)</b> to proceed.</div>` : ''}
           <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
-            <button type="button" class="button" id="btn-commit-decade-map-fair" data-action="commit-decade-map-fair">Commit Fair &amp; Compact ($0M) →</button>
-            <button type="button" class="button button-gold" id="btn-commit-decade-map" data-action="commit-decade-map" ${totalCost > (game.treasury ?? 0) ? 'disabled' : ''}>Commit Decade Map (${wr.year}) →</button>
+            <button type="button" class="button" id="btn-commit-decade-map-fair" data-action="commit-decade-map-fair">Save Non-Partisan Drafts ($0M) →</button>
+            <button type="button" class="button button-gold" id="btn-commit-decade-map" data-action="commit-decade-map" ${totalCost > (game.treasury ?? 0) ? 'disabled' : ''}>Save Drafts for Legislation (${wr.year}) →</button>
           </div>
         </div>
       </div>`;
@@ -1870,6 +1894,8 @@
     initializeDecennialWarRoom,
     selectRedistrictingStrategy,
     commitDecadeMap,
+    canAdoptMap,
+    applyEnactedMap,
     enforceHouseParity,
     resolvePendingCourtChallenges,
     isInitiativeEligibleState,

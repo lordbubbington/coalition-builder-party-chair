@@ -76,7 +76,7 @@
         theme: 'Anti-spoiler electoral reform paired with national narrative momentum',
         stateTargeting: { mode: 'reform_states', count: 2 },
         effects: { enactAntiSpoilerReformStates: 2, waveMomentum: 3.3, nationalEnvShift: 2.3 },
-        summaryTemplate: 'Enact RCV/Approval reform in {STATES}, +3.3 Wave Momentum, +2.3 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in {STATES}, +3.3 Wave Momentum, +2.3 National Env Shift',
       },
     ],
 
@@ -222,7 +222,7 @@
         theme: 'Proportional/RCV reform breakthroughs paired with a national tailwind surge',
         stateTargeting: { mode: 'reform_states', count: 2 },
         effects: { enactAntiSpoilerReformStates: 2, waveMomentum: 4.2, nationalEnvShift: 3.2 },
-        summaryTemplate: 'Enact RCV/Proportional reform in {STATES}, +4.2 Wave Momentum, +3.2 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in {STATES}, +4.2 Wave Momentum, +3.2 National Env Shift',
       },
     ],
 
@@ -295,7 +295,7 @@
         theme: 'Three major battlegrounds dismantle spoiler rules amid rising national fervor',
         stateTargeting: { mode: 'reform_states', count: 3 },
         effects: { enactAntiSpoilerReformStates: 3, waveMomentum: 4.8, nationalEnvShift: 3.8 },
-        summaryTemplate: 'Enact RCV/Proportional reform in {STATES}, +4.8 Wave Momentum, +3.8 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in {STATES}, +4.8 Wave Momentum, +3.8 National Env Shift',
       },
     ],
 
@@ -368,7 +368,7 @@
         theme: 'Anti-spoiler electoral overhaul takes root across four flagship states',
         stateTargeting: { mode: 'reform_states', count: 4 },
         effects: { enactAntiSpoilerReformStates: 4, waveMomentum: 5.5, nationalEnvShift: 4.5 },
-        summaryTemplate: 'Enact RCV/Proportional reform in {STATES}, +5.5 Wave Momentum, +4.5 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in {STATES}, +5.5 Wave Momentum, +4.5 National Env Shift',
       },
     ],
 
@@ -438,10 +438,10 @@
         track: 'minor',
         bucket: 16,
         name: '5-State Reform Revolution',
-        theme: 'Five states adopt proportional/RCV systems amidst a sweeping national tide',
+        theme: 'Five states consider RCV amidst a sweeping national tide',
         stateTargeting: { mode: 'reform_states', count: 5 },
         effects: { enactAntiSpoilerReformStates: 5, waveMomentum: 6.3, nationalEnvShift: 5.2 },
-        summaryTemplate: 'Enact RCV/Proportional reform in {STATES}, +6.3 Wave Momentum, +5.2 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in {STATES}, +6.3 Wave Momentum, +5.2 National Env Shift',
       },
     ],
 
@@ -514,7 +514,7 @@
         theme: 'Seven states enact anti-spoiler systems as national sentiment shifts dramatically',
         stateTargeting: { mode: 'reform_states', count: 7 },
         effects: { enactAntiSpoilerReformStates: 7, waveMomentum: 7.2, nationalEnvShift: 6.0 },
-        summaryTemplate: 'Enact RCV/Proportional reform in 7 states, +7.2 Wave Momentum, +6.0 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in 7 states, +7.2 Wave Momentum, +6.0 National Env Shift',
       },
     ],
 
@@ -587,7 +587,7 @@
         theme: 'Ten states transition to multi-party voting rules during an historic wave',
         stateTargeting: { mode: 'reform_states', count: 10 },
         effects: { enactAntiSpoilerReformStates: 10, waveMomentum: 8.2, nationalEnvShift: 7.0 },
-        summaryTemplate: 'Enact RCV/Proportional reform in 10 states, +8.2 Wave Momentum, +7.0 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in 10 states, +8.2 Wave Momentum, +7.0 National Env Shift',
       },
     ],
 
@@ -657,10 +657,10 @@
         track: 'minor',
         bucket: 19,
         name: '14-State Constitutional Reform',
-        theme: 'Fourteen states codify proportional/RCV rules amid overwhelming reform momentum',
+        theme: 'Fourteen states consider RCV amid overwhelming reform momentum',
         stateTargeting: { mode: 'reform_states', count: 14 },
         effects: { enactAntiSpoilerReformStates: 14, waveMomentum: 9.2, nationalEnvShift: 8.0 },
-        summaryTemplate: 'Enact RCV/Proportional reform in 14 states, +9.2 Wave Momentum, +8.0 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in 14 states, +9.2 Wave Momentum, +8.0 National Env Shift',
       },
     ],
 
@@ -749,7 +749,7 @@
         theme: 'Constitutional-scale anti-spoiler reform across 20 states unleashes peak national wave',
         stateTargeting: { mode: 'reform_states', count: 20 },
         effects: { enactAntiSpoilerReformStates: 20, waveMomentum: 10.0, nationalEnvShift: 9.5 },
-        summaryTemplate: 'Enact RCV/Proportional reform in 20 states, +10.0 Wave Momentum, +9.5 National Env Shift',
+        summaryTemplate: 'Request RCV legislation in 20 states, +10.0 Wave Momentum, +9.5 National Env Shift',
       },
     ],
   };

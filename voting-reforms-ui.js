@@ -133,7 +133,7 @@
     return {
       legislative: legRaw === 'plurality' ? 'fptp' : legRaw === 'mmp' ? 'state_mmp' : legRaw,
       singleWinner: singleRaw === 'approval' ? 'approval_voting' : (singleRaw === 'fptp' ? 'plurality' : singleRaw),
-      presidentialEvRule: npvic ? 'npvic' : evRaw,
+      presidentialEvRule: evRaw,
       isNpvic: npvic
     };
   }
@@ -208,7 +208,7 @@
         <div class="vr-header">
           <div>
             <h3>50-State Voting Systems Map</h3>
-            <p class="vr-sub">Switch lenses or click any state to configure legislative, presidential EV, and single-winner rules.</p>
+            <p class="vr-sub">Switch lenses or click any state to inspect legislative, presidential EV, and single-winner rules.</p>
           </div>
           <div class="vr-lens-tabs" role="tablist">
             ${LENS_MODES.map((m) => `<button type="button" class="vr-lens-tab ${lensMode === m.id ? 'active' : ''}" data-vr-lens="${esc(m.id)}">${esc(m.label)}</button>`).join('')}
@@ -224,34 +224,13 @@
           </div>
         </div>
 
-        <!-- Inline Quick-Editor Card -->
-        <div class="vr-quick-editor" data-vr-editor="${esc(selectedStateId)}">
-          <div class="vr-quick-head">
-            <h4>${esc(selectedStateId)} · ${esc(STATE_NAMES[selectedStateId] || selectedStateId)} Quick Reform Editor</h4>
-            <button type="button" class="vr-action-btn" data-action="toggle-npvic" data-state-id="${esc(selectedStateId)}">
-              ${activeRec.isNpvic ? '✓ NPVIC Signatory (Leave Compact)' : '+ Join NPVIC Compact'}
-            </button>
-          </div>
-          <div class="vr-quick-controls">
-            <div class="vr-field">
-              <label for="vr-leg-select">Legislative System</label>
-              <select id="vr-leg-select" data-action="set-state-voting-reform" data-reform-scope="legislative" data-state-id="${esc(selectedStateId)}">
-                ${LEGISLATIVE_SYSTEMS.map((s) => `<option value="${esc(s.id)}" ${activeRec.legislative === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="vr-field">
-              <label for="vr-ev-select">Presidential EV Rule</label>
-              <select id="vr-ev-select" data-action="set-state-voting-reform" data-reform-scope="presidentialEvRule" data-state-id="${esc(selectedStateId)}">
-                ${PRESIDENTIAL_EV_RULES.filter((r) => r.id !== 'npvic').map((s) => `<option value="${esc(s.id)}" ${activeRec.presidentialEvRule === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="vr-field">
-              <label for="vr-single-select">Single-Winner System</label>
-              <select id="vr-single-select" data-action="set-state-voting-reform" data-reform-scope="singleWinner" data-state-id="${esc(selectedStateId)}">
-                ${SINGLE_WINNER_SYSTEMS.map((s) => `<option value="${esc(s.id)}" ${activeRec.singleWinner === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-              </select>
-            </div>
-          </div>
+        <div class="vr-quick-editor">
+          <h4>${esc(selectedStateId)} · Effective voting laws</h4>
+          <p>Legislature · ${esc(LEGISLATIVE_SYSTEMS.find(s => s.id === activeRec.legislative)?.label || activeRec.legislative)}</p>
+          <p>Single winner · ${esc(SINGLE_WINNER_SYSTEMS.find(s => s.id === activeRec.singleWinner)?.label || activeRec.singleWinner)}</p>
+          <p>Electors · ${esc(PRESIDENTIAL_EV_RULES.find(s => s.id === activeRec.presidentialEvRule)?.label || activeRec.presidentialEvRule)}</p>
+          <p>NPVIC · ${activeRec.isNpvic ? 'Signatory' : 'Nonmember'}</p>
+          ${game.government?.statuteBook.states[selectedStateId] ? `<button type="button" class="vr-action-btn" data-main-tab="governing" data-state-laws="${esc(selectedStateId)}">Propose in Legislation</button>` : ''}
         </div>
       </section>`;
   }
@@ -299,24 +278,6 @@
         return;
       }
 
-      const actionBtn = e.target?.closest?.('[data-action="toggle-npvic"]');
-      if (actionBtn) {
-        const action = actionBtn.getAttribute('data-action');
-        callbacks?.onAction?.(action, {
-          stateId: actionBtn.getAttribute('data-state-id')
-        });
-      }
-    });
-
-    container.addEventListener('change', (e) => {
-      const sel = e.target?.closest?.('[data-action="set-state-voting-reform"]');
-      if (sel) {
-        callbacks?.onAction?.('set-state-voting-reform', {
-          stateId: sel.getAttribute('data-state-id'),
-          scope: sel.getAttribute('data-reform-scope'),
-          value: sel.value
-        });
-      }
     });
   }
 

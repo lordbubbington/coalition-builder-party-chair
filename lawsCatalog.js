@@ -93,11 +93,64 @@
       ...options,
     };
   }
+  function stateLaw(id, name, rules, preview, options = {}) {
+    return {
+      id, name, scope: 'state', domain: 'voting-rights', size: 'standard',
+      constitutionalDomain: 'state_reserved', isVotingLaw: true,
+      ideologicalProfile: { econ: 5, social: 4, gov: 4 },
+      tiers: { standard: { effects: { immediate: { structuralRules: rules } }, directionalPreview: [preview] } },
+      ...options,
+    };
+  }
+  const conservative = { ideologicalProfile: { econ: 7, social: 8, gov: 7 } };
+  const systems = (key, label, choices) => Object.entries(choices).map(([value, name]) =>
+    stateLaw(key + '_' + value, label + ' · ' + name, { [key]: value }, name, { exclusiveGroup: key }));
+  const measures = [
+    ['min_wage_hike', 'Minimum Wage Increase', { economy: 2, publicServices: 1 }],
+    ['reproductive_rights', 'Reproductive Rights', { civilLibertiesInstitutions: 4 }],
+    ['constitutional_carry', 'Constitutional Carry', { civilLibertiesInstitutions: 2, publicSafetyStability: -1 }, true],
+    ['property_tax_cap', 'Property Tax Cap', { economy: 2, publicServices: -2 }, true],
+    ['marijuana_cj_reform', 'Marijuana and Criminal Justice Reform', { civilLibertiesInstitutions: 3 }],
+    ['border_everify', 'Border Enforcement and E-Verify', { publicSafetyStability: 3, civilLibertiesInstitutions: -2 }, true],
+    ['school_choice_vouchers', 'School Choice Vouchers', { publicServices: 2 }, true],
+    ['clean_energy_mandate', 'Clean Energy Mandate', { environment: 4 }],
+  ];
   const amendment = { isConstitutionalAmendment: true };
   const house = { exclusiveGroup: 'house-size' };
 
   /** @type {Law[]} */
-  const laws = [{
+  const laws = [
+    ...systems('legislative', 'State legislature', { plurality: 'Plurality', proportional: 'List PR',
+      open_list_proportional: 'Open-list PR', stv: 'Single transferable vote', mmp: 'Mixed-member proportional' }),
+    ...systems('votingSystem', 'Single winner', { plurality: 'Plurality', approval: 'Approval' }),
+    stateLaw('nonpartisan_top4', 'Nonpartisan Top Four + RCV', { votingSystem: 'rcv', primarySystem: 'top4' },
+      'Top four advance to ranked voting', { exclusiveGroup: 'votingSystem' }),
+    ...systems('presidentialEvRule', 'Electoral College', { winner_take_all: 'Winner takes all',
+      district_split: 'District allocation', proportional_ev: 'Proportional allocation' }),
+    stateLaw('npvic', 'National Popular Vote Interstate Compact', { npvic: true }, 'Pledge electors once members hold an EV majority'),
+    stateLaw('independent_redistricting', 'Independent Redistricting Commission', { independentCommission: true }, 'Exclude parties from map drawing'),
+    stateLaw('auto_voter_registration', 'Automatic Voter Registration', { autoVoterRegistration: true }, 'Automatic enrollment and 3% more youth registration'),
+    stateLaw('strict-photo-id', 'Strict Photo Voter ID and Signature Match', { photoId: true },
+      '20% more signatures, 1.5% less youth and urban registration, +4 conservative trust', conservative),
+    stateLaw('universal-vote-by-mail', 'Universal Vote-by-Mail and Automatic Registration',
+      { autoVoterRegistration: true, mailVoting: true }, 'Halve petition costs, +2.5 turnout and automatic enrollment'),
+    stateLaw('early-voting-expansion', 'Early Voting and Drop-Box Expansion', { earlyVoting: true },
+      '21 days of early voting, +1.8 working-class turnout and protection against bad weather'),
+    stateLaw('ballot_access_eased', 'Lower Qualification and Retention Thresholds',
+      { signatureFactor: .5, retentionFactor: .5 }, 'Halve signature and retention requirements', { exclusiveGroup: 'qualification' }),
+    stateLaw('ballot_access_strict', 'Raise Qualification and Retention Thresholds',
+      { signatureFactor: 1.5, retentionFactor: 1.5 }, 'Raise signature and retention requirements by 50%', { exclusiveGroup: 'qualification', ...conservative }),
+    ...Object.entries({ nonpartisan: 'Non-Partisan Redistricting', fair_compact: 'Fair and Compact',
+      incumbent_protection: 'Incumbent Protection', aggressive_gerrymander: 'Aggressive Gerrymander',
+      special_master: 'Special Master' }).map(([strategy, name]) =>
+      stateLaw('map_' + strategy, 'Decennial Map · ' + name, {}, strategy === 'nonpartisan'
+        ? 'Independent drawing with no party involvement' : 'Adopt the simulated district plan',
+      { mapStrategy: strategy, exclusiveGroup: 'decennial-map', permanent: true })),
+    ...measures.map(([id, name, conditions, right]) => stateLaw(id, name, {}, name, {
+      isVotingLaw: false, domain: 'state-policy', ...(right ? conservative : {}),
+      tiers: { standard: { effects: { immediate: { conditions } }, directionalPreview: [name] } },
+    })),
+    {
     id: 'tax_relief', name: 'Federal Income Tax Relief', scope: 'federal', domain: 'taxes',
     size: 'standard', constitutionalDomain: 'federal_preempts', filibusterExempt: true,
     ideologicalProfile: { econ: 8, social: 5, gov: 6 },
@@ -113,7 +166,7 @@
     ideologicalProfile: { econ: 3, social: 1, gov: 3 },
     tiers: { standard: protections(false), bold: protections(true) },
   }, {
-    id: 'ranked_ballots', name: 'Ranked Ballots and Open Access', scope: 'state', domain: 'voting-rights',
+    id: 'ranked_ballots', exclusiveGroup: 'votingSystem', name: 'Ranked Ballots and Open Access', scope: 'state', domain: 'voting-rights',
     size: 'standard', constitutionalDomain: 'state_reserved', isVotingLaw: true,
     ideologicalProfile: { econ: 5, social: 4, gov: 4 },
     tiers: {

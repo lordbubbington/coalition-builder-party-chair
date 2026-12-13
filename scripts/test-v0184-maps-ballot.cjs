@@ -77,6 +77,10 @@ loadScript('party-systems-robots.js');
 loadScript('party-systems-engine.js');
 loadScript('campaign-overhaul.js');
 loadScript('redistricting-ballot-system.js');
+loadScript('lawsCatalog.js');
+loadScript('legislative-engine.js');
+loadScript('government-effects.js');
+loadScript('voting-reforms-core.js');
 loadScript('engine.js');
 
 async function runTests() {
@@ -193,7 +197,7 @@ async function runTests() {
   const txEntry = rGame.redistrictingWarRoom.controlledStates.find((s) => s.stateId === 'TX');
 
   assert.strictEqual(caEntry.controlType, 'commission', 'CA is an Independent Commission state');
-  assert.strictEqual(caEntry.selectedStrategy, 'fair_compact', 'CA defaults to fair_compact');
+  assert.strictEqual(caEntry.selectedStrategy, 'nonpartisan', 'CA excludes all parties');
   assert.strictEqual(ohEntry.controlType, 'commission', 'OH (reformed via Proposal #7) is now an Independent Commission state');
   assert.strictEqual(ilEntry.controlType, 'player_trifecta', 'IL is a player trifecta');
   assert.strictEqual(paEntry.controlType, 'player_trifecta', 'PA is a player trifecta');
@@ -226,7 +230,20 @@ async function runTests() {
   const preTreasury = rGame.treasury;
   rGame = Engine.takeAction(rGame, 'commit-decade-map', {});
   assert.strictEqual(rGame.redistrictingWarRoom.active, false, 'War Room closes after commit');
-  assert(rGame.treasury < preTreasury, 'Committing strategies deducts treasury');
+  assert.strictEqual(rGame.treasury, preTreasury, 'Drafts are free');
+  assert(!rGame.redistrictingBacklash?.IL, 'Drafts cannot change districts');
+  rGame = Engine.setPoliticalPower({ ...rGame, phase: 'off-cycle-interlude', offCycle: { active: true },
+    factions: [{ id: 'a', partyId: 'people', caucusShare: 1, happiness: 55,
+      sliders: { economic: 5, social: 4, governance: 4 } }] }, 500);
+  for (const stateId of ['IL', 'PA', 'WI']) {
+    rGame.stateHouseSeatCounts[stateId] = { people: 100 };
+    rGame.stateSenateSeatCounts[stateId] = { people: 40 };
+    const lawId = 'map_' + rGame.redistrictingWarRoom.selections[stateId];
+    const vote = Engine.submitLegislation(rGame, { stateId, lawId });
+    assert(vote.result.passed, lawId);
+    rGame = vote.game;
+  }
+  assert(rGame.treasury < preTreasury, 'Adopted strategies deduct treasury');
   assert(rGame.redistrictingBacklash.IL && rGame.redistrictingBacklash.IL.turnoutBonus === 10, 'Aggressive gerrymander triggers +10 opposition grassroots turnout backlash');
   assert(rGame.redistrictingWarRoom.pendingChallenges.some((c) => c.stateId === 'IL' && c.resolveYear === 2032), 'Aggressive gerrymander queues 35% court challenge for year + 2');
 

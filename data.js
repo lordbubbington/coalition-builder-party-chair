@@ -2476,7 +2476,7 @@ const OVERALL_PRIORITY_QUESTS = [
     difficulty: 'Hard',
     happinessReward: 18,
     acceptanceBonusText: '+100 registered voters per state per legislative seat in that state',
-    rewardText: '+18 Member Happiness; choose an electoral system reform in that state (RCV, FPTP, MMP, Approval, Proportional, Open-List PR, STV, or keep current system).',
+    rewardText: '+18 Member Happiness. Propose electoral reforms in state Legislation.',
     description: 'Flip and control at least 1 full state legislative chamber.',
     eligibilityRequirementText: 'Requires holding 0 full state legislative chambers and holding at least 1 seat or sitting member.',
     checkEligibility: (game) => {
@@ -2705,13 +2705,12 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const reformStates = Object.values(game.stateElectoralSystems || {}).filter((sys) => sys && sys !== 'fptp').length;
+      const reformStates = window.PartyChairEngine.reformStates(game).length;
       return isMinor && reformStates < 5;
     },
     checkCompletion: (game, outcome) => {
-      const startCount = game.priorities?.startingReformStateCount ?? 0;
-      const currentCount = Object.values(game.stateElectoralSystems || {}).filter((sys) => sys && sys !== 'fptp').length;
-      return currentCount > startCount;
+      const before = game.priorities?.startingReformStates || [];
+      return window.PartyChairEngine.reformStates(game).some(id => !before.includes(id));
     },
   },
   {

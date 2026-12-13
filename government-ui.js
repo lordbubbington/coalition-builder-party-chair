@@ -90,7 +90,7 @@
     const pid = E.getPlayerPartyId(g);
     const governor = g.governorships?.[id] === 'player' ? pid : g.governorships?.[id];
     const mods = E.getGovernmentModifiers(g, pid, id);
-    const labels = { approval: 'Approval', turnout: 'Turnout', media: 'Media', voteMultiplier: 'Vote weight',
+    const labels = { trust: 'Trust', approval: 'Approval', turnout: 'Turnout', media: 'Media', voteMultiplier: 'Vote weight',
       recruitment: 'Recruitment', retention: 'Retention', fundraising: 'Fundraising' };
     const changes = Object.entries(labels).flatMap(([key, label]) => {
       const factor = ['voteMultiplier', 'recruitment', 'fundraising'].includes(key);
@@ -99,6 +99,8 @@
     });
     const policy = g.government.policy?.[id];
     if (policy?.votingSystem) changes.push('Voting system · ' + policy.votingSystem.toUpperCase());
+    const rule = E.getStatutoryBallotRule(id, g);
+    if (rule) changes.push(rule.signaturesRequired.toLocaleString() + ' signatures · ' + rule.retentionThresholdPct + '% retention');
     if (policy?.ballotAccess) changes.push('Ballot access · ' + policy.ballotAccess);
     return `<section class="gov-panel gov-dossier"><h3>Conditions &amp; Government</h3>
       <p>State Fatigue · ${esc(party(g, governor))} ${fatigueInfo(g, id, governor)}
@@ -198,6 +200,7 @@
       const steps = l?.tiers[e.tier]?.effects?.delayed || [];
       const end = Math.max(0, ...steps.map(s => s.afterCycles));
       return `<article class="gov-row"><div><strong>${esc(l?.name || e.id)} · ${title(e.tier)}</strong>
+        ${e.enactedVia === 'ballot_initiative' ? '<p>Ballot initiative · Repeal or replacement requires two-thirds of each chamber and governor approval.</p>' : ''}
         <p>Passed ${e.passageCycle} · ${e.rampProgress >= end ? 'Ramp complete' : `Ramp ${e.rampProgress}/${end} cycles`}
         · ${effective.includes(e) ? 'Active' : 'Preempted by federal law'}</p>
         ${effectSummary(g, e, l?.tiers[e.tier]?.effects, effective.includes(e))}</div>
@@ -315,6 +318,14 @@
         ...Object.fromEntries(r.offers.map(o => [o.partyId, party(g, o.partyId)])) }, r.sponsor) : ''}</div>`;
   }
 
+  function repealWarning(g, r) {
+    const old = g.government.statuteBook.states[r.stateId]?.find(e => e.id === r.repealId);
+    if (old?.enactedVia !== 'ballot_initiative') return '';
+    const recent = g.year - old.passageCycle < 10;
+    return `Overturn ${law(old.id).name} in ${place(r.stateId)}? Voters passed it in ${old.passageCycle}. Requires two-thirds in every chamber and governor approval.` +
+      (recent ? ' Repealing within 10 years triggers massive local backlash (−30 approval, −25 trust, −15 turnout).' : '');
+  }
+
   function floor(g, a) {
     const r = ui.draft, l = law(r.lawId || r.repealId);
     let vote, error, negotiation = '';
@@ -328,6 +339,7 @@
     return `<dialog class="panel section-panel" aria-label="Floor vote">
       <div class="gov-row"><h2>${r.repealId ? r.lawId ? 'Replace ' + esc(law(r.repealId).name) + ' with ' : 'Repeal ' : ''}${esc(l.name)} · ${title(tier)}</h2>
       ${button('close', 'Close')}</div>
+      ${repealWarning(g, r) ? `<p role="alert">${esc(repealWarning(g, r))} ${vote?.governorApproved === false ? 'The governor opposes this bill.' : ''}</p>` : ''}
       ${r.lawId ? impacts(g, l, tier) : '<p>Ends ongoing effects. Past changes remain.</p>'}
       ${procedure(g, a, '')}
       ${canWeaken ? button('compromise', r.compromise ? 'Restore strength' : 'Compromise · step down') : ''}
@@ -396,6 +408,10 @@
 
   function render(g) {
     if (current !== g) { current = g; ui = fresh(); }
+    if (pendingState) {
+      ui = { ...fresh(), sid: g.government.statuteBook.states[pendingState] ? pendingState : '' };
+      pendingState = '';
+    }
     const book = g.government.statuteBook;
     const states = Object.fromEntries(Object.keys(book.states).sort((a,b) => place(a).localeCompare(place(b))).map(id => [id, place(id)]));
     const a = E.getGoverningTier(g, ui.sid);
@@ -406,6 +422,9 @@
     const elsewhere = offers.filter(o => !here.includes(o));
     const entries = ui.sid ? book.states[ui.sid] : book.federal;
     return `<section class="panel section-panel gov-panel">
+      ${Object.entries(g.government.aiAgenda || {}).filter(([sid, bill]) => bill.lawId && bill.status === 'passed' &&
+        law(bill.lawId)?.scope === 'state' && (!ui.sid || sid === ui.sid)).map(([sid, bill]) =>
+          `<p>${esc(place(sid))} · ${esc(bill.sponsor)} passed ${esc(law(bill.lawId).name)}</p>`).join('')}
       ${overview(g, a, states)}
       ${locked ? `<p>${locked}</p>` : ''}
       ${procedure(g, a, locked)}
@@ -505,6 +524,8 @@
         if (['accept', 'block', 'vote'].includes(action)) {
           const request = action === 'vote' ? ui.draft : action === 'block' ?
             { ...offer, action: 'block' } : E.previewIncomingOffer(g, offer).request;
+          const warning = repealWarning(g, request);
+          if (warning && !window.confirm(warning)) return;
           const { game, result } = E.submitLegislation(g, request);
           ui = { ...fresh(), sid: ui.sid, view: ui.view, notice: voteSummary(g, game, result, stateId) };
           return refresh(game);
@@ -513,5 +534,6 @@
       refresh();
     };
   }
-  window.GovernmentUI = { resetJurisdiction: () => { ui = fresh(); }, render, bind, badge, dossier, standing, share };
+  let pendingState = '';
+  window.GovernmentUI = { openState: sid => { pendingState = sid; }, resetJurisdiction: () => { ui = fresh(); }, render, bind, badge, dossier, standing, share };
 })();

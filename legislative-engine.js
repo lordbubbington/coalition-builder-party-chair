@@ -49,6 +49,7 @@
 
     function thresholdFor(game, stateId, c, law, old) {
       const majority = Math.floor(c.total / 2) + 1;
+      if (stateId && old?.enactedVia === 'ballot_initiative') return Math.ceil(c.total * 2 / 3);
       if (law.isConstitutionalAmendment) return Math.ceil(c.total * 2 / 3);
       if (!stateId && c.office === 'senate' && game.government.filibuster &&
         (!law.filibusterExempt || (old && !lookup(old.id).filibusterExempt))) return Math.max(60, majority);
@@ -112,6 +113,7 @@
       const book = game.government.statuteBook;
       const entries = stateId ? book.states[stateId] : book.federal;
       if (!law || (law.scope !== 'both' && law.scope !== (stateId ? 'state' : 'federal'))) return false;
+      if (law.mapStrategy && !api.maps()?.canAdoptMap(game, stateId, law.mapStrategy)) return false;
       if (law.isConstitutionalAmendment && (stateId || replaceId || law.scope !== 'federal' ||
           game.constitutionalAmendments?.amendments?.[law.id]?.status === 'proposed')) return false;
       if (law.permanent && replaceId) return false;
@@ -343,9 +345,16 @@
       check(chambers.length, 'No legislature');
       const pivotal = chambers.every(c => c.potential >= c.threshold) && chambers.some(c => c.outside < c.threshold);
       if (incoming) check(pivotal, 'Seats are not pivotal');
-      const passed = chambers.every(c => c.yes >= c.threshold);
+      const protectedLaw = !!stateId && old?.enactedVia === 'ballot_initiative';
+      const governor = game.governorships?.[stateId];
+      // Only the governing party can provide executive assent. Legislative deals do not bind a governor.
+      const governorApproved = !protectedLaw || governor === pid || governor === 'player';
+      const complete = !protectedLaw || chambers.length ===
+        (game.stateHouseSeatCounts?.[stateId]?.chamber === 'unicameral' ? 1 : 2);
+      const passed = complete && governorApproved && chambers.every(c => c.yes >= c.threshold);
+
       const penalty = !passed && action !== 'block' ? Math.ceil(cost / 4) : 0;
-      return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty,
+      return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty, governorApproved,
         cost: (incoming ? 0 : cost) + whipCost + (passed ? deal.price : 0), partnerCost: passed ? deal.price : 0, whipCost, contracts: deal.contracts };
     }
 
@@ -418,9 +427,15 @@
             delta > 0 && key !== 'federalDebt' ? Math.max(0, 50 - meters[key]) + (crisis?.trigger?.meter === key ? 50 : 0) : 0));
           const resistant = new Set(represented.filter(id => reluctant(game, id, law, tier, stateId)));
           for (const sponsor of represented) {
+            const request = game.stateBillRequests?.[stateId];
+            const requested = request?.id === law.id && (!request.sponsor || request.sponsor === sponsor);
+            const map = law.mapStrategy && game.redistrictingWarRoom?.controlledStates.find(s => s.stateId === stateId);
+            if (map && (map.controlType === 'player_trifecta' || map.controlType === 'split' ||
+              (map.controllingParty && map.controllingParty !== sponsor) ||
+              game.redistrictingWarRoom.selections[stateId] !== law.mapStrategy)) continue;
             // Reluctant parties rarely initiate reform even with enough PP.
-            if (resistant.has(sponsor) && api.hash([game.seed, game.year, stateId, sponsor, law.id].join(':')) >= .12) continue;
-            const price = resistant.has(sponsor) ? cost * 4 : cost;
+            if (!requested && !map && resistant.has(sponsor) && api.hash([game.seed, game.year, stateId, sponsor, law.id].join(':')) >= .12) continue;
+            const price = resistant.has(sponsor) && !map && !requested ? cost * 4 : cost;
             const budget = getPoliticalPower(game, sponsor) - (reserved[sponsor] || 0);
             if (budget < price) continue;
             if (!leaders.has(sponsor)) leaders.set(sponsor, api.getPartyLeadingFactionObj(game, sponsor));
@@ -433,7 +448,7 @@
             if (!urgency && !priorityBill && !fit.aligned && !compromise) continue;
             if (!caucus(game, sponsor).some(f => stance(f, law, tier).aligned)) continue;
             const weight = sum(chambers.map(c => (c.seats[sponsor] || 0) / c.total));
-            const score = urgency - (resistant.has(sponsor) ? 20 : 0) + weight * 5 - fit.distance +
+            const score = (map ? 200 : requested ? 100 : 0) + urgency - (resistant.has(sponsor) ? 20 : 0) + weight * 5 - fit.distance +
               (priorityBill ? 8 : 0) + (tier === 'standard' ? 1 : 0);
             candidates.push({ sponsor, law, tier, cost: price, budget, score, resistant });
           }
@@ -508,7 +523,18 @@
       if (old) entries.splice(entries.findIndex(e => e.id === old.id), 1);
       if (!repeal) entries.push({ id: law.id, tier, passageCycle: game.year, rampProgress: 0 });
       if (!stateId) game = api.effects.applyFederalChanges(game, repeal ? null : law, tier, old);
-      return repeal ? game : api.effects.onPassage(game, law, tier, stateId, chambers);
+      if (!repeal) game = api.effects.onPassage(game, law, tier, stateId, chambers);
+      if (stateId && old?.enactedVia === 'ballot_initiative' && game.year - old.passageCycle < 10) {
+        const pid = getPlayerPartyId(game);
+        const row = game.government.opinion[stateId] || {};
+        game.government.opinion[stateId] = { ...row,
+          backlash: { ...row.backlash, [pid]: (row.backlash?.[pid] || 0) + 30 },
+          overturn: { party: pid, until: game.year + 2, trustLoss: 25, turnoutLoss: 15 } };
+        game.yearLog = [...(game.yearLog || []), { year: game.year,
+          action: stateId + ' voters punish the repeal of ' + lookup(old.id).name + ' (−30 approval, −25 trust, −15 turnout).' }];
+      }
+      if (!repeal && law.mapStrategy) return api.maps().applyEnactedMap(game, stateId, law.mapStrategy);
+      return game;
     }
 
     function runAIGoverning(game) {
@@ -547,6 +573,7 @@
         }
         changed = true;
       }
+      next.stateBillRequests = {};
       if (changed) {
         api.effects.refreshPolicy(next);
         next.partyApprovals = api.computeUnifiedPartyApproval(next);

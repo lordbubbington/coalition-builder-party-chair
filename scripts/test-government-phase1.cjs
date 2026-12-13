@@ -27,7 +27,12 @@ assert.equal(Object.keys(meters(game)).length, 6);
 assert.equal(Object.keys(conditions.local).length, 50);
 for (const id of Object.keys(conditions.local)) {
   assert.equal(Object.keys(meters(game, id)).length, 5);
-  assert.equal(statuteBook.states[id].length, 0);
+  const expected = [
+    ...(id === 'AK' ? ['ranked_ballots'] : []),
+    ...(['ME', 'NE'].includes(id) ? ['presidentialEvRule_district_split'] : []),
+    ...(game.npvicStates.includes(id) ? ['npvic'] : []),
+  ];
+  assert.deepEqual(Array.from(statuteBook.states[id], e => e.id).sort(), expected.sort());
   assert.ok(!('federalDebt' in meters(game, id)));
 }
 const federal = conditions.federal;

@@ -1010,44 +1010,14 @@
       next.stateLegSlatePool = Number(next.stateLegSlatePool || 0) + freeHouse + freeSenate;
     }
 
-    // 13. Electoral Reforms (canonical object shape { allRaces, legislative })
-    const reformCount = Number(fx.enactAntiSpoilerReformStates || 0);
-    if (reformCount > 0) {
-      next.stateElectoralSystems = next.stateElectoralSystems || {};
-      const fptpPool = ALL_FIFTY_STATES.filter((sid) => {
-        const cur = next.stateElectoralSystems[sid];
-        if (!cur) return true;
-        if (typeof cur === 'string') return cur === 'fptp';
-        return (!cur.allRaces || cur.allRaces === 'fptp') && (!cur.legislative || cur.legislative === 'fptp');
-      });
-      const reformTargets = [];
-      for (const sid of [...targetStates, ...fptpPool]) {
-        if (reformTargets.length >= reformCount) break;
-        if (sid && !reformTargets.includes(sid)) reformTargets.push(sid);
-      }
-      for (const sid of reformTargets) {
-        const existing = next.stateElectoralSystems[sid];
-        if (existing && typeof existing === 'object') {
-          next.stateElectoralSystems[sid] = {
-            ...existing,
-            allRaces: existing.allRaces && existing.allRaces !== 'fptp' ? existing.allRaces : 'rcv',
-            legislative: existing.legislative && existing.legislative !== 'fptp' ? existing.legislative : 'rcv',
-          };
-        } else {
-          next.stateElectoralSystems[sid] = { allRaces: 'rcv', legislative: 'rcv' };
-        }
-      }
-    } else if (fx.enactReform && targetStates.length > 0) {
-      next.stateElectoralSystems = next.stateElectoralSystems || {};
-      const reformVal = typeof fx.enactReform === 'string'
-        ? { allRaces: fx.enactReform, legislative: fx.enactReform }
-        : fx.enactReform;
-      for (const sid of targetStates) {
-        const existing = next.stateElectoralSystems[sid];
-        next.stateElectoralSystems[sid] = (existing && typeof existing === 'object' && typeof reformVal === 'object')
-          ? { ...existing, ...reformVal }
-          : { ...reformVal };
-      }
+    // Statewide changes require a floor vote. Party qualification awards above remain immediate.
+    const count = Number(fx.enactAntiSpoilerReformStates || (fx.enactReform ? targetStates.length : 0));
+    if (count > 0) {
+      const system = typeof fx.enactReform === 'string' ? fx.enactReform
+        : fx.enactReform?.allRaces || fx.enactReform?.legislative || 'rcv';
+      const targets = [...new Set([...targetStates, ...ALL_FIFTY_STATES])].filter(sid =>
+        next.government?.statuteBook.states[sid] && !next.government.policy[sid]?.votingSystem);
+      for (const sid of targets.slice(0, count)) globalThis.PartyChairEngine.queueVotingBill(next, sid, system);
     }
 
     // 14. Caucus Strength & Historic Hardening

@@ -1360,6 +1360,7 @@ function normalizeStatutes(entries, elapsedCycles) {
     const progress = Number.isSafeInteger(law.rampProgress) ? Math.max(0, law.rampProgress) : 0;
     active.set(law.id, {
       id: law.id, tier: law.tier, passageCycle: law.passageCycle,
+      ...(law.enactedVia === 'ballot_initiative' ? { enactedVia: law.enactedVia } : {}),
       rampProgress: progress + elapsedCycles,
     });
   }
@@ -7772,7 +7773,7 @@ function applyQuestAcceptanceBonus(game, questId, targetState = null) {
 
     case 'break-the-duopoly-reform':
       updated.trust = { ...(updated.trust || {}), independents: clamp((updated.trust?.independents ?? 50) + 3, 0, 100) };
-      updated.priorities = { ...(updated.priorities || {}), startingReformStateCount: Object.values(updated.stateElectoralSystems || {}).filter((sys) => sys && sys !== 'fptp').length };
+      updated.priorities = { ...updated.priorities, startingReformStates: reformStates(updated) };
       break;
 
     case 'become-the-kingmaker':
@@ -8091,18 +8092,7 @@ function applyQuestCompletionRewards(game, completedQuestIds, outcome) {
         break;
       }
       case 'win-first-state-legislature': {
-        const wonStateId = Object.entries(updated.stateLegislatures || {})
-          .find(([, chs]) => Array.isArray(chs) && chs.some((c) => c === pid || c === 'player'))?.[0]
-          || targetState;
-        const stObj = STATES.find((s) => s.id === wonStateId);
-        const curSys = getStateElectoralSystem(updated, wonStateId, 'stateLeg');
-        const currentSystem = curSys?.effectiveSystem === 'approval_voting' ? 'approval' : (curSys?.effectiveSystem || 'plurality');
-        updated.pendingChamberReformChoice = {
-          stateId: wonStateId,
-          stateName: stObj?.name || wonStateId,
-          currentSystem,
-          year: updated.year || 2028,
-        };
+        updated.lastNote = 'State election rules can be proposed in Governing → Legislation.';
         break;
       }
       case 'win-300-seats':
@@ -9411,7 +9401,6 @@ function createGame(options = {}) {
     pendingContingentElection: null,
     contingentElectionHistory: [],
     coalitionCabinetPosts: {},
-    pendingElectoralReformEvent: null,
     electoralReformHistory: [],
     pendingDebateStageEvent: null,
     debateStageEventFired: false,
@@ -10110,6 +10099,8 @@ function createGame(options = {}) {
   game = backfillAllPoliticianFactions(game);
   game = initializeSeatAndControlHistory(game);
   game.government = normalizeGovernment(game);
+  migrateStateLaws(game);
+  effects?.refreshPolicy(game);
   return game;
 }
 
@@ -11038,6 +11029,8 @@ function checkDonorRedLineRevolts(game) {
 
 function getNpvicTotalEV(game) {
   const compactStates = new Set(game?.npvicStates || []);
+  const pack = game?.federalReforms && getTrifectaReformsCore()?.computeElectoralVotes?.(game);
+  if (pack?.evByState) return [...compactStates].reduce((n, sid) => n + (pack.evByState[sid] || 0), 0);
   if (!compactStates.size) return 0;
   let total = 0;
   (STATES || []).forEach((st) => {
@@ -11050,44 +11043,107 @@ function getNpvicTotalEV(game) {
 }
 
 function isNpvicActive(game) {
-  const total = (typeof game?.npvicTotalEV === 'number') ? game.npvicTotalEV : getNpvicTotalEV(game);
-  return total >= 270;
+  const pack = game?.federalReforms && getTrifectaReformsCore()?.computeElectoralVotes?.(game);
+  return getNpvicTotalEV(game) >= (pack?.evMajorityThreshold || 270);
 }
 
-function joinNpvic(game, stateId) {
-  if (!game || !stateId) return game;
-  const current = new Set(game.npvicStates || []);
-  if (current.has(stateId)) return game;
-  current.add(stateId);
-  const nextStates = Array.from(current);
-  const updated = {
-    ...game,
-    npvicStates: nextStates,
-  };
-  const totalEV = getNpvicTotalEV(updated);
-  updated.npvicTotalEV = totalEV;
-  const becameActive = totalEV >= 270 && (game.npvicTotalEV || 0) < 270;
-  const note = becameActive
-    ? `HISTORIC MILESTONE: ${stateId} has ratified the National Popular Vote Interstate Compact, pushing cumulative compact electoral votes to ${totalEV} EV (>= 270)! The Compact is now officially ACTIVE nationwide!`
-    : `NPVIC Expansion: ${stateId} has ratified the National Popular Vote Interstate Compact (${totalEV}/270 EVs pledged).`;
-  updated.lastNote = note;
-  updated.yearLog = [...(game.yearLog || []), { year: game.year || 2028, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80);
-  return updated;
+// Import pre-statute saves once. Afterwards these legacy fields are projections only.
+function migrateStateLaws(game) {
+  if (game.stateStatutesMigrated) return;
+  game.stateStatutesMigrated = true;
+  const states = game.government.statuteBook.states;
+  for (const [sid, entries] of Object.entries(states)) {
+    const add = (id, ballot = false) => {
+      const law = lawsCatalog.find(l => l.id === id && l.scope === 'state');
+      if (!law || law.mapStrategy) return;
+      const existing = entries.find(e => e.id === id || (law.exclusiveGroup &&
+        lawsCatalog.find(l => l.id === e.id)?.exclusiveGroup === law.exclusiveGroup));
+      if (existing && existing.id !== id) return;
+      const entry = existing || { id, tier: 'standard', rampProgress: 0, passageCycle: game.year };
+      if (ballot) {
+        entry.enactedVia = 'ballot_initiative';
+        entry.passageCycle = game.lastBallotInitiativeResults?.find(r =>
+          r.stateId === sid && r.passed && ballotLawId(r.archetypeId) === id)?.cycleYear || game.year;
+      }
+      if (!existing) entries.push(entry);
+    };
+    const raw = game.stateElectoralSystems?.[sid];
+    const norm = getVotingReformsCore()?.normalizeStateElectoralSystemRecord(sid, raw, false) || raw || {};
+    // Later voter-approved replacements take precedence within an exclusive group.
+    for (const key of [...(game.passedStateInitiatives?.[sid] || [])].reverse()) add(ballotLawId(key), true);
+    if (norm.allRaces === 'rcv') add(raw?.primarySystem === 'top4' ? 'nonpartisan_top4' : 'ranked_ballots');
+    if (norm.allRaces === 'approval') add('votingSystem_approval');
+    const leg = typeof raw === 'string' ? norm.allRaces : norm.legislative;
+    if (leg !== 'plurality') add('legislative_' + leg);
+    if (norm.presidentialEvRule && (norm.presidentialEvRule !== 'winner_take_all' || ['ME', 'NE'].includes(sid)))
+      add('presidentialEvRule_' + norm.presidentialEvRule);
+    if (norm.autoVoterRegistration) add('auto_voter_registration');
+    if (game.npvicStates?.includes(sid)) add('npvic');
+    if (game.redistrictingCommissions?.[sid] && !window.RedistrictingBallotSystem?.DEFAULT_COMMISSION_STATES.includes(sid))
+      add('independent_redistricting');
+    for (const id of game.stateVotingLaws?.[sid] || []) add(id);
+  }
 }
 
-function leaveNpvic(game, stateId) {
-  if (!game || !stateId) return game;
-  const nextStates = (game.npvicStates || []).filter((id) => id !== stateId);
-  const updated = {
-    ...game,
-    npvicStates: nextStates,
-  };
-  const totalEV = getNpvicTotalEV(updated);
-  updated.npvicTotalEV = totalEV;
-  const note = `NPVIC Rescission: ${stateId} has repealed its ratification of the National Popular Vote Interstate Compact (${totalEV}/270 EVs pledged).`;
-  updated.lastNote = note;
-  updated.yearLog = [...(game.yearLog || []), { year: game.year || 2028, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80);
-  return updated;
+function syncStateLaws(game) {
+  if (!game.stateStatutesMigrated) return;
+  const states = game.government.statuteBook.states;
+  const compact = new Set((game.npvicStates || []).filter(sid => !states[sid]));
+  const systems = { ...game.stateElectoralSystems };
+  const commissions = { ...game.redistrictingCommissions };
+  const voting = {};
+  for (const sid of Object.keys(states)) {
+    const rules = game.government.policy[sid] || {};
+    systems[sid] = {
+      allRaces: rules.votingSystem || 'plurality', legislative: rules.legislative || 'plurality',
+      presidentialEvRule: rules.presidentialEvRule || 'winner_take_all',
+      primarySystem: rules.primarySystem, autoVoterRegistration: !!rules.autoVoterRegistration,
+    };
+    if (rules.npvic) compact.add(sid);
+    commissions[sid] = !!rules.independentCommission || !!window.RedistrictingBallotSystem?.DEFAULT_COMMISSION_STATES.includes(sid);
+    voting[sid] = states[sid].filter(e => lawsCatalog.find(l => l.id === e.id)?.isVotingLaw).map(e => e.id);
+  }
+  game.stateVotingLaws = voting;
+  game.stateElectoralSystems = systems;
+  game.redistrictingCommissions = commissions;
+  game.npvicStates = [...compact];
+  game.npvicTotalEV = getNpvicTotalEV(game);
+}
+
+function reformStates(game) {
+  return Object.keys(game.government.statuteBook.states).filter(sid => {
+    const p = game.government.policy[sid];
+    return ['rcv', 'approval'].includes(p?.votingSystem) ||
+      ['proportional', 'open_list_proportional', 'stv', 'mmp'].includes(p?.legislative);
+  });
+}
+
+function ballotLawId(key) {
+  return key === 'ranked_choice_voting' ? 'ranked_ballots' : key;
+}
+
+function enactBallotResult(game, initiative, yesPct) {
+  if (!(yesPct > 50) || initiative.resolved || Number(initiative.cycleYear) !== Number(game.year) ||
+      !game.activeBallotInitiatives.includes(initiative)) return game;
+  const { stateId: sid, archetypeId: archetype } = initiative;
+  const id = ballotLawId(archetype);
+  const law = lawsCatalog.find(l => l.id === id && l.scope === 'state');
+  if (!law || !game.government?.statuteBook.states[sid]) return game;
+  const next = { ...game, government: normalizeGovernment(game) };
+  const states = next.government.statuteBook.states;
+  states[sid] = states[sid].filter(e => e.id !== id && (!law.exclusiveGroup ||
+    law.exclusiveGroup !== lawsCatalog.find(l => l.id === e.id)?.exclusiveGroup));
+  states[sid].push({ id, tier: 'standard', passageCycle: game.year, rampProgress: 0, enactedVia: 'ballot_initiative' });
+  effects.onPassage(next, law, 'standard', sid, []);
+  effects.refreshPolicy(next);
+  return next;
+}
+
+function queueVotingBill(game, sid, system, sponsor) {
+  system = normalizeBargainingReformType(system);
+  const id = system === 'rcv' ? 'ranked_ballots' : system === 'approval' ? 'votingSystem_approval'
+    : system === 'district_split' ? 'presidentialEvRule_district_split' : 'legislative_' + system;
+  game.stateBillRequests = { ...game.stateBillRequests, [sid]: { id, sponsor } };
 }
 
 // REQ-269 & Developer 4: Tier-Scaled Party Fundraising & Outside Dark-Money Expenditures
@@ -11154,10 +11210,11 @@ function applyAutomaticBallotRetention(game, electionOutcome = null) {
 
     STATES.forEach((st) => {
       const stRow = presStates[st.id];
-      const share = Number(stRow?.shares?.[pKey] ?? 0);
+      const statutory = window.BallotAccess?.getStatutoryBallotRule(st.id, game);
+      const share = Number(stRow?.shares?.[pKey] ?? (pKey === getPlayerPartyId(game) ? stRow?.shares?.player : 0) ?? 0);
       // [MC-BALANCE-TUNE] MC-02: State chapters lower effective retention threshold and cement retention at >= 6 chapters
       const stChapters = getStateChaptersForParty(game, st.id, pKey);
-      const effRetention = Math.max(0.5, retentionThreshold - Math.min(1.8, stChapters * 0.35));
+      const effRetention = Math.max(0.5, (statutory?.retentionThresholdPct ?? retentionThreshold) - Math.min(1.8, stChapters * 0.35));
       if (share >= effRetention || stChapters >= 6 || partyHasStateFoothold(game, pKey, st.id)) {
         nextBallotAccess[pKey].senate[st.id] = true;
         nextBallotAccess[pKey].governor[st.id] = true;
@@ -11334,8 +11391,6 @@ function getStateElectoralSystem(game, stateId, raceKind = 'general') {
     if (norm.globalMmp) {
       effectiveSystem = 'mmp';
     } else if (isLegRace && legIsReform) {
-      effectiveSystem = norm.legislative;
-    } else if (norm.isProportional && norm.effectiveSystem !== 'plurality' && (isLegRace || norm.allRaces === 'plurality')) {
       effectiveSystem = norm.effectiveSystem;
     }
     if (effectiveSystem === 'approval' && String(rec?.allRaces || '').toLowerCase() === 'approval_voting') {
@@ -11343,7 +11398,7 @@ function getStateElectoralSystem(game, stateId, raceKind = 'general') {
     }
     const isPresRace = raceKind === 'presidential';
     const isAntiSpoiler = Boolean(
-      norm.isAntiSpoiler
+      (isLegRace ? norm.isAntiSpoiler : norm.allRaces !== 'plurality')
       || (isPresRace && norm.presidentialEvRule === 'proportional_ev')
       || Boolean(rec?.isAntiSpoiler)
     );
@@ -11354,7 +11409,8 @@ function getStateElectoralSystem(game, stateId, raceKind = 'general') {
       presidentialEvRule: norm.presidentialEvRule,
       effectiveSystem,
       isAntiSpoiler,
-      isProportional: Boolean(norm.isProportional),
+      isProportional: isLegRace && Boolean(norm.isProportional),
+      primarySystem: rec.primarySystem,
       isStv: effectiveSystem === 'stv',
       isMmp: effectiveSystem === 'mmp',
       autoVoterRegistration: Boolean(norm.autoVoterRegistration),
@@ -12171,96 +12227,6 @@ function evaluateViabilityBreakthroughs(game, electionData = {}) {
   return { viabilityBreakthroughs: nextBreakthroughs, newBreakthroughEvents: newEvents };
 }
 
-// REQ-186: Temporary Inter-Cycle Electoral Reform Popup (60% Playtest Prototype)
-// NOTE: Temporary playtest prototype pending TBD-02 State Ballot Initiative / Legislative Reform mechanics.
-function rollInterCycleElectoralReform(game, nextYear = null, rollOverride = null) {
-  const year = nextYear || ((game?.year || 2028) + 2);
-  const seed = game?.seed || 2028;
-  const systems = JSON.parse(JSON.stringify(game?.stateElectoralSystems || buildDefaultStateElectoralSystems()));
-
-  const triggerRoll = rollOverride?.triggerRoll !== undefined ? rollOverride.triggerRoll : hash(`electoral-reform-trigger:${seed}:${year}`);
-  if (triggerRoll >= 0.60) {
-    return { triggered: false, stateElectoralSystems: systems, reformEvent: null };
-  }
-
-  const weightRoll = rollOverride?.weightRoll !== undefined ? rollOverride.weightRoll : (hash(`electoral-reform-weight:${seed}:${year}`) * 100);
-  let reformType = 'rcv';
-  let targetCount = 1;
-  if (weightRoll < 30) {
-    reformType = 'rcv';
-    targetCount = 1;
-  } else if (weightRoll < 50) {
-    reformType = 'rcv';
-    targetCount = 3;
-  } else if (weightRoll < 70) {
-    reformType = 'approval';
-    targetCount = 1;
-  } else if (weightRoll < 80) {
-    reformType = 'approval';
-    targetCount = 3;
-  } else if (weightRoll < 90) {
-    reformType = 'proportional';
-    targetCount = 1;
-  } else {
-    reformType = 'proportional';
-    targetCount = 3;
-  }
-
-  const eligible = STATES.filter((st) => {
-    const cur = systems[st.id] || { allRaces: 'plurality', legislative: 'plurality' };
-    if (reformType === 'proportional') {
-      return getStateHouseSeatCount(game, st.id) >= 5 && cur.legislative !== 'proportional';
-    }
-    return cur.allRaces !== reformType;
-  });
-
-  if (!eligible.length) {
-    return { triggered: false, stateElectoralSystems: systems, reformEvent: null };
-  }
-
-  const ranked = eligible
-    .slice()
-    .sort((a, b) => hash(`electoral-reform-pick:${seed}:${year}:${a.id}`) - hash(`electoral-reform-pick:${seed}:${year}:${b.id}`));
-  const picked = ranked.slice(0, Math.min(targetCount, ranked.length));
-
-  picked.forEach((st) => {
-    systems[st.id] = systems[st.id] || { allRaces: 'plurality', legislative: 'plurality' };
-    if (reformType === 'proportional') {
-      systems[st.id].legislative = 'proportional';
-    } else {
-      systems[st.id].allRaces = reformType;
-    }
-  });
-
-  const reformLabel = reformType === 'rcv'
-    ? 'Ranked-Choice Voting'
-    : reformType === 'approval'
-      ? 'Approval Voting'
-      : 'Proportional Representation (U.S. House & State Legislature)';
-  const stateNames = picked.map((s) => s.name);
-  const reformEvent = {
-    id: `electoral-reform-${year}-${reformType}`,
-    year,
-    reformType,
-    reformLabel,
-    count: picked.length,
-    states: picked.map((s) => s.id),
-    stateNames,
-    title: `State Electoral Reform Enacted (${year})`,
-    summary: `${stateNames.join(', ')} adopted ${reformLabel} ahead of the ${year} cycle, eliminating wasted-vote spoiler penalties in those contests.`,
-    isTemporaryPrototype: true,
-  };
-
-  return {
-    triggered: true,
-    reformType,
-    count: picked.length,
-    affectedStates: picked.map((s) => s.id),
-    stateElectoralSystems: systems,
-    reformEvent,
-  };
-}
-
 // ============================================================================
 // REQ-187, REQ-188, REQ-189: KINGMAKER CAUCUSES & FUSION VOTING
 // ============================================================================
@@ -12554,53 +12520,6 @@ function normalizeBargainingReformType(rawType = 'rcv') {
   return 'rcv';
 }
 
-function applyBargainedElectoralReform(game, nextSystems, stateId, rawReformType = 'rcv') {
-  if (!nextSystems || !stateId) return 'rcv';
-  const canon = normalizeBargainingReformType(rawReformType);
-  const prevRec = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-  const houseSeats = getStateHouseSeatCount(game, stateId);
-  if (canon === 'plurality') {
-    nextSystems[stateId] = {
-      ...prevRec,
-      allRaces: 'plurality',
-      legislative: 'plurality',
-      isAntiSpoiler: false,
-    };
-    return 'plurality';
-  }
-  if (canon === 'district_split') {
-    nextSystems[stateId] = {
-      ...prevRec,
-      allRaces: 'plurality',
-      legislative: 'plurality',
-      presidentialEvRule: 'district_split',
-      isAntiSpoiler: false,
-    };
-    return 'district_split';
-  }
-  if (canon === 'proportional') {
-    if (houseSeats >= 5) {
-      nextSystems[stateId] = { ...prevRec, legislative: 'proportional', isAntiSpoiler: true };
-      return 'proportional';
-    }
-    nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
-    return 'rcv';
-  }
-  if (['mmp', 'stv', 'open_list_proportional'].includes(canon)) {
-    if (houseSeats >= 2) {
-      nextSystems[stateId] = { ...prevRec, legislative: canon, isAntiSpoiler: true };
-      return canon;
-    }
-    nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
-    return 'rcv';
-  }
-  if (canon === 'approval') {
-    nextSystems[stateId] = { ...prevRec, allRaces: 'approval', isAntiSpoiler: true };
-    return 'approval';
-  }
-  nextSystems[stateId] = { ...prevRec, allRaces: 'rcv', isAntiSpoiler: true };
-  return 'rcv';
-}
 
 function resolveKingmakerNegotiation(game, payload = {}) {
   const p = payload?.payload ? payload.payload : payload;
@@ -12725,14 +12644,14 @@ function resolveKingmakerNegotiation(game, payload = {}) {
       const houseDistricts = window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
       let appliedLabelSys = normalizedReform;
       chosenStates.forEach((stId) => {
-        appliedLabelSys = applyBargainedElectoralReform(game, nextSystems, stId, normalizedReform);
+        queueVotingBill(working, stId, normalizedReform, resolvedPartner);
         nextBallotAccess[playerKey].senate[stId] = true;
         nextBallotAccess[playerKey].governor[stId] = true;
         nextBallotAccess[playerKey].leg[stId] = true;
         houseDistricts.filter((d) => d.stateId === stId).forEach((d) => { nextBallotAccess[playerKey].house[d.id] = true; });
       });
       const reformOptLabel = BARGAINING_VOTING_SYSTEM_OPTIONS.find((o) => o.id === appliedLabelSys)?.label || appliedLabelSys.toUpperCase();
-      effectSummary = `Enacted ${reformOptLabel} & Automatic Ballot Access in ${chosenStates.join(', ')}.`;
+      effectSummary = `Requested legislation for ${reformOptLabel} & Automatic Ballot Access in ${chosenStates.join(', ')}.`;
     } else if (concession === 'stronghold_funding') {
       const cash = isFederal ? 8.0 : 3.0;
       const voterBonus = isFederal ? 4000 : 1500;
@@ -13179,10 +13098,10 @@ function resolveContingentElection(game, payload = {}) {
     }
     let appliedLabelSys = normalizedReform;
     chosen.forEach((stId) => {
-      appliedLabelSys = applyBargainedElectoralReform(game, nextSystems, stId, normalizedReform);
+      queueVotingBill(working, stId, normalizedReform, nextGoverning);
     });
     const reformOptLabel = BARGAINING_VOTING_SYSTEM_OPTIONS.find((o) => o.id === appliedLabelSys)?.label || appliedLabelSys.toUpperCase();
-    concessionSummary = `Enacted ${reformOptLabel} across ${chosen.join(', ')}.`;
+    concessionSummary = `Requested legislation for ${reformOptLabel} across ${chosen.join(', ')}.`;
   }
 
   const syncedRoles = syncLeadershipRolesState(working, nextRoles);
@@ -14380,6 +14299,13 @@ function runDecennialRedistricting(game, decennialYear = null) {
   const updatedGame = { ...game, decennialRedistrictingResolved: true, lastDecennialYear: year,
     temporaryHouseExpansion: 0, states: game.states || STATES };
   syncFederalApportionment(updatedGame, year, seats, pops);
+  // Decennial plans expire upon the next reapportionment.
+  updatedGame.government = normalizeGovernment(updatedGame);
+  for (const [sid, entries] of Object.entries(updatedGame.government.statuteBook.states)) {
+    updatedGame.government.statuteBook.states[sid] = entries.filter(e =>
+      e.passageCycle >= year || !lawsCatalog.find(l => l.id === e.id)?.mapStrategy);
+  }
+  effects?.refreshPolicy(updatedGame);
   updatedGame.lastNote = (game.lastNote || '') + ' Decennial reapportionment ' + year + ' · ' +
     updatedGame.totalHouseSeats + ' House seats · ' + updatedGame.totalEv + ' electoral votes.';
   const finalRedistGame = window.RedistrictingBallotSystem?.initializeDecennialWarRoom?.(updatedGame, year) || updatedGame;
@@ -14778,7 +14704,7 @@ function presidentialForecast(game, options = {}) {
     let lead = 0;
     const sortedShares = Object.entries(rawShares).sort((a, b) => b[1] - a[1]);
     if (stateSys.effectiveSystem === 'rcv') {
-      const rcvRes = rankedChoice(rawShares, simParties, game);
+      const rcvRes = rankedChoice(rawShares, simParties, game, state.id);
       winner = rcvRes.winner;
       lead = round(Math.max(0, (rcvRes.finalShare || 50) - 50) * 2, 1);
     } else if (stateSys.effectiveSystem === 'approval' || stateSys.effectiveSystem === 'approval_voting') {
@@ -15341,7 +15267,7 @@ function calculateDistrictElection(game, year) {
     const eligible = parties.filter(p => Object.hasOwn(finalChoices, p.id));
     let result;
     if (stSys.effectiveSystem === 'rcv') {
-      result = rankedChoice(finalChoices, eligible, game);
+      result = rankedChoice(finalChoices, eligible, game, stateId);
     } else if (stSys.effectiveSystem === 'approval' || stSys.effectiveSystem === 'approval_voting') {
       result = resolveApprovalVoting(finalChoices, eligible, game, { stateId });
       if (result.approvalShares) {
@@ -15895,7 +15821,10 @@ function transferPreference(from, to, game = null) {
     * (game && (to.id === 'player' || to.id === getPlayerPartyId(game)) ? 1 + (game.transferAppealBonus || 0) : 1);
 }
 
-function rankedChoice(shares, parties, game = null) {
+function rankedChoice(shares, parties, game = null, stateId = null) {
+  if (game?.government?.policy?.[stateId]?.primarySystem === 'top4') {
+    parties = [...parties].sort((a, b) => (shares[b.id] || 0) - (shares[a.id] || 0)).slice(0, 4);
+  }
   const active = new Set(parties.map((party) => party.id));
   let count = { ...shares };
   for (let roundIndex = 0; roundIndex < parties.length; roundIndex += 1) {
@@ -17501,7 +17430,6 @@ const RECRUITMENT_PP_COSTS = {
   benchedSurcharge: 5,
   filteringSupport: { house: 1, senate: 2, governor: 2, presidential: 0, statewide: 0, stateLeg: 0, other: 0 },
   primaryInfluence: 5,
-  enactVotingTrifectaReform: 10,
   sponsorBallotInitiative: 3,
   contestSlates: 10,
   courtPolitician: 50,
@@ -25699,9 +25627,6 @@ function startNextCycleInternal(game) {
     }
   });
 
-  // REQ-186: Temporary Inter-Cycle Electoral Reform Popup (60% Playtest Prototype)
-  const reformRoll = rollInterCycleElectoralReform(game, nextYear);
-
   // REQ-194: Carry over active national purist splinters with remaining cycles
   const carriedSplinters = (game.activeSplinters || [])
     .filter((sp) => sp.isNationalSplinter && (sp.cyclesRemaining || 0) > 1)
@@ -25840,8 +25765,6 @@ function startNextCycleInternal(game) {
     politicalPower: cyclePpGame.politicalPower ?? game.politicalPower,
     lastCyclePPReward: cyclePpGame.lastCyclePPReward ?? game.lastCyclePPReward ?? null,
     lastCyclePPByParty: cyclePpGame.lastCyclePPByParty ?? game.lastCyclePPByParty ?? null,
-    stateElectoralSystems: reformRoll.stateElectoralSystems,
-    pendingElectoralReformEvent: reformRoll.triggered ? reformRoll.reformEvent : null,
     viabilityBreakthroughs: game.viabilityBreakthroughs || {},
     viabilityMigrationMilestones: game.viabilityMigrationMilestones || {},
     pendingFactionUltimatums: Array.isArray(game.pendingFactionUltimatums) ? game.pendingFactionUltimatums : [],
@@ -26487,7 +26410,7 @@ function resolveVersion01GeneralElection(game) {
       const { shares } = buildRaceContestants(raceId, state, demVsRepMargin);
       const candidates = Object.keys(shares).map(id => ({ ...templateFor(id), id }));
       const system = getStateElectoralSystem(game, state.id, raceId.split(':')[0]).effectiveSystem;
-      if (system === 'rcv') return rankedChoice(shares, candidates, game).winner;
+      if (system === 'rcv') return rankedChoice(shares, candidates, game, state.id).winner;
       if (system === 'approval' || system === 'approval_voting') {
         return resolveApprovalVoting(shares, candidates, game, { stateId: state.id }).winner;
       }
@@ -26548,7 +26471,7 @@ function resolveVersion01GeneralElection(game) {
       }
     }
     const simParties = Object.keys(shares).map((id) => (id === 'player' ? { ...game.player, id: 'player' } : id === 'independent' ? { id: 'independent', name: 'Independent', isIndependent: true } : { ...templateFor(id), id }));
-    if (stSys.effectiveSystem === 'rcv') return rankedChoice(shares, simParties, game).winner;
+    if (stSys.effectiveSystem === 'rcv') return rankedChoice(shares, simParties, game, state.id).winner;
     if (stSys.effectiveSystem === 'approval' || stSys.effectiveSystem === 'approval_voting') return resolveApprovalVoting(shares, simParties, game, { stateId: state.id }).winner;
     return Object.entries(shares).sort((a, b) => b[1] - a[1])[0]?.[0] || defaultWinner;
   };
@@ -26893,6 +26816,11 @@ function resolveVersion01GeneralElection(game) {
     npvicWinner: isPresidential ? presForecast.npvicWinner : null,
   };
 
+  // Certify measures after voting, before evaluating election-night Priorities.
+  if (window.RedistrictingBallotSystem && result.activeBallotInitiatives?.length) {
+    result = window.RedistrictingBallotSystem.resolveElectionNightBallotInitiatives({ ...result, lastElection: election });
+    election.ballotInitiativeResults = result.lastBallotInitiativeResults;
+  }
   const postElectionGameForQuests = {
     ...result,
     sittingMembers: nextSittingMembers,
@@ -27334,13 +27262,6 @@ function resolveVersion01GeneralElection(game) {
         action: `Post-Election Campaign Account Closeout: $${_excessFunds.toFixed(1)}M above Tier ${_postElecPlayerTier} $${_postElecCap}M carryover cap retired to statutory reserves (+${_trustGoodwill} Supporter Trust goodwill).`,
       },
     ].slice(-80);
-  }
-
-  // [v0.18.4 MAPS-BALLOT] Resolve Election Night Ballot Initiatives before Decennial Redistricting
-  const _rbsElec = (typeof window !== 'undefined' && window.RedistrictingBallotSystem) || (typeof global !== 'undefined' && global.RedistrictingBallotSystem) || null;
-  if (_rbsElec && typeof _rbsElec.resolveElectionNightBallotInitiatives === 'function') {
-    const _rbsRes = _rbsElec.resolveElectionNightBallotInitiatives(finalElectionState);
-    if (_rbsRes) finalElectionState = _rbsRes;
   }
 
   // REQ-62: Decennial Reapportionment Trigger
@@ -28867,22 +28788,18 @@ function allocatePreCampaignOrganizingPool(game, partyId) {
       }
     } else if (isMajOrg && supActionsUsed < maxSupActs && topMinorThreat && (topMinorThreat.score >= 25 || hasPrAlarm)) {
       // Major-Party Organizing Suppression: Trifecta Voting-Law Hardening & Ballot Challenge Pressure
-      const baModOrg = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess) || null;
       const trifectaTarget = trifectaHardens < 1
         ? STATES.find((s) =>
             s.id !== 'DC'
             && nextGame.governorships?.[s.id] === partyId
-            && Array.isArray(nextGame.stateLegislatures?.[s.id])
-            && nextGame.stateLegislatures[s.id].every((c) => c === partyId)
+            && window.BallotAccess?.hasPartyStateTrifecta(nextGame, s.id, partyId)
+            && !nextGame.government.policy[s.id]?.photoId
             && (topMinorThreat.prDangerStates.some((p) => p.stateId === s.id) || Number(nextGame.stateOrganizations?.[s.id]?.[topMinorThreat.minorId]?.chapters || 0) >= 1)
           )
         : null;
-      if (trifectaTarget && party.treasury >= 3.0) {
-        if (baModOrg?.enactStateVotingLaw) {
-          nextGame = baModOrg.enactStateVotingLaw(nextGame, trifectaTarget.id, 'strict-photo-id', partyId);
-          party = nextGame.parties[partyId];
-        }
-        party.treasury = round(party.treasury - 3.0, 2);
+      if (trifectaTarget) {
+        nextGame.stateBillRequests = { ...nextGame.stateBillRequests,
+          [trifectaTarget.id]: { id: 'strict-photo-id', sponsor: partyId } };
         party.organizingActionsRemaining -= 1;
         trifectaHardens += 1;
         supActionsUsed += 1;
@@ -29126,56 +29043,6 @@ function takeActionInternal(game, actionId, payload = {}) {
     payload = actionId.payload !== undefined ? actionId.payload : actionId;
     actionId = actionId.id || actionId.actionId || actionId.type;
   }
-  if (actionId === 'toggle-npvic') {
-    const stateId = payload?.stateId;
-    if (!stateId) return game;
-    const compact = new Set(game?.npvicStates || []);
-    return compact.has(stateId) ? leaveNpvic(game, stateId) : joinNpvic(game, stateId);
-  }
-  if (actionId === 'set-state-voting-reform') {
-    const stateId = payload?.stateId;
-    const scope = payload?.scope || 'legislative';
-    const val = payload?.value || 'plurality';
-    // [QA-BATCH4-FIX] B4-02: validate stateId against STATES and scope against valid scopes
-    const _validVrScopes = ['legislative', 'presidentialEvRule', 'singleWinner', 'allRaces'];
-    if (!stateId || !STATES.some((s) => s.id === stateId) || !_validVrScopes.includes(scope)) {
-      return game;
-    }
-    const vrCore = getVotingReformsCore();
-    const curMap = { ...(game?.stateElectoralSystems || {}) };
-    const prevRec = curMap[stateId] || { allRaces: stateId === 'AK' ? 'rcv' : 'plurality', legislative: 'plurality' };
-    const nextRec = { ...prevRec };
-    if (scope === 'legislative') {
-      nextRec.legislative = (val === 'fptp' ? 'plurality' : (val === 'state_mmp' ? 'mmp' : val));
-    } else if (scope === 'presidentialEvRule') {
-      nextRec.presidentialEvRule = val;
-      nextRec.presidential = val;
-    } else if (scope === 'singleWinner' || scope === 'allRaces') {
-      nextRec.allRaces = (val === 'fptp' ? 'plurality' : val);
-    }
-    const normalizedRec = (vrCore && typeof vrCore.normalizeStateElectoralSystemRecord === 'function')
-      ? vrCore.normalizeStateElectoralSystemRecord(stateId, nextRec, false)
-      : nextRec;
-    curMap[stateId] = {
-      ...nextRec,
-      allRaces: normalizedRec.allRaces,
-      legislative: normalizedRec.legislative,
-      presidentialEvRule: normalizedRec.presidentialEvRule,
-      isAntiSpoiler: Boolean(normalizedRec.isAntiSpoiler),
-    };
-    const note = `Electoral Reform Updated: ${stateId} ${scope} set to ${val}.`;
-    const updated = {
-      ...game,
-      stateElectoralSystems: curMap,
-      electoralReformHistory: [
-        ...(game?.electoralReformHistory || []),
-        { stateId, scope, newSystem: val, year: game?.year || 2028, turn: (game?.chairTurn || 0) + 1, timestamp: Date.now() },
-      ],
-      lastNote: note,
-      yearLog: [...(game?.yearLog || []), { year: game?.year || 2028, turn: (game?.chairTurn || 0) + 1, action: note }].slice(-80),
-    };
-    return { ...updated, forecasters: buildForecasters(updated) };
-  }
   if (actionId === 'set-active-tab') {
     const tab = payload.tab || payload.tabId || 'actions';
     return { ...game, activeTab: tab };
@@ -29221,17 +29088,6 @@ function takeActionInternal(game, actionId, payload = {}) {
         : null;
     if (bMod && typeof bMod.resolveBallotCrisis === 'function') {
       return bMod.resolveBallotCrisis(game, payload);
-    }
-    return game;
-  }
-  if (actionId === 'enact-state-voting-law') {
-    const bMod = (typeof window !== 'undefined' && window.BallotAccess)
-      ? window.BallotAccess
-      : (typeof global !== 'undefined' && global.BallotAccess)
-        ? global.BallotAccess
-        : null;
-    if (bMod && typeof bMod.enactStateVotingLaw === 'function') {
-      return bMod.enactStateVotingLaw(game, payload);
     }
     return game;
   }
@@ -29295,15 +29151,6 @@ function takeActionInternal(game, actionId, payload = {}) {
     const p = payload?.payload ? payload.payload : payload;
     return resolveDebateStageEvent(game, Number(p.choiceIndex ?? p.choice ?? 0));
   }
-  if (actionId === 'dismiss-electoral-reform-event') {
-    const evt = game.pendingElectoralReformEvent;
-    return {
-      ...game,
-      pendingElectoralReformEvent: null,
-      electoralReformHistory: evt ? [...(game.electoralReformHistory || []), evt] : (game.electoralReformHistory || []),
-      lastNote: evt ? `Acknowledged state electoral reforms (${evt.stateNames?.join(', ') || evt.states?.join(', ')}).` : game.lastNote,
-    };
-  }
   if (actionId === 'knock-off-plurality-demand') {
     return knockOffPluralityDemand(game, payload);
   }
@@ -29318,81 +29165,6 @@ function takeActionInternal(game, actionId, payload = {}) {
   }
   if (actionId === 'decline-reverse-fusion-offer') {
     return declineReverseFusionOffer(game, payload);
-  }
-  if (actionId === 'apply-chamber-reform-choice') {
-    const p = payload?.payload ? payload.payload : (payload || {});
-    const pending = game?.pendingChamberReformChoice;
-    const stateId = p.stateId || pending?.stateId;
-    const reformSystem = String(p.reformSystem || 'keep').toLowerCase();
-    if (!stateId) return { ...game, pendingChamberReformChoice: null };
-    const curSys = getStateElectoralSystem(game, stateId, 'stateLeg');
-    const currentSystem = pending?.currentSystem || (curSys?.effectiveSystem === 'approval_voting' ? 'approval' : (curSys?.effectiveSystem || 'plurality'));
-    const stObj = STATES.find((s) => s.id === stateId);
-    const stName = stObj?.name || stateId;
-    if (reformSystem === 'keep') {
-      const note = `Kept current electoral system (${currentSystem.toUpperCase()}) in ${stName}.`;
-      return {
-        ...game,
-        pendingChamberReformChoice: null,
-        lastNote: note,
-        yearLog: [...(game.yearLog || []), { year: game.year, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
-      };
-    }
-    const validReforms = ['plurality', 'fptp', 'district_split', 'local_districts', 'rcv', 'approval', 'proportional', 'open_list_proportional', 'stv', 'mmp'];
-    if (!validReforms.includes(reformSystem)) {
-      return { ...game, lastNote: 'Invalid electoral reform selection.' };
-    }
-    const canonChamberSys = normalizeBargainingReformType(reformSystem);
-    if (canonChamberSys === currentSystem && canonChamberSys !== 'district_split') {
-      return { ...game, lastNote: `${stName} already uses that electoral system. Choose a different system or keep the current system.` };
-    }
-    const nextSystems = JSON.parse(JSON.stringify(game?.stateElectoralSystems || buildDefaultStateElectoralSystems()));
-    const prevRec = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-    if (canonChamberSys === 'district_split') {
-      nextSystems[stateId] = {
-        ...prevRec,
-        allRaces: 'plurality',
-        legislative: 'plurality',
-        presidentialEvRule: 'district_split',
-        isAntiSpoiler: false,
-      };
-    } else if (['proportional', 'open_list_proportional', 'stv', 'mmp'].includes(canonChamberSys)) {
-      nextSystems[stateId] = {
-        ...prevRec,
-        legislative: canonChamberSys,
-        isAntiSpoiler: true,
-      };
-    } else {
-      nextSystems[stateId] = {
-        ...prevRec,
-        allRaces: canonChamberSys === 'approval' ? 'approval_voting' : canonChamberSys,
-        legislative: canonChamberSys === 'approval' ? 'approval_voting' : canonChamberSys,
-        isAntiSpoiler: canonChamberSys !== 'plurality',
-      };
-    }
-    const reformLabels = {
-      plurality: 'First-Past-the-Post (FPTP)',
-      district_split: 'Local District-Based Districting (ME/NE Split + Local Districts)',
-      rcv: 'Ranked-Choice Voting (RCV)',
-      approval: 'Approval Voting',
-      proportional: 'Proportional Representation',
-      open_list_proportional: 'Open-List Proportional',
-      stv: 'Single Transferable Vote (STV)',
-      mmp: 'Mixed-Member Proportional (MMP)',
-    };
-    const label = reformLabels[canonChamberSys] || reformSystem;
-    const note = `Enacted ${label} in ${stName}.`;
-    return {
-      ...game,
-      stateElectoralSystems: nextSystems,
-      pendingChamberReformChoice: null,
-      electoralReformHistory: [
-        ...(game.electoralReformHistory || []),
-        { year: game.year || 2028, states: [stateId], stateNames: [stName], reformType: reformSystem, reformLabel: label, title: `${stName}: ${label}` },
-      ],
-      lastNote: note,
-      yearLog: [...(game.yearLog || []), { year: game.year, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
-    };
   }
   if (actionId === 'resolve-contingent-election') {
     return resolveContingentElection(game, payload);
@@ -30725,26 +30497,6 @@ function takeActionInternal(game, actionId, payload = {}) {
     };
   }
 
-  // Chunk 2.1: High-leverage mid-game treasury sink 2: RCV Ballot Initiative ($20M)
-  if (actionId === 'rcv-ballot-initiative') {
-    const stateId = payload.stateId || 'NH';
-    if ((game.treasury || 0) < 20.0) return { ...game, lastNote: 'Ranked-Choice Voting Ballot Initiative Drive requires $20.0M.' };
-
-    const nextSystems = { ...(game.stateElectoralSystems || {}) };
-    const curSys = nextSystems[stateId] || { allRaces: 'plurality', legislative: 'plurality' };
-    nextSystems[stateId] = { ...curSys, allRaces: 'rcv', isAntiSpoiler: true };
-
-    const note = `RCV REFORM ENACTED: Financed $20M citizen ballot initiative drive in ${stateId}! Ranked-Choice Voting permanently enacted; wasted-vote strategic defection eliminated in ${stateId}.`;
-    return {
-      ...game,
-      treasury: round(game.treasury - 20.0, 2),
-      stateElectoralSystems: nextSystems,
-      lastNote: note,
-      yearLog: [...(game.yearLog || []), { year: game.year, turn: (game.chairTurn || 0) + 1, action: note }].slice(-80),
-    };
-  }
-
-  // Chunk 2.1: High-leverage mid-game treasury sink 3: Fusion Cross-Endorsement Pledge ($15M)
   if (actionId === 'fusion-cross-endorsement') {
     if ((game.treasury || 0) < 15.0) return { ...game, lastNote: 'Fusion Cross-Endorsement pledge requires $15.0M.' };
 
@@ -32407,6 +32159,15 @@ function takeActionInternal(game, actionId, payload = {}) {
     // REQ-277 & v1.0.2: Free monetary cost ($0M), 2 PP per tier (0/2/4/6/8/10 PP), 250/1K/2.5K/5K/7.5K/10K yields, max 100k voters/state/cycle
     // REQ-287: Party-differentiated registration patterns shaped by driving faction growthProfile
     const drivingFactionId = payload.drivingFactionId || payload.factionId || null;
+    const registrationFactor = sid => {
+      const policy = game.government?.policy?.[sid];
+      const faction = game.factions?.find(f => f.id === drivingFactionId);
+      const group = [drivingFactionId, faction?.name, faction?.growthProfile?.archetype,
+        ...(faction?.growthProfile?.archetypeCluster || [])].join(' ');
+      const youth = /young|youth|student|campus|gen.?z/i.test(group);
+      const urban = /\burban|city/i.test(group);
+      return 1 + (youth && policy?.autoVoterRegistration ? .03 : 0) - ((youth || urban) && policy?.photoId ? .015 : 0);
+    };
     const currentTier = getPartyInstitutionalTier(game, 'player');
     const regSpec = getRegistrationTierSpec(currentTier);
     const tierCost = Number(regSpec.cost || 0);
@@ -32497,7 +32258,7 @@ function takeActionInternal(game, actionId, payload = {}) {
         const rawShareBase = idx === sampleStates.length - 1 ? remainingGain : Math.round(rawVoterGain * (lifts[idx] / totalLift));
         remainingGain -= rawShareBase;
         const ideoMod = getStateNonVoterRecruitmentModifier(next, identityId, stCode);
-        const rawShare = rawShareBase > 0 ? Math.max(1, Math.round(rawShareBase * ideoMod.finalMultiplier)) : 0;
+        const rawShare = rawShareBase > 0 ? Math.max(1, Math.round(rawShareBase * ideoMod.finalMultiplier * registrationFactor(stCode))) : 0;
         const prevUsed = Math.max(0, Math.round(Number(nextOutreachByState[stCode] || 0)));
         const stateCapRemaining = Math.max(0, getMaxStateOutreachVotersPerCycle(next, stCode) - prevUsed);
         const stateShare = Math.min(rawShare, stateCapRemaining);
@@ -32529,7 +32290,7 @@ function takeActionInternal(game, actionId, payload = {}) {
         : 1.0;
 
       const ideoModSingle = getStateNonVoterRecruitmentModifier(next, identityId, stId);
-      const scaledSingleGain = rawVoterGain > 0 ? Math.max(1, Math.round(rawVoterGain * ideoModSingle.finalMultiplier)) : 0;
+      const scaledSingleGain = rawVoterGain > 0 ? Math.max(1, Math.round(rawVoterGain * ideoModSingle.finalMultiplier * registrationFactor(stId))) : 0;
       const prevUsed = Math.max(0, Math.round(Number(nextOutreachByState[stId] || 0)));
       const stCap = getMaxStateOutreachVotersPerCycle(next, stId);
       const stateCapRemaining = Math.max(0, stCap - prevUsed);
@@ -33756,8 +33517,8 @@ function normalizeGame(parsed) {
   ready.pendingContingentElection = parsed.pendingContingentElection || null;
   ready.contingentElectionHistory = Array.isArray(parsed.contingentElectionHistory) ? parsed.contingentElectionHistory : [];
   ready.coalitionCabinetPosts = parsed.coalitionCabinetPosts || {};
-  ready.pendingElectoralReformEvent = parsed.pendingElectoralReformEvent || null;
-  ready.pendingChamberReformChoice = parsed.pendingChamberReformChoice || null;
+  delete ready.pendingChamberReformChoice;
+  delete ready.pendingElectoralReformEvent;
   ready.electoralReformHistory = Array.isArray(parsed.electoralReformHistory) ? parsed.electoralReformHistory : [];
   ready.pendingDebateStageEvent = parsed.pendingDebateStageEvent || null;
   ready.debateStageEventFired = Boolean(parsed.debateStageEventFired);
@@ -34129,7 +33890,11 @@ function normalizeGame(parsed) {
   ready.federalBillDiscount = Boolean(parsed.federalBillDiscount || parsed.omnibusLegislationUnlocked);
   delete ready.omnibusLegislationUnlocked;
   migrateFederalLaws(ready, parsed.federalReforms);
+  if (!parsed.government?.statuteBook) ready.stateStatutesMigrated = false;
+  migrateStateLaws(ready);
   effects?.refreshPolicy(ready);
+  if (ready.priorities?.startingReformStateCount != null && !ready.priorities.startingReformStates)
+    ready.priorities.startingReformStates = reformStates(ready);
   if (ready.phase === 'off-cycle-interlude' && typeof ready.lastNote === 'string') {
     ready.lastNote = ready.lastNote.replace(/off-cycle interlude/gi, 'Governing Phase');
   }
@@ -34572,6 +34337,7 @@ function executeRegistrationDrive(game, options = {}) {
 
 const lawsCatalog = _tryLoadCoreModule("LawsCatalog", "lawsCatalog.js") || [];
 const effects = _tryLoadCoreModule("GovernmentEffects", "government-effects.js")?.create({
+  syncStateLaws, bumpFactionStanding,
   mandateFactor, lawsCatalog, getConditionMeters, canAffordFederalDebtChange, normalizeGovernment, getPlayerPartyId, hash,
   getPartyIdeology3Axis, getStateIdeologicalCenter, addPoliticalPower, computeUnifiedPartyApproval,
   normalizeStateNonVotingRecord, syncNonVotingPopulationsMap, evaluateConstitutionalAmendmentsCycle, syncFederalLaws,
@@ -34579,12 +34345,14 @@ const effects = _tryLoadCoreModule("GovernmentEffects", "government-effects.js")
 });
 const legislature = _tryLoadCoreModule("LegislativeEngine", "legislative-engine.js")?.create({
   lawsCatalog, computePartyLegitimacy, getActivePartyIdsForIdeology, getPlayerPartyId,
+  maps: () => window.RedistrictingBallotSystem,
   getPoliticalPower, setPoliticalPower, normalizeGovernment, getTrifectaReformsCore,
   effects, canAffordFederalDebtChange, computeUnifiedPartyApproval, getConditionMeters,
   getPartyLeadingFactionObj, isMajorPartyId, isMajorParty, partyList, rankedChoice, hash, legislativeDistricts,
 });
 window.PartyChairEngine = {
   ...legislature,
+  reformStates, enactBallotResult, queueVotingBill,
   advanceGovernmentCycle,
   getGovernmentModifiers: effects?.getGovernmentModifiers,
   getNationalIdeologicalCenter: effects?.getNationalIdeologicalCenter,
@@ -34616,7 +34384,6 @@ window.PartyChairEngine = {
   consensusRating,
   BARGAINING_VOTING_SYSTEM_OPTIONS,
   normalizeBargainingReformType,
-  applyBargainedElectoralReform,
   rateMarginForCooked,
   rateMarginForSallow,
   rateMarginForInside,
@@ -34876,8 +34643,6 @@ window.PartyChairEngine = {
   getTrifectaReformsCore,
   getNpvicTotalEV,
   isNpvicActive,
-  joinNpvic,
-  leaveNpvic,
   hasViabilityBreakthrough,
   hasRegionalSpillover,
   getNearestMajorParty,
@@ -34898,7 +34663,6 @@ window.PartyChairEngine = {
   resolveApprovalVoting,
   allocateProportionalSeats,
   evaluateViabilityBreakthroughs,
-  rollInterCycleElectoralReform,
   detectHungChambers,
   resolveKingmakerNegotiation,
   offerFusionEndorsement,
@@ -34942,21 +34706,13 @@ window.PartyChairEngine = {
     const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
     return mod?.getEligibleTrifectaStates(game, partyId) || [];
   },
-  canEnactStateVotingLaw: (game, stateId, billId, partyId) => {
-    const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
-    return mod?.canEnactStateVotingLaw(game, stateId, billId, partyId);
-  },
-  enactStateVotingLaw: (game, payload) => {
-    const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
-    return mod?.enactStateVotingLaw(game, payload) || game;
-  },
   canCourtPoliticians: (game, partyId, targetMember = null) => {
     const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
     return mod?.canCourtPoliticians(game, partyId, targetMember) ?? true;
   },
-  getStatutoryBallotRule: (stateId) => {
+  getStatutoryBallotRule: (stateId, game) => {
     const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
-    return mod?.getStatutoryBallotRule(stateId);
+    return mod?.getStatutoryBallotRule(stateId, game);
   },
   buildStartingStatutoryBallotTable: (game) => {
     const mod = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
@@ -35123,8 +34879,6 @@ window.PartyChairEngine = {
   reallocateHouseSeats,
   getNpvicTotalEV,
   isNpvicActive,
-  joinNpvic,
-  leaveNpvic,
   // [OFF-CYCLE] Exports
   getOffCycleSystem,
   MAX_STATE_CHAPTERS,

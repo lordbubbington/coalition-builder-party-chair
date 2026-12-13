@@ -373,7 +373,7 @@ function activeEraFeedbackBannerMarkup() {
 let fusionPledgeSelection = 'pledge-electoral-reform';
 const ACTION_STATE_SELECT_IDS = new Set([
   'chapter-state', 'reg-state', 'bill-state', 'tour-state', 'fundraise-state',
-  'petition-state', 'petition-buffer', 'voting-law-state', 'ballot-init-state', 'ballot-init-archetype',
+  'petition-state', 'petition-buffer', 'ballot-init-state', 'ballot-init-archetype',
   'oppo-select', 'self-vet-select', 'volunteer-state-select', 'joint-state-select', 'ballot-state-select',
   'v0180-microtarget-state', 'v0180-microtarget-faction', 'v0180-barnstorm-state', 'v0180-persuasion-state',
   'v0180-wedge-state', 'v0180-oppo-state', 'v0180-summit-faction-a', 'v0180-summit-faction-b',
@@ -3344,7 +3344,7 @@ function step3PrimariesMarkup() {
   const happiness = Math.round(game.sittingMemberHappiness ?? 70);
   const endorsedCount = Object.keys(game.primaryEndorsements || {}).length;
 
-  const threshold = ['NC', 'GA', 'OH', 'PA', 'TX', 'MI', 'WI', 'NV', 'AZ', 'FL'].includes(stateId) ? '5%' : '2%';
+  const threshold = (window.BallotAccess?.getStatutoryBallotRule(stateId, game)?.retentionThresholdPct ?? 2) + '%';
   const presMarginVal = window.PartyChairEngine?.presidentialStateMargin ? window.PartyChairEngine.presidentialStateMargin(game, stateId) : 0;
   const isSpoiler = Math.abs(presMarginVal) <= 3.5;
   const isDoubleDigit = field.some((c) => (c.poll || 0) >= 10);
@@ -5660,13 +5660,13 @@ function renderElectoralSystemsMap(targetGame) {
               <div class="npvic-meter-fill" style="width:${Math.min(100, (npvicEv / Math.max(1, evThreshold)) * 100)}%;height:100%;background:${isCompactActive ? 'linear-gradient(90deg,#10b981,#059669)' : 'linear-gradient(90deg,#3b82f6,#6366f1)'}"></div>
             </div>
           </div>
-          <div class="eyebrow" style="margin-top:10px">Signatory States (${compactStates.size}) — Click to Toggle</div>
+          <div class="eyebrow" style="margin-top:10px">Signatory States (${compactStates.size}) — Open state Legislation</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
             ${(STATES || []).map((s) => {
               const joined = compactStates.has(s.id);
               const sEv = g?.federalReforms?.electoralVotesByState?.[s.id] ?? s.ev ?? 3;
               return `
-                <button type="button" class="npvic-state-chip ${joined ? 'joined' : 'available'}" data-action="toggle-npvic" data-state-id="${s.id}" style="padding:4px 8px;border-radius:4px;font-size:11.5px;cursor:pointer;border:1px solid ${joined ? '#10b981' : '#334155'};background:${joined ? 'rgba(16,185,129,0.18)' : '#0f172a'};color:${joined ? '#6ee7b7' : 'var(--text-muted)'}">
+                <button type="button" class="npvic-state-chip ${joined ? 'joined' : 'available'}" data-main-tab="governing" data-state-laws="${s.id}" ${g.government.statuteBook.states[s.id] ? "" : "disabled"} style="padding:4px 8px;border-radius:4px;font-size:11.5px;cursor:pointer;border:1px solid ${joined ? '#10b981' : '#334155'};background:${joined ? 'rgba(16,185,129,0.18)' : '#0f172a'};color:${joined ? '#6ee7b7' : 'var(--text-muted)'}">
                   ${s.id} (${sEv} EV) ${joined ? '✓' : '+'}
                 </button>
               `;
@@ -5727,7 +5727,7 @@ function renderElectoralSystemsMap(targetGame) {
                 <th>EVs / Seats</th>
                 <th>Legislative / General System</th>
                 <th>Strategic Defection</th>
-                <th>Quick Reform</th>
+                <th>Legislature · Single winner · Electors</th>
               </tr>
             </thead>
             <tbody>
@@ -5750,14 +5750,8 @@ function renderElectoralSystemsMap(targetGame) {
                         : '<span style="color:var(--text-muted)">Active (Duverger Pen.)</span>'}
                     </td>
                     <td>
-                      <select class="state-reform-select" data-state-id="${s.id}" style="padding:3px 6px;background:#0f172a;color:var(--text);border:1px solid #334155;border-radius:4px;font-size:11.5px">
-                        <option value="fptp" ${sys.effectiveSystem === 'plurality' || sys.effectiveSystem === 'fptp' ? 'selected' : ''}>Plurality (FPTP)</option>
-                        <option value="rcv" ${sys.effectiveSystem === 'rcv' ? 'selected' : ''}>Ranked-Choice Voting</option>
-                        <option value="approval_voting" ${sys.effectiveSystem === 'approval' || sys.effectiveSystem === 'approval_voting' ? 'selected' : ''}>Approval Voting</option>
-                        ${seats >= 2 ? `<option value="open_list_proportional" ${sys.effectiveSystem === 'open_list_proportional' ? 'selected' : ''}>Open-List PR (4.0% Thresh)</option>` : ''}
-                        ${seats >= 2 ? `<option value="stv" ${sys.effectiveSystem === 'stv' ? 'selected' : ''}>STV (Multi-Member)</option>` : ''}
-                        ${seats >= 2 ? `<option value="mmp" ${sys.effectiveSystem === 'mmp' ? 'selected' : ''}>State MMP</option>` : ''}
-                      </select>
+                      ${safe([sys.legislative, sys.allRaces, sys.presidentialEvRule].join(' · ').replaceAll('_', ' '))}
+                      ${g.government.statuteBook.states[s.id] ? `<button type="button" class="button" data-main-tab="governing" data-state-laws="${s.id}">Legislation</button>` : ''}
                     </td>
                   </tr>
                 `;
@@ -8517,7 +8511,7 @@ function mapTabMarkup() {
     ['state-legislatures', 'State Legislatures'],
     ['lean-gradient', 'Partisan Lean Gradient'],
     ['trifectas', 'Trifectas & Mixed Control'],
-    ['electoral-systems', 'Electoral Systems & NPVIC Sandbox'],
+    ['electoral-systems', 'Electoral Systems & NPVIC'],
   ];
 
   if (currentMapMode === 'electoral-systems') {
@@ -9710,13 +9704,6 @@ function step1LeadershipAndBylawsMarkup() {
         const chapterMaxed = selChapCount >= maxChapters;
         const chapDisabledAttr = (step1Disabled || game.treasury < chCost || chapterMaxed) ? 'disabled' : '';
         const chapTitleAttr = chapterMaxed ? `title="Max Chapters Reached (${selChapCount}/${maxChapters})"` : '';
-        const bMod = window.BallotAccess;
-        const trifectaStates = bMod ? bMod.getEligibleTrifectaStates(game, identity) : [];
-        const votingBills = window.PartyChairData?.STATE_VOTING_LAW_BILLS || [
-          { id: 'strict-photo-id', name: 'Strict Photo Voter ID & Signature Match Mandate' },
-          { id: 'universal-vote-by-mail', name: 'Universal Vote-by-Mail & Automatic Registration' },
-          { id: 'early-voting-expansion', name: 'Early Voting Window & Drop-Box Expansion' },
-        ];
         return `
       <section class="panel action-panel">
         <div class="action-grid">
@@ -9749,36 +9736,11 @@ function step1LeadershipAndBylawsMarkup() {
           <!-- 2. Sponsor Ballot Initiative -->
           ${window.RedistrictingBallotSystem?.renderBallotInitiativeActionCard ? window.RedistrictingBallotSystem.renderBallotInitiativeActionCard(game, { disabled: game.phase === 'complete', selectedState: getSelectedActionState('ballot-init-state', mapState) }) : ''}
 
-          <!-- 3. Enact State Trifecta Voting Reform -->
-          ${(() => {
-            const triReformPpCost = window.PartyChairEngine?.RECRUITMENT_PP_COSTS?.enactVotingTrifectaReform ?? 10;
-            const canAffordTriReformPp = window.PartyChairEngine?.canAffordPoliticalPower
-              ? window.PartyChairEngine.canAffordPoliticalPower(game, triReformPpCost)
-              : (Number(game.politicalPower ?? 50) >= triReformPpCost);
-            return `
-          <div class="action-card v07-trifecta-card">
-            <div class="action-head"><i>🏛</i><b>Enact State Trifecta Voting Reform</b><span>${triReformPpCost} PP · $0M</span></div>
-            <p>Leverage unified state control (Governor + House + Senate) or a 2/3 supermajority in both chambers (or Nebraska's unicameral legislature) to enact structural voting and election administration laws.</p>
-            ${trifectaStates.length ? `
-            <div class="inline-controls" style="flex-direction:column;align-items:stretch;gap:6px">
-              <div style="display:flex;gap:6px">
-                <select id="voting-law-state" style="flex:1">
-                  ${trifectaStates.map((s) => {
-                    const isTri = bMod?.hasPartyStateTrifecta ? bMod.hasPartyStateTrifecta(game, s.id, identity) : true;
-                    return `<option value="${s.id}" ${s.id === getSelectedActionState('voting-law-state', trifectaStates[0]?.id) ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${isTri ? 'Trifecta' : '2/3 Supermajority'})</option>`;
-                  }).join('')}
-                </select>
-                <select id="voting-law-bill" style="flex:1.5">
-                  ${votingBills.map((b) => `<option value="${b.id}">${safe(b.name || b.shortName)}</option>`).join('')}
-                </select>
-              </div>
-              <button type="button" class="button button-small" style="border-color:#c084fc;color:#e9d5ff" data-action="enact-state-voting-law" ${step1Disabled || !canAffordTriReformPp ? 'disabled' : ''}>Enact Voting Reform (${triReformPpCost} PP)</button>
-            </div>
-            ` : `
-            <small class="v07-warn-note">Requires a unified state trifecta (Governor + both chambers) or a 2/3 majority in both legislative chambers (or Nebraska's unicameral legislature).</small>
-            `}
-          </div>`;
-          })()}
+          <div class="action-card">
+            <div class="action-head"><b>State voting laws · ${safe(mapState)}</b></div>
+            <p>${safe((game.stateVotingLaws?.[mapState] || []).map(id => window.PartyChairEngine.lawsCatalog.find(l => l.id === id)?.name).join(' · ') || 'Default election rules')}</p>
+            ${game.government.statuteBook.states[mapState] ? `<button type="button" class="button" data-main-tab="governing" data-state-laws="${safe(mapState)}">Propose in Legislation</button>` : ''}
+          </div>
 
           <!-- 4. Open a State Chapter (50 States) -->
           <div class="action-card">
@@ -10707,70 +10669,6 @@ function diaryMarkup() {
    ========================================================================== */
 
 // Temporary playtest prototype pending TBD-02 State Ballot Initiative / Legislative Reform mechanics
-function chamberReformChoiceModalMarkup() {
-  const ch = game?.pendingChamberReformChoice;
-  if (!ch) return '';
-  const cur = String(ch.currentSystem || 'plurality').toLowerCase();
-  const chOptions = [
-    { id: 'plurality', label: 'First-Past-the-Post (FPTP)' },
-    { id: 'district_split', label: 'Local District-Based Districting (ME/NE Split + Local Districts)' },
-    { id: 'rcv', label: 'Ranked-Choice Voting (RCV)' },
-    { id: 'approval', label: 'Approval Voting' },
-    { id: 'mmp', label: 'Mixed-Member Proportional (MMP)' },
-    { id: 'stv', label: 'Single Transferable Vote (STV)' },
-    { id: 'open_list_proportional', label: 'Open-List Proportional' },
-    { id: 'proportional', label: 'Proportional Representation' },
-  ];
-  const options = chOptions;
-  const curLabel = options.find((o) => o.id === cur)?.label || cur.toUpperCase();
-  return `
-    <div class="v08-modal-overlay" id="chamber-reform-choice-modal-overlay">
-      <div class="v159-modal-dialog v159-modal-compact" role="dialog" aria-modal="true" aria-labelledby="chamber-reform-title">
-        <div class="eyebrow" style="color:var(--gold)">Priority Reward · Win First State Legislative Chamber</div>
-        <h2 id="chamber-reform-title">Electoral System Reform · ${safe(ch.stateName || ch.stateId)}</h2>
-        <p style="font-size:13px;color:var(--muted);margin:6px 0 12px">
-          Current system in <b>${safe(ch.stateName || ch.stateId)}</b>: <b>${safe(curLabel)}</b>. Select a new electoral system or keep the current system.
-        </p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:8px;margin-bottom:14px">
-          ${options.map((opt) => {
-            const isCurrent = opt.id === cur;
-            return `<button type="button" class="button ${isCurrent ? '' : 'button-gold'}" data-chamber-reform-choice="${safe(opt.id)}" data-chamber-reform-state="${safe(ch.stateId)}" ${isCurrent ? 'disabled' : ''}>
-              ${safe(opt.label)}${isCurrent ? ' (Current)' : ''}
-            </button>`;
-          }).join('')}
-        </div>
-        <div class="v159-modal-footer">
-          <button type="button" class="button" data-chamber-reform-choice="keep" data-chamber-reform-state="${safe(ch.stateId)}">Keep Current System (${safe(curLabel)})</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function electoralReformModalMarkup() {
-  const evt = game?.pendingElectoralReformEvent;
-  if (!evt) return '';
-  const stateList = (evt.stateNames && evt.stateNames.length) ? evt.stateNames : (evt.states || []);
-  return `
-    <div class="v08-modal-overlay" id="electoral-reform-modal-overlay">
-      <div class="v159-modal-dialog v159-modal-compact" role="dialog" aria-modal="true" aria-labelledby="reform-modal-title">
-        <div class="eyebrow" style="color:#7ee3d4">Inter-Cycle Electoral Reform Dispatch · ${evt.year || game.year}</div>
-        <h2 id="reform-modal-title">${safe(evt.title || 'State Electoral Reform Enacted')}</h2>
-        <p style="font-size:13.5px;line-height:1.55;color:var(--text);margin:8px 0 12px">
-          ${safe(evt.summary || 'Voters enacted new electoral rules ahead of the upcoming cycle.')}
-        </p>
-        <div class="v159-modal-summary-strip">
-          <span class="v159-sys-badge ${evt.reformType === 'approval' ? 'sys-approval' : evt.reformType === 'proportional' ? 'sys-prop' : 'sys-rcv'}">${safe(evt.reformLabel || 'Electoral Reform')}</span>
-          ${stateList.map((st) => `<span class="v159-tally-chip">${safe(st)}</span>`).join('')}
-        </div>
-        <div class="v159-modal-footer">
-          <button type="button" class="button button-gold" id="btn-dismiss-electoral-reform">Continue</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
 function kingmakerModalMarkup() {
   const list = game?.pendingKingmakerNegotiations;
   if (!Array.isArray(list) || !list.length) return '';
@@ -10934,7 +10832,7 @@ function kingmakerModalMarkup() {
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'electoral_reform' ? 'selected' : ''}" data-kingmaker-concession="electoral_reform">
               <b>Electoral Reform & Ballot Access</b>
-              <small>Enact voting system rules (FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional) and automatic ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
+              <small>Seek sponsorship for voting legislation (FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional) and automatic ballot access in ${isFederal ? '2 target states' : safe(neg.stateName || 'this state')}.</small>
             </button>
             <button type="button" class="v159-option-card ${activeConcession === 'stronghold_funding' ? 'selected' : ''}" data-kingmaker-concession="stronghold_funding">
               <b>Stronghold State Funding</b>
@@ -11060,7 +10958,7 @@ function contingentElectionModalMarkup() {
           </button>
           <button type="button" class="v159-option-card ${contingentConcession === 'electoral_reform' ? 'selected' : ''}" data-contingent-concession="electoral_reform">
             <b>Multi-State Electoral Reform</b>
-            <small>Enact FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional voting reforms across 4 battleground states.</small>
+            <small>Request legislation for FPTP, Local District-Based, RCV, Approval, STV, MMP, or Proportional voting reforms across 4 battleground states.</small>
           </button>
         </div>
 
@@ -11635,8 +11533,6 @@ function activeV159DecisionModalMarkup() {
   if (game?.identityCrisis?.triggered && !game.identityCrisis.resolved) return identityCrisisModalMarkup();
   if (game?.pendingAscensionGauntletModal) return ascensionGauntletModalMarkup();
   if (game?.pendingDebateStageEvent) return debateStageModalMarkup();
-  if (game?.pendingChamberReformChoice) return chamberReformChoiceModalMarkup();
-  if (game?.pendingElectoralReformEvent) return electoralReformModalMarkup();
   return '';
 }
 
@@ -13739,6 +13635,7 @@ function bind() {
   // Top-level Fullscreen Tab Bar (REQ-01)
   document.querySelectorAll('[data-main-tab]').forEach((button) => button.addEventListener('click', () => {
     if (button.hasAttribute('data-federal-laws')) window.GovernmentUI.resetJurisdiction();
+    if (button.dataset.stateLaws) window.GovernmentUI.openState(button.dataset.stateLaws);
     dispatchAction('set-active-tab', { tab: button.dataset.mainTab });
     render();
   }));
@@ -14099,10 +13996,6 @@ function bind() {
     if (action === 'launch-petition-drive') {
       payload.stateId = button.dataset.stateId || document.querySelector('#petition-state')?.value || null;
       payload.bufferTier = document.querySelector('#petition-buffer')?.value || 'prudent';
-    }
-    if (action === 'enact-state-voting-law') {
-      payload.stateId = document.querySelector('#voting-law-state')?.value;
-      payload.billId = document.querySelector('#voting-law-bill')?.value;
     }
     if (action === 'resolve-ballot-crisis') {
       payload.option = button.dataset.crisisOption || 'law_firm';
@@ -15141,19 +15034,6 @@ function bind() {
     render();
   });
 
-  document.querySelectorAll('[data-chamber-reform-choice]').forEach((btn) => btn.addEventListener('click', () => {
-    dispatchAction('apply-chamber-reform-choice', {
-      stateId: btn.dataset.chamberReformState,
-      reformSystem: btn.dataset.chamberReformChoice,
-    });
-    render();
-  }));
-
-  // Version 0.15.9: Inter-Cycle Electoral Reform Popup Dismiss
-  document.querySelector('#btn-dismiss-electoral-reform')?.addEventListener('click', () => {
-    dispatchAction('dismiss-electoral-reform-event', {});
-    render();
-  });
 
   // Version 0.15.9: Kingmaker Caucus Confidence-and-Supply Modal Handlers
   document.querySelectorAll('[data-kingmaker-partner]').forEach((btn) => btn.addEventListener('click', () => {
@@ -15664,29 +15544,6 @@ if (typeof document !== 'undefined' && !window.__v0180WarRoomBound) {
     if (e.target?.classList?.contains('war-room-strat-select')) {
       // [v0.18.4 MAPS-BALLOT]
       dispatchAction('select-redistricting-strategy', { stateId: e.target.dataset.state, strategy: e.target.value });
-    } else if (e.target?.classList?.contains('state-reform-select')) {
-      const stateId = e.target.dataset.stateId;
-      const newSystem = e.target.value;
-      if (['stv', 'mmp', 'state_mmp'].includes(newSystem)) {
-        dispatchAction('set-state-voting-reform', { stateId, scope: 'legislative', value: newSystem });
-        if (typeof saveGame === 'function') saveGame(game);
-        if (typeof render === 'function') render();
-      } else {
-        const ba = (typeof window !== 'undefined' && window.BallotAccess) || (typeof global !== 'undefined' && global.BallotAccess);
-        if (ba?.processStateElectoralReform) {
-          game = ba.processStateElectoralReform(game, stateId, newSystem);
-          if (typeof saveGame === 'function') saveGame(game);
-          if (typeof render === 'function') render();
-        }
-      }
-    } else if (e.target?.matches?.('[data-action="set-state-voting-reform"]')) {
-      const stateId = e.target.getAttribute('data-state-id');
-      const scope = e.target.getAttribute('data-reform-scope') || 'legislative';
-      if (stateId && game) {
-        votingReformsUiState.selectedStateId = stateId;
-        dispatchAction('set-state-voting-reform', { stateId, scope, value: e.target.value });
-        render();
-      }
     }
   });
   document.addEventListener('click', (e) => {
@@ -15708,27 +15565,12 @@ if (typeof document !== 'undefined' && !window.__v0180WarRoomBound) {
       render();
       return;
     }
-    // Developer 4: Dark-Money PAC Partnerships & NPVIC State Toggle
+    // Developer 4: Dark-Money PAC Partnerships
     const darkBlocBtn = e.target?.closest?.('[data-action="partner-dark-bloc"]');
     if (darkBlocBtn && game) {
       const blocId = darkBlocBtn.getAttribute('data-bloc-id');
       if (blocId && window.PartyChairEngine?.partnerWithDarkMoneyBloc) {
         game = window.PartyChairEngine.partnerWithDarkMoneyBloc(game, blocId);
-        if (typeof saveGame === 'function') saveGame(game);
-        if (typeof render === 'function') render();
-      }
-      return;
-    }
-    const npvicToggleBtn = e.target?.closest?.('[data-action="toggle-npvic"]');
-    if (npvicToggleBtn && game) {
-      const stateId = npvicToggleBtn.getAttribute('data-state-id');
-      if (stateId && window.PartyChairEngine) {
-        const compact = new Set(game.npvicStates || []);
-        if (compact.has(stateId)) {
-          game = window.PartyChairEngine.leaveNpvic(game, stateId);
-        } else {
-          game = window.PartyChairEngine.joinNpvic(game, stateId);
-        }
         if (typeof saveGame === 'function') saveGame(game);
         if (typeof render === 'function') render();
       }

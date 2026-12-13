@@ -40,7 +40,7 @@
     if (s === 'open_list_proportional' || s === 'open_list_pr') return 'open_list_proportional';
     if (s === 'proportional' || s === 'pr' || s === 'proportional_representation') return 'proportional';
     if (s === 'stv' || s === 'single_transferable_vote') return 'stv';
-    if (s === 'mmp' || s === 'mixed_member_proportional') return 'mmp';
+    if (s === 'mmp' || s === 'state_mmp' || s === 'mixed_member_proportional') return 'mmp';
     return fallback;
   }
 
