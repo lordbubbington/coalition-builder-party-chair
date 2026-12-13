@@ -22,7 +22,7 @@ const phase = context.OffCycleInterludeSystem;
 assert.equal(engine.lawsCatalog, context.LawsCatalog);
 const game = engine.createGame({ baseTemplateId: 'people' });
 
-assert.equal(engine.lawsCatalog.length, 57);
+assert.equal(engine.lawsCatalog.length, 67);
 assert.equal(new Set(engine.lawsCatalog.map(l => l.id)).size, engine.lawsCatalog.length);
 assert.ok(engine.lawsCatalog.find(l => l.id === 'ranked_ballots').isVotingLaw);
 const { getGovernmentModifiers: modifiers, getConditionMeters: meters, getStateIdeologicalCenter: center,

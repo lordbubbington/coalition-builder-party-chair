@@ -1376,6 +1376,7 @@ function normalizeGovernment(game, saved = game.government, elapsedCycles = 0) {
   const states = getActiveStateCodes(game);
   return {
     filibuster: saved?.filibuster !== false,
+    proposalHistory: Array.isArray(saved?.proposalHistory) ? [...saved.proposalHistory] : [],
     proposals: (Array.isArray(saved?.proposals) ? saved.proposals : []).filter(p => p && lawsCatalog.some(l =>
       l.id === p.id && l.tiers[p.tier] && (p.stateId ? states.includes(p.stateId) && l.scope !== 'federal' : l.scope === 'federal'))),
     opinion: { ...saved?.opinion },
@@ -1821,9 +1822,33 @@ const PR_TERRITORY_INITIAL_SPEC = {
   },
 };
 
+function repealAdmission(game, sid) {
+  const key = sid.toLowerCase();
+  game[key + 'Statehood'] = false;
+  game[key + 'StatehoodYear'] = null;
+  delete game.federalReforms[key + 'Statehood'];
+  if (game.statehood) delete game.statehood[key];
+  game.sittingMembers = game.sittingMembers.filter(m => m.stateId !== sid);
+  for (const field of ['governorships', 'stateLegislatures', 'stateHouseSeatCounts', 'stateSenateSeatCounts']) {
+    delete game[field]?.[sid];
+  }
+  if (sid === 'DC') {
+    game.dcSpecialElectoralVotesRemoved = false;
+  } else {
+    game.voterModel.states = game.voterModel.states.filter(s => (s.stateId || s.id) !== sid);
+    delete game.nonVotingPopulations?.states?.PR;
+    for (const f of game.factions) {
+      if (Object.hasOwn(PR_TERRITORY_INITIAL_SPEC.factions, f.id)) {
+        Object.assign(f, { locked: true, hidden: true, inactive: true });
+      }
+    }
+  }
+  game.government = normalizeGovernment(game);
+}
+
 // Federal structural rules are derived from the effective book. State voting
 // systems and commission choices remain intact underneath federal mandates.
-function syncFederalLaws(game, enacted, tier, year = game.year) {
+function syncFederalLaws(game, enacted, tier, year = game.year, removedId) {
   const core = getTrifectaReformsCore();
   if (!core || !legislature) return;
   const fed = core.ensureFederalReforms(game);
@@ -1856,9 +1881,10 @@ function syncFederalLaws(game, enacted, tier, year = game.year) {
   }
 
   const admission = enacted?.tiers[tier]?.effects?.immediate?.structuralRules?.admission;
+  const removed = removedId === 'pr_statehood' ? 'PR' : removedId === 'dc_statehood' ? 'DC' : null;
   const resize = before.houseApportionmentMode !== fed.houseApportionmentMode;
   const senateChanged = before.senateExpanded136 !== fed.senateExpanded136;
-  if (admission || resize || senateChanged || before.mendedElectoralCollege !== fed.mendedElectoralCollege) {
+  if (removed || admission || resize || senateChanged || before.mendedElectoralCollege !== fed.mendedElectoralCollege) {
     let seats = game.apportionedHouseSeats || before.apportionedHouseSeats || game.currentHouseMap?.seats;
     if (!seats || !Object.keys(seats).length) {
       // An admission extends the existing map until the next reapportionment.
@@ -1877,12 +1903,29 @@ function syncFederalLaws(game, enacted, tier, year = game.year) {
       seats = { ...seats, [admission]: extra };
       game.government = normalizeGovernment(game);
     }
+    if (removed) {
+      repealAdmission(game, removed);
+      const extra = removed === 'PR' ? 4 : 1;
+      if ([extra, 5].includes(game.temporaryHouseExpansion) && seats[removed] === extra) {
+        game.temporaryHouseExpansion -= extra;
+        seats = { ...seats };
+        delete seats[removed];
+      } else {
+        // Redistribute regular seats, keeping the other admission's interim
+        // delegation outside the apportionment until its first census.
+        const other = removed === 'PR' ? 'DC' : 'PR';
+        const interim = game.temporaryHouseExpansion;
+        const census = interim ? { ...game, [other.toLowerCase() + 'Statehood']: false } : game;
+        seats = core.computeHouseApportionment(fed.houseApportionmentMode, census).seatsByState;
+        if (interim) seats[other] = interim;
+      }
+    }
     if (resize) {
       game.temporaryHouseExpansion = 0;
       seats = core.computeHouseApportionment(fed.houseApportionmentMode, game).seatsByState;
     }
-    syncFederalApportionment(game, year, seats, core.resolveStatePopulations(game), resize || admission);
-    if (senateChanged || admission) syncExpandedSenate(game);
+    syncFederalApportionment(game, year, seats, core.resolveStatePopulations(game), resize || admission || removed);
+    if (senateChanged || admission || removed) syncExpandedSenate(game);
     game.forecasters = buildForecasters(game);
   }
 }
@@ -1931,7 +1974,7 @@ function syncFederalApportionment(game, year, seats, pops, redraw = true) {
     [pid, { ...org, seats: counts[pid] || 0 }]));
 }
 
-function migrateFederalLaws(game, saved) {
+function migrateFederalLaws(game, saved, hasMigratedBook) {
   const fed = game.federalReforms || {};
   const book = game.government.statuteBook.federal;
   const legacy = new Set((Array.isArray(saved?.enactedIds) ? saved.enactedIds : []).map(id => TRIFECTA_REFORM_ID_ALIASES[id] || id));
@@ -1951,20 +1994,75 @@ function migrateFederalLaws(game, saved) {
     sabato_congressional_term_limits: fed.congressionalTermLimits?.enabled,
     sabato_regional_primaries: fed.regionalPrimaries, compulsory_voting: fed.compulsoryVoting,
     public_congressional_financing: fed.publicCongressionalFinancing,
-    nationwide_mmp: game.partySystems?.coalitionSystem?.mmpActive,
+    nationwide_mmp: fed.nationwideMmp || game.partySystems?.coalitionSystem?.mmpActive,
   };
+  for (const id of Object.keys(flags)) {
+    if (saved?.[id] === true || saved?.houseExpansionRule === id) legacy.add(id);
+    delete fed[id];
+  }
   const sys = ensureConstitutionalAmendments(game);
+  const years = {};
+  // Replay only the legislative outcome, in order. A later repeal or return to
+  // 435 seats supersedes an earlier enactment, even in history-only saves.
+  for (const row of fed.history || []) {
+    const raw = typeof row === 'string' ? row : row?.reformId || row?.id;
+    if (typeof raw !== 'string') continue;
+    const key = raw.replace(/^repeal_/, '');
+    const id = TRIFECTA_REFORM_ID_ALIASES[key] || key;
+    const repeal = key !== raw || row.repeal || row.status === 'repealed';
+    if (Object.hasOwn(flags, id)) {
+      game.government.proposalHistory.push({ id, year: row.year, sponsor: row.actorPartyId,
+        status: repeal ? 'repealed' : 'passed', source: 'Federal reform' });
+    }
+    // Wave 2 and 3 saves kept the old audit trail even after a Governing repeal.
+    if (hasMigratedBook && saved?.houseApportionmentMode) continue;
+    if (id === 'standard_435' || (!repeal && ['wyoming_rule', 'cube_root_rule'].includes(id))) {
+      for (const rule of ['wyoming_rule', 'cube_root_rule']) {
+        flags[rule] = false;
+        legacy.delete(rule);
+      }
+    }
+    if (!Object.hasOwn(flags, id)) continue;
+    legacy.delete(id);
+    flags[id] = !repeal;
+    years[id] = row.year;
+  }
+  for (const [key, am] of Object.entries(sys.amendments)) {
+    const id = TRIFECTA_REFORM_ID_ALIASES[key] || key;
+    if (id !== key) {
+      sys.amendments[id] ||= { ...am, id };
+      delete sys.amendments[key];
+    }
+    if (Object.hasOwn(flags, id) && am?.status) {
+      legacy.delete(id);
+      flags[id] = am.status === 'ratified' || (am.status === 'proposed' && am.repeal);
+    }
+  }
   for (const [id, active] of Object.entries(flags)) {
     if (!active && !legacy.has(id)) continue;
     const spec = lawsCatalog.find(l => l.id === id);
-    if (!spec || book.some(e => e.id === id)) continue;
-    const passageCycle = sys.amendments[id]?.ratifiedYear || game.year;
+    if (!spec || book.some(e => e.id === id || (spec.exclusiveGroup &&
+        lawsCatalog.find(l => l.id === e.id)?.exclusiveGroup === spec.exclusiveGroup))) continue;
+    const passageCycle = sys.amendments[id]?.ratifiedYear || years[id] ||
+      (id === 'dc_statehood' && game.dcStatehoodYear) || (id === 'pr_statehood' && game.prStatehoodYear) || game.year;
     book.push({ id, tier: 'standard', passageCycle, rampProgress: 0 });
     if (spec.isConstitutionalAmendment) sys.amendments[id] ||= {
       id, status: 'ratified', ratifiedYear: passageCycle, ratifiedStates: [], legacy: true,
     };
   }
   syncFederalLaws(game);
+  // Some saves contain a ratification or admission record without the derived
+  // state flag. Restore the delegation without sending fresh milestone alerts.
+  for (const id of ['pr_statehood', 'dc_statehood']) {
+    const entry = book.find(e => e.id === id);
+    if (!entry || game[id.slice(0, 2) + 'Statehood']) continue;
+    const alerts = game.pendingMilestonePopups;
+    const note = game.lastNote;
+    game.pendingMilestonePopups = [];
+    syncFederalLaws(game, lawsCatalog.find(l => l.id === id), entry.tier, entry.passageCycle);
+    game.pendingMilestonePopups = alerts;
+    game.lastNote = note;
+  }
 }
 
 function buildInitialPrTerritoryData() {
@@ -2223,7 +2321,7 @@ function evaluateConstitutionalAmendmentsCycle(game, year = game.year, referral 
       id: lawId, tier, repeal, proposedYear: year, status: 'proposed', ratifiedStates: [],
     };
     (game.pendingMilestonePopups ||= []).push({
-      id: lawId + '-proposed-' + year, year, title: 'Constitutional Amendment Proposed',
+      id: lawId + (repeal ? '-repeal-proposed-' : '-proposed-') + year, year, title: 'Constitutional Amendment Proposed',
       body: (repeal ? 'Repeal of ' : '') + law.name + ' passed Congress. Three-fourths of the states must ratify.',
     });
   }
@@ -2249,10 +2347,10 @@ function evaluateConstitutionalAmendmentsCycle(game, year = game.year, referral 
     const book = game.government.statuteBook;
     book.federal = book.federal.filter(e => e.id !== law.id);
     if (!am.repeal) book.federal.push({ id: law.id, tier: strength, passageCycle: year, rampProgress: 0 });
-    syncFederalLaws(game, am.repeal ? null : law, strength, year);
+    syncFederalLaws(game, am.repeal ? null : law, strength, year, am.repeal ? law.id : null);
     if (!am.repeal) effects.onPassage(game, law, strength, null);
     effects.refreshPolicy(game);
-    if (law.id !== 'dc_statehood') (game.pendingMilestonePopups ||= []).push({
+    if (am.repeal || law.id !== 'dc_statehood') (game.pendingMilestonePopups ||= []).push({
       id: law.id + '-' + am.status + '-' + year, year, title: law.name,
       body: (am.repeal ? 'Repealed' : 'Ratified') + ' by ' + votes.size + ' states.',
     });
@@ -9411,7 +9509,6 @@ function createGame(options = {}) {
     pendingContingentElection: null,
     contingentElectionHistory: [],
     coalitionCabinetPosts: {},
-    electoralReformHistory: [],
     pendingDebateStageEvent: null,
     debateStageEventFired: false,
     debateStageResolved: false,
@@ -9803,7 +9900,6 @@ function createGame(options = {}) {
   };
   game.npvicStates = ['CA', 'CO', 'CT', 'DE', 'DC', 'HI', 'IL', 'ME', 'MD', 'MA', 'MN', 'NM', 'NY', 'OR', 'RI', 'VT', 'WA'];
   game.npvicTotalEV = getNpvicTotalEV(game);
-  game.electoralReformHistory = [];
 
   // Version 0.16.2 Cluster E & F: Custom Party Initialization, 155M Zero-Variance Electorate & Universals (REQ-235 - REQ-242)
   game.stateLegStandouts = {};
@@ -11073,18 +11169,20 @@ function migrateStateLaws(game) {
     const raw = game.stateElectoralSystems?.[sid];
     const norm = getVotingReformsCore()?.normalizeStateElectoralSystemRecord(sid, raw, false) || raw || {};
     // Later voter-approved replacements take precedence within an exclusive group.
-    for (const key of [...(game.passedStateInitiatives?.[sid] || [])].reverse()) add(ballotLawId(key), true);
+    const wins = game.passedStateInitiatives?.[sid];
+    if (Array.isArray(wins)) for (const key of [...wins].reverse()) add(ballotLawId(key), true);
     if (norm.allRaces === 'rcv') add(raw?.primarySystem === 'top4' ? 'nonpartisan_top4' : 'ranked_ballots');
     if (norm.allRaces === 'approval') add('votingSystem_approval');
-    const leg = typeof raw === 'string' ? norm.allRaces : norm.legislative;
-    if (leg !== 'plurality') add('legislative_' + leg);
+    const leg = norm.legislative && norm.legislative !== 'plurality' ? norm.legislative : norm.allRaces;
+    if (['proportional', 'open_list_proportional', 'stv', 'mmp'].includes(leg)) add('legislative_' + leg);
     if (norm.presidentialEvRule && (norm.presidentialEvRule !== 'winner_take_all' || ['ME', 'NE'].includes(sid)))
       add('presidentialEvRule_' + norm.presidentialEvRule);
     if (norm.autoVoterRegistration) add('auto_voter_registration');
     if (game.npvicStates?.includes(sid)) add('npvic');
     if (game.redistrictingCommissions?.[sid] && !window.RedistrictingBallotSystem?.DEFAULT_COMMISSION_STATES.includes(sid))
       add('independent_redistricting');
-    for (const id of game.stateVotingLaws?.[sid] || []) add(id);
+    const laws = game.stateVotingLaws?.[sid];
+    if (Array.isArray(laws)) for (const law of laws) add(law?.id || law);
   }
 }
 
@@ -27682,7 +27780,9 @@ function syncPartyStateWithLegacy(game, options = {}) {
       } else if (Array.isArray(game.priorities.main)) {
         playerParty.activeQuests = [...game.priorities.main];
       }
-      if (Array.isArray(playerParty.partyFocuses) && playerParty.partyFocuses.length) {
+      if (Array.isArray(playerParty.partyFocuses) && playerParty.partyFocuses.length &&
+          (isExplicitParty || playerParty.partyFocuses.some(slot => slot?.targetId) ||
+           !game.priorities.additional?.some(slot => slot?.targetId))) {
         game.priorities.additional = [...playerParty.partyFocuses];
       } else if (Array.isArray(game.priorities.additional)) {
         playerParty.partyFocuses = [...game.priorities.additional];
@@ -33276,7 +33376,7 @@ function normalizeGame(parsed) {
   ready.temporaryHouseExpansion = Number(parsed.temporaryHouseExpansion || 0);
   ready.factionTurfStates = parsed.factionTurfStates || null;
   ready.prTerritoryData = parsed.prTerritoryData || null;
-  ready.constitutionalAmendments = parsed.constitutionalAmendments || null;
+  ready.constitutionalAmendments = parsed.constitutionalAmendments ? JSON.parse(JSON.stringify(parsed.constitutionalAmendments)) : null;
   ready.focusesLocked = Boolean(parsed.focusesLocked);
   ready.lastCycleControl = parsed.lastCycleControl || {
     house: false,
@@ -33399,10 +33499,7 @@ function normalizeGame(parsed) {
     0,
     MAX_POLITICAL_POWER
   );
-  const defaultSystems = buildDefaultStateElectoralSystems();
-  ready.stateElectoralSystems = parsed.stateElectoralSystems
-    ? { ...defaultSystems, ...parsed.stateElectoralSystems }
-    : defaultSystems;
+  ready.stateElectoralSystems = parsed.stateElectoralSystems || buildDefaultStateElectoralSystems();
   ready.viabilityBreakthroughs = parsed.viabilityBreakthroughs || {};
   ready.viabilityMigrationMilestones = (parsed.viabilityMigrationMilestones && typeof parsed.viabilityMigrationMilestones === 'object') ? parsed.viabilityMigrationMilestones : {};
   ready.pendingFactionUltimatums = Array.isArray(parsed.pendingFactionUltimatums) ? parsed.pendingFactionUltimatums : [];
@@ -33423,9 +33520,7 @@ function normalizeGame(parsed) {
   ready.pendingContingentElection = parsed.pendingContingentElection || null;
   ready.contingentElectionHistory = Array.isArray(parsed.contingentElectionHistory) ? parsed.contingentElectionHistory : [];
   ready.coalitionCabinetPosts = parsed.coalitionCabinetPosts || {};
-  delete ready.pendingChamberReformChoice;
   delete ready.pendingElectoralReformEvent;
-  ready.electoralReformHistory = Array.isArray(parsed.electoralReformHistory) ? parsed.electoralReformHistory : [];
   ready.pendingDebateStageEvent = parsed.pendingDebateStageEvent || null;
   ready.debateStageEventFired = Boolean(parsed.debateStageEventFired);
   ready.debateStageResolved = Boolean(parsed.debateStageResolved);
@@ -33521,7 +33616,6 @@ function normalizeGame(parsed) {
     ? parsed.npvicStates
     : ['CA', 'CO', 'CT', 'DE', 'DC', 'HI', 'IL', 'ME', 'MD', 'MA', 'MN', 'NM', 'NY', 'OR', 'RI', 'VT', 'WA'];
   ready.npvicTotalEV = getNpvicTotalEV(ready);
-  ready.electoralReformHistory = parsed.electoralReformHistory || [];
 
   // [v0.18.4 MEDIA-SHOCKS]
   const _msNorm = (typeof window !== 'undefined' && window.MediaShocksSystem) || (typeof global !== 'undefined' && global.MediaShocksSystem);
@@ -33630,6 +33724,7 @@ function normalizeGame(parsed) {
     const rawMain = Array.isArray(ready.priorities.main) ? ready.priorities.main.filter(Boolean) : (ready.activeOverallQuest ? [ready.activeOverallQuest] : []);
     const rawAdd = Array.isArray(ready.priorities.additional) ? ready.priorities.additional : [];
     ready.priorities = {
+      ...ready.priorities,
       main: rawMain.slice(0, 3),
       additional: rawAdd.slice(0, maxFocusSlots).concat(
         Array.from({ length: Math.max(0, maxFocusSlots - rawAdd.length) }, () => ({ type: 'issue', targetId: '' }))
@@ -33793,31 +33888,7 @@ function normalizeGame(parsed) {
   ready = initializeSeatAndControlHistory(ready);
   migrateV127Save(ready);
   ready.government = normalizeGovernment(ready, parsed.government);
-  // Import completed pre-Governing measures once, without replaying passage rewards.
-  for (const b of Array.isArray(parsed.passedBills) ? parsed.passedBills : []) {
-    const entries = ready.government.statuteBook.states[b?.stateId];
-    const id = b?.id === 'family-care' ? 'childcare' : b?.id;
-    if (entries && lawsCatalog.some(l => l.id === id && l.constituency) && !entries.some(e => e.id === id)) {
-      entries.push({ id, tier: 'standard', passageCycle: b.year ?? ready.year, rampProgress: 0,
-        playerBacked: true, supportBoost: Number.isFinite(b.boost) ? b.boost : 0 });
-    }
-  }
-  const pending = parsed.pendingBill;
-  const pendingId = pending?.id === 'family-care' ? 'childcare' : pending?.id;
-  if (pending?.stateId && lawsCatalog.some(l => l.id === pendingId && l.constituency))
-    queueLawProposal(ready, pending.stateId, pendingId, 'Previous legislative session');
-  delete ready.pendingBill;
-  delete ready.passedBills;
-  for (const [id, org] of Object.entries(ready.organizations || {})) {
-    if (!org?.passedBills) continue;
-    ready.organizations[id] = { ...org };
-    delete ready.organizations[id].passedBills;
-  }
-  ready.federalBillDiscount = Boolean(parsed.federalBillDiscount || parsed.omnibusLegislationUnlocked);
-  delete ready.omnibusLegislationUnlocked;
-  migrateFederalLaws(ready, parsed.federalReforms);
-  if (!parsed.government?.statuteBook) ready.stateStatutesMigrated = false;
-  migrateStateLaws(ready);
+  migrateGoverningSave(ready, parsed);
   effects?.refreshPolicy(ready);
   if (ready.priorities?.startingReformStateCount != null && !ready.priorities.startingReformStates)
     ready.priorities.startingReformStates = reformStates(ready);
@@ -33826,6 +33897,86 @@ function normalizeGame(parsed) {
   }
 
   return ready;
+}
+
+// Compatibility projections are outputs after this point. Never replay passage rewards on load.
+function migrateGoverningSave(ready, parsed) {
+  const imported = parsed.governingSaveMigrated && parsed.government?.statuteBook;
+  ready.governingSaveMigrated = true;
+  delete ready.electoralReformHistory;
+  delete ready.pendingChamberReformChoice;
+  delete ready.pendingBill;
+  delete ready.passedBills;
+  if (imported) {
+    ready.stateStatutesMigrated = true;
+    syncFederalLaws(ready);
+    return;
+  }
+  const history = ready.government.proposalHistory;
+  for (const event of Array.isArray(parsed.electoralReformHistory) ? parsed.electoralReformHistory : []) {
+    const system = event?.newSystem || event?.reformType;
+    if (!system) continue;
+    const value = getVotingReformsCore()?.normalizeStateElectoralSystemRecord(null, system)?.allRaces || system;
+    const id = event.scope === 'presidentialEvRule' || ['district_split', 'proportional_ev'].includes(system)
+      ? 'presidentialEvRule_' + system
+      : value === 'rcv' ? 'ranked_ballots'
+      : ['approval', 'plurality'].includes(value) && event.scope !== 'legislative'
+        ? 'votingSystem_' + value : 'legislative_' + value;
+    if (!lawsCatalog.some(l => l.id === id)) continue;
+    const states = Array.isArray(event.states) ? event.states : [event.stateId];
+    for (const stateId of states) {
+      history.push({ id, stateId, year: event.year, status: 'passed', source: 'Electoral reform' });
+    }
+  }
+  const record = (b, status, sponsor) => {
+    const id = b?.id === 'family-care' ? 'childcare' : b?.id;
+    const law = lawsCatalog.find(l => l.id === id && l.tiers.standard && !l.mapStrategy);
+    if (!law) return;
+    const stateId = law.scope === 'federal' ? undefined : b.stateId;
+    history.push({ ...b, id, stateId, status, sponsor, source: 'Previous legislative session' });
+    return law;
+  };
+  // Keep every outcome in history, but only the latest boost on the active statute.
+  const completed = Array.isArray(parsed.passedBills) ? parsed.passedBills : [];
+  const latest = new Map();
+  for (const b of completed) {
+    const spec = record(b, 'passed', getPlayerPartyId(ready));
+    if (!spec) continue;
+    const stateId = spec.scope === 'federal' ? undefined : b.stateId;
+    latest.set(stateId + ':' + spec.id, { b, spec });
+  }
+  for (const { b, spec } of latest.values()) {
+    const id = spec.id;
+    const entries = spec.scope === 'federal' ? ready.government.statuteBook.federal
+      : ready.government.statuteBook.states[b.stateId];
+    if (Array.isArray(entries) && !spec.isConstitutionalAmendment && !entries.some(e => e.id === id)) {
+      entries.push({ id, tier: 'standard', passageCycle: b.year ?? ready.year, rampProgress: 0,
+        playerBacked: true, supportBoost: Number.isFinite(b.boost) ? b.boost : 0 });
+    }
+  }
+  const pending = parsed.pendingBill;
+  const pendingLaw = record(pending, 'pending', getPlayerPartyId(ready));
+  if (pendingLaw && (pending.stateId || pendingLaw.scope === 'federal'))
+    queueLawProposal(ready, pending.stateId, pendingLaw.id, 'Previous legislative session');
+  const choice = parsed.pendingChamberReformChoice;
+  if (choice && ready.government.statuteBook.states[choice.stateId]) {
+    // The old modal offered a choice, not a mandate to enact a particular system.
+    const id = choice.currentSystem === 'rcv' ? 'votingSystem_approval' : 'ranked_ballots';
+    history.push({ ...choice, id, status: 'offered', source: 'Chamber reform' });
+    queueLawProposal(ready, choice.stateId, id, 'Chamber reform');
+  }
+  for (const [id, org] of Object.entries(ready.organizations || {})) {
+    if (!org?.passedBills) continue;
+    if (Array.isArray(org.passedBills)) for (const b of org.passedBills) record(b, 'passed', id);
+    ready.organizations[id] = { ...org };
+    delete ready.organizations[id].passedBills;
+  }
+  ready.federalBillDiscount = Boolean(parsed.federalBillDiscount || parsed.omnibusLegislationUnlocked);
+  delete ready.omnibusLegislationUnlocked;
+  const hasMigratedBook = parsed.stateStatutesMigrated && parsed.government?.statuteBook;
+  migrateFederalLaws(ready, parsed.federalReforms, hasMigratedBook);
+  if (!hasMigratedBook) ready.stateStatutesMigrated = false;
+  migrateStateLaws(ready);
 }
 
 

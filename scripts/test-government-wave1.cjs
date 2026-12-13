@@ -44,6 +44,18 @@ function parity(g, total) {
   assert.equal(g.sittingMembers.filter(m => m.office === 'house').length, total);
   assert.equal(Object.values(g.electoralVotesByState).reduce((a,b) => a+b), g.totalEv);
 }
+for (const bloc of engine.getDarkMoneyCatalog()) {
+  for (const id of bloc.redLine.bills) {
+    if (id !== 'corporate-pac-alliance') assert.ok(engine.lawsCatalog.some(l => l.id === id), id);
+  }
+}
+const finance = 'wall_street_finance_pac';
+const funded = engine.partnerWithDarkMoneyBloc({ ...game, player: { ...game.player, axes: { economic: 5 } } }, finance);
+assert.ok(funded.darkMoneyBlocs.activeBlocs.includes(finance));
+const tax = vote(funded, 'wealth-tax');
+assert.equal(tax.darkMoneyBlocs.donorRevolts.length, 1);
+assert.match(tax.darkMoneyBlocs.donorRevolts[0].breachReason, /wealth-tax/);
+assert.ok(tax.darkMoneyBlocs.blocs[finance].revolted);
 const wy = vote(game, 'wyoming_rule');
 parity(wy, 573);
 assert.throws(() => vote(wy, 'cube_root_rule'), /conflict/);
@@ -65,9 +77,34 @@ assert.ok(dc.dcStatehood);
 parity(dc, 440);
 assert.equal(dc.totalSenateSeats, 104);
 assert.equal(dc.totalEv, 544);
+const reload = input => engine.migrateSave(JSON.parse(JSON.stringify(engine.compactGameForSave(input))));
+const admitted = reload(dc);
+parity(admitted, 440);
+for (const id of ['dc_statehood', 'pr_statehood']) {
+  assert.throws(() => vote(admitted, id), /conflict/);
+  assert.equal(admitted.government.statuteBook.federal.filter(e => e.id === id).length, 1);
+}
+const noDC = vote(admitted, null, 'dc_statehood');
+parity(noDC, 439);
+assert.equal(noDC.totalEv, 544);
+assert.equal(noDC.electoralVotesByState.DC, 3);
+const territories = reload(vote(noDC, null, 'pr_statehood'));
+parity(territories, 435);
+assert.equal(territories.totalEv, 538);
+assert.equal(territories.totalSenateSeats, 100);
+assert.ok(!territories.prStatehood && !territories.dcStatehood);
+assert.ok(!territories.sittingMembers.some(m => ['PR','DC'].includes(m.stateId) && ['house','senate'].includes(m.office)));
+assert.equal(territories.constitutionalAmendments.history.filter(h => h.id === 'dc_statehood').length, 2);
 const dec = engine.runDecennialRedistricting(dc, 2030);
 parity(dec, 435);
 assert.equal(dec.totalEv, 539);
+const regular = vote(vote(dec, null, 'pr_statehood'), null, 'dc_statehood');
+parity(regular, 435);
+assert.equal(regular.totalEv, 538);
+const interim = vote(engine.runDecennialRedistricting(pr, 2030), 'dc_statehood');
+const onlyDC = vote(interim, null, 'pr_statehood');
+parity(onlyDC, 436);
+assert.equal(onlyDC.temporaryHouseExpansion, 1);
 let g = vote(game, 'sabato_term_cycle_overhaul');
 assert.equal(g.federalReforms.presidentialTermYears, 6);
 assert.equal(g.federalReforms.campaignBurnMultiplier, 1);
@@ -81,7 +118,18 @@ const loaded = engine.migrateSave(JSON.parse(JSON.stringify(engine.compactGameFo
 assert.equal(loaded.federalReforms.campaignBurnMultiplier, .75);
 assert.equal(loaded.federalReforms.congressionalTermLimits.houseMaxTerms, 4);
 assert.ok(loaded.federalReforms.syncedSenateCycles && loaded.federalReforms.compulsoryVoting);
-assert.equal(vote(loaded, null, 'sabato_senate_136').totalSenateSeats, 100);
+let undone = loaded;
+for (const id of ['sabato_senate_136', 'sabato_mended_ec', 'sabato_synced_senate',
+  'sabato_congressional_term_limits', 'sabato_term_cycle_overhaul']) {
+  assert.throws(() => vote(undone, id), /conflict/);
+  undone = vote(undone, null, id);
+  engine.evaluateConstitutionalAmendmentsCycle(undone, undone.year);
+  assert.equal(undone.constitutionalAmendments.amendments[id].status, 'repealed');
+  assert.equal(undone.constitutionalAmendments.history.filter(h => h.id === id).length, 2);
+}
+assert.equal(undone.totalSenateSeats, 100);
+assert.equal(undone.totalEv, 538);
+assert.ok(!reload(undone).government.statuteBook.federal.some(e => e.id.startsWith('sabato_') && e.id !== 'sabato_regional_primaries'));
 const mmp = vote(game, 'nationwide_mmp');
 assert.equal(engine.getStateElectoralSystem(mmp, 'AK', 'house').effectiveSystem, 'mmp');
 assert.equal(engine.getStateElectoralSystem(vote(mmp, null, 'nationwide_mmp'), 'AK', 'house').effectiveSystem,

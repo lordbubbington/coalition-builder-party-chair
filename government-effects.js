@@ -143,7 +143,7 @@
       if (!law?.tiers[tier]?.effects?.immediate?.structuralRules &&
           !lawEffects(old || {})?.immediate?.structuralRules) return game;
       const next = JSON.parse(JSON.stringify(game));
-      api.syncFederalLaws(next, law, tier);
+      api.syncFederalLaws(next, law, tier, game.year, old?.id);
       return next;
     }
 

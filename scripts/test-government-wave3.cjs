@@ -125,4 +125,15 @@ const labor = { ...era.factions[0], name: 'Labor' };
 const check = factions => engine.resolveLegislativeVotes({ ...era, factions }, { lawId: 'local-transit', stateId: sid });
 assert.equal(check([labor]).passed, false);
 assert.equal(check([labor, { ...labor, id: 'b', name: 'Business' }]).passed, true);
+const priorities = { additional: ['local-transit', 'climate-action', 'family-care'].map(targetId => ({ type: 'issue', targetId })) };
+const transport = vote(fixture({ ...game, priorities }), 'local-transit').game;
+const pushIssues = quests('push-our-issues');
+assert.equal(pushIssues.checkCompletion(transport), false);
+assert.equal(pushIssues.checkCompletion(save(vote(transport, 'clean-industry').game)), true);
+const energy = 'energy_independence_pac';
+const funded = fixture({ ...game, player: { ...game.player, axes: { climate: 8 } },
+  darkMoneyBlocs: { activeBlocs: [energy], blocs: {}, donorRevolts: [] } });
+const revolt = vote(funded, 'local-transit').game;
+assert.ok(revolt.darkMoneyBlocs.blocs[energy].revolted);
+assert.equal(vote(revolt, 'open-records').game.darkMoneyBlocs.donorRevolts.length, 1);
 console.log('Wave 3 Governing migration checks passed.');

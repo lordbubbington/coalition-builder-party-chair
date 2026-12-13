@@ -116,7 +116,7 @@
       if (law.mapStrategy && !api.maps()?.canAdoptMap(game, stateId, law.mapStrategy)) return false;
       if (law.isConstitutionalAmendment && (stateId || replaceId || law.scope !== 'federal' ||
           game.constitutionalAmendments?.amendments?.[law.id]?.status === 'proposed')) return false;
-      if (law.permanent && replaceId) return false;
+      if ((law.permanent || law.domain === 'statehood') && replaceId) return false;
       return !entries.some(e => e.id !== replaceId && (e.id === law.id ||
         (law.exclusiveGroup && law.exclusiveGroup === lookup(e.id)?.exclusiveGroup)));
     }

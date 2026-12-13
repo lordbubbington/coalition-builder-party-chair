@@ -115,6 +115,20 @@
     ['school_choice_vouchers', 'School Choice Vouchers', { publicServices: 2 }, true],
     ['clean_energy_mandate', 'Clean Energy Mandate', { environment: 4 }],
   ];
+  // These measures already have donor and coalition consequences in the engine.
+  // Corporate PAC alliances are negotiated in Finance, outside the legislature.
+  const donorMeasures = [
+    ['tech-antitrust', 'Technology Antitrust Enforcement', 'business-regulation', 'Tech Innovation'],
+    ['ai-compute-caps', 'AI Compute Caps', 'business-regulation', 'Tech Innovation'],
+    ['right-to-work', 'National Right to Work', 'labor', 'Organized Labor'],
+    ['trade-deregulation', 'Trade Deregulation', 'trade', 'Organized Labor'],
+    ['wealth-tax', 'Federal Wealth Tax', 'taxes', 'Wall Street Finance'],
+    ['financial-transaction-tax', 'Financial Transaction Tax', 'taxes', 'Wall Street Finance'],
+    ['carbon-tax', 'Federal Carbon Tax', 'climate', 'Energy Independence'],
+    ['drilling-bans', 'Federal Drilling Ban', 'climate', 'Energy Independence'],
+    ['drug-price-caps', 'Prescription Drug Price Caps', 'healthcare', 'Pharma & Health'],
+    ['universal-healthcare', 'Universal Single-Payer Healthcare', 'healthcare', 'Pharma & Health'],
+  ];
   const amendment = { isConstitutionalAmendment: true };
   const house = { exclusiveGroup: 'house-size' };
 
@@ -140,6 +154,12 @@
       size: 'standard', constitutionalDomain: 'state_reserved', ideologicalProfile: { econ: 4, social: 5, gov: 5 },
       constituency: { axis: 'economic', delta: -0.1, supporters: ['establishment-liberals', 'labor-industrial-populists', 'community-faith-pillar', 'heartland-institutionalists'] },
       tiers: { standard: { effects: { immediate: { conditions: { publicServices: 2 } } }, directionalPreview: ['Funds local transit and connects more people to work.'] } } },
+    ...donorMeasures.map(([id, name, domain, bloc]) => ({
+      id, name, domain, scope: 'federal', size: 'standard', constitutionalDomain: 'federal_preempts',
+      ideologicalProfile: { econ: ['right-to-work', 'trade-deregulation'].includes(id) ? 8 : 3, social: 5, gov: 5 },
+      tiers: { standard: { effects: { immediate: {} },
+        directionalPreview: [bloc + ' will withdraw funding if your party backs this law.'] } },
+    })),
     federalReform('open-primaries', 'Open Primaries', 'Open federal primaries to unaffiliated voters',
       { openPrimaries: true }, { campaignPledge: true }),
     federalReform('anti-bundling', 'Campaign Bundling Restrictions', 'Restrict bundled contributions and require independent audits',
@@ -202,7 +222,7 @@
         directionalPreview: ['Ranked-choice voting', 'Open ballot access', 'Small-donor matching funds'] },
     },
   }, {
-    permanent: true, ratificationRule: 'nonRepublicanControl',
+    ratificationRule: 'nonRepublicanControl',
     id: 'dc_statehood', name: 'District of Columbia Statehood Amendment',
     domain: 'dc-statehood', scope: 'federal', size: 'landmark',
     constitutionalDomain: 'federal_preempts', isConstitutionalAmendment: true,
@@ -213,7 +233,7 @@
     },
   },
     federalReform('pr_statehood', 'Puerto Rico Admission Act', 'Admit Puerto Rico with two senators and four temporary House seats',
-      { admission: 'PR' }, { domain: 'statehood', isVotingLaw: false, permanent: true }),
+      { admission: 'PR' }, { domain: 'statehood', isVotingLaw: false }),
     federalReform('wyoming_rule', 'Wyoming Rule', 'Expand the House to 573 seats', { houseApportionmentMode: 'wyoming_rule' }, house),
     federalReform('cube_root_rule', 'Cube Root Rule', 'Expand the House to 692 seats', { houseApportionmentMode: 'cube_root_rule' }, house),
     federalReform('sabato_house_1000', '1,000-Seat House & Mandatory Nonpartisan Maps', 'Require independent maps and a 1,000-seat House',

@@ -93,7 +93,17 @@ function test(name, fn) {
 
 const Data = window.PartyChairData;
 const Engine = window.PartyChairEngine;
-const BallotAccess = window.BallotAccess;
+function enact(game, stateId, lawId = 'npvic') {
+  const session = Engine.setPoliticalPower({ ...game, phase: 'off-cycle-interlude', offCycle: { active: true },
+    governorships: { ...game.governorships, [stateId]: 'people' },
+    stateHouseSeatCounts: { ...game.stateHouseSeatCounts, [stateId]: { people: 100, total: 100 } },
+    stateSenateSeatCounts: { ...game.stateSenateSeatCounts, [stateId]: { people: 40, total: 40 } },
+    factions: [{ id: 'a', partyId: 'people', caucusShare: 1, happiness: 60,
+      sliders: { economic: 5, social: 4, governance: 4 } }] }, 5000);
+  const outcome = Engine.submitLegislation(session, { stateId, lawId });
+  assert.ok(outcome.result.passed, lawId);
+  return outcome.game;
+}
 
 (async () => {
   // Wait a tick for async app.js initialization
@@ -218,12 +228,12 @@ const BallotAccess = window.BallotAccess;
     assert.strictEqual(Data.STATE_ELECTORAL_SYSTEMS.open_list_proportional.thresholdPct, 4.0, 'Open-list PR must specify 4.0% threshold');
   });
 
-  test('processStateElectoralReform enacts Approval Voting and eliminates strategic defection completely', () => {
+  test('Governing enacts Approval Voting and eliminates strategic defection completely', () => {
     let game = Engine.createGame({ baseTemplateId: 'people' });
-    game = BallotAccess.processStateElectoralReform(game, 'PA', 'approval_voting');
+    game = enact(game, 'PA', 'votingSystem_approval');
 
     const stSys = Engine.getStateElectoralSystem(game, 'PA', 'presidential');
-    assert.strictEqual(stSys.effectiveSystem, 'approval_voting', 'PA presidential system should be approval_voting');
+    assert.strictEqual(stSys.effectiveSystem, 'approval', 'PA presidential system should be approval');
     assert.strictEqual(stSys.isAntiSpoiler, true, 'Approval voting must be anti-spoiler');
 
     // Verify Duverger strategic defection is completely eliminated (0% defection rate)
@@ -234,9 +244,9 @@ const BallotAccess = window.BallotAccess;
     assert.strictEqual(defResult.bypassed, true, 'Strategic defection must be marked bypassed');
   });
 
-  test('processStateElectoralReform enacts Open-List PR for House delegations with 4.0% threshold', () => {
+  test('Governing enacts Open-List PR for House delegations with 4.0% threshold', () => {
     let game = Engine.createGame({ baseTemplateId: 'people' });
-    game = BallotAccess.processStateElectoralReform(game, 'PA', 'open_list_proportional');
+    game = enact(game, 'PA', 'legislative_open_list_proportional');
 
     const houseSys = Engine.getStateElectoralSystem(game, 'PA', 'house');
     assert.strictEqual(houseSys.effectiveSystem, 'open_list_proportional', 'PA legislative system should be open_list_proportional');
@@ -255,7 +265,7 @@ const BallotAccess = window.BallotAccess;
 
   test('reallocateHouseSeats executes proportional reallocation on multi-seat states', () => {
     let game = Engine.createGame({ baseTemplateId: 'people' });
-    game = BallotAccess.processStateElectoralReform(game, 'PA', 'open_list_proportional');
+    game = enact(game, 'PA', 'legislative_open_list_proportional');
 
     const fakeDistricts = [
       { id: 'PA-01', stateId: 'PA', partyId: 'people', allShares: { people: 48, heritage: 44, green: 8 } },
@@ -288,11 +298,11 @@ const BallotAccess = window.BallotAccess;
     assert.strictEqual(Engine.isNpvicActive(game), false);
 
     // Add battleground states to push past 270 EVs (PA: 19, NC: 16, GA: 16, MI: 15, OH: 17)
-    game = Engine.joinNpvic(game, 'PA');
-    game = Engine.joinNpvic(game, 'NC');
-    game = Engine.joinNpvic(game, 'GA');
-    game = Engine.joinNpvic(game, 'MI');
-    game = Engine.joinNpvic(game, 'OH');
+    game = enact(game, 'PA');
+    game = enact(game, 'NC');
+    game = enact(game, 'GA');
+    game = enact(game, 'MI');
+    game = enact(game, 'OH');
 
     const totalEV = Engine.getNpvicTotalEV(game);
     assert(totalEV >= 270, `Total EV must be >= 270, got ${totalEV}`);
@@ -303,7 +313,7 @@ const BallotAccess = window.BallotAccess;
     let game = Engine.createGame({ baseTemplateId: 'people' });
     // Expand compact to trigger activation
     ['PA', 'NC', 'GA', 'MI', 'OH', 'FL', 'TX'].forEach((st) => {
-      game = Engine.joinNpvic(game, st);
+      game = enact(game, st);
     });
     assert.strictEqual(Engine.isNpvicActive(game), true, 'NPVIC must be active');
 
@@ -339,7 +349,7 @@ const BallotAccess = window.BallotAccess;
     game = Engine.partnerWithDarkMoneyBloc(game, 'tech_innovation_pac');
 
     const html = App.renderFinanceTab(game);
-    assert(html.includes('Donor Class Dark-Money Super PAC Blocs'), 'Must render Donor Blocs header');
+    assert(html.includes('Donor Class Dark-Money Blocs'), 'Must render Donor Blocs header');
     assert(html.includes('Tech Innovation Coalition PAC'), 'Must render active Tech Innovation PAC');
     assert(html.includes('ACTIVE ALLIANCE'), 'Must render ACTIVE ALLIANCE badge');
     assert(html.includes('POLICY RED LINE:'), 'Must render policy red line disclosure');
@@ -356,7 +366,8 @@ const BallotAccess = window.BallotAccess;
     assert(html.includes('National Popular Vote Interstate Compact (NPVIC)'), 'Must render NPVIC header');
     assert(html.includes('npvic-progress-bar'), 'Must render NPVIC progress bar');
     assert(html.includes('50-State Electoral Systems Roster'), 'Must render 50-state roster');
-    assert(html.includes('state-reform-select'), 'Must render electoral reform dropdown selectors');
+    assert(!html.includes('state-reform-select'), 'Direct electoral reform controls are retired');
+    assert(html.includes('data-state-laws="PA"'), 'Open the state Governing panel');
   });
 
   test('Presidential map includes atmospheric NPVIC tracker banner', () => {
