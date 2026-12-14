@@ -294,7 +294,7 @@
       3
     );
     const currentTier = clamp(
-      Number(context?.currentTier ?? election?.currentTier ?? game?.currentTier ?? game?.player?.tier ?? 0),
+      Number(context?.currentTier ?? election?.currentTier ?? game?.partyTiers?.[pid] ?? game?.currentTier ?? game?.player?.tier ?? 0),
       0,
       5
     );
@@ -326,22 +326,17 @@
     );
     const counts = getPartyCounts(game, pid, election, context);
 
-    const hasPres = Boolean(
-      context?.hasPres ??
-      election?.hasPres ??
-      (election?.presidentParty && election.presidentParty === pid) ??
-      (game?.presidentParty && game.presidentParty === pid)
-    );
-    const hasHouse = Boolean(
-      context?.hasHouse ??
-      election?.hasHouse ??
-      counts.houseSeats >= 218
-    );
-    const hasSenate = Boolean(
-      context?.hasSenate ??
-      election?.hasSenate ??
-      (counts.senateSeats >= 51 || (counts.senateSeats >= 50 && hasPres))
-    );
+    const president = election?.presidentialWinner || game?.governingParty || election?.presidentParty || game?.presidentParty;
+    const hasPres = context?.hasPres ?? election?.hasPres ?? Boolean(president && resolvePartyId(game, president) === pid);
+    const core = typeof window !== 'undefined' ? window.TrifectaReformsCore : null;
+    const houseTotal = context.houseTotal ?? election?.legislature?.mmpSummary?.totalHouseSeats ?? election?.totalHouseSeats ?? game?.federalReforms?.totalHouseSeats ??
+      game?.totalHouseSeats ?? core?.getHouseTotalSeats(game) ?? 435;
+    const senateTotal = context.senateTotal ?? election?.totalSenateSeats ??
+      (game?.federalReforms?.senateExpanded136 ? core?.getSenateTotalSeats(game) : null) ??
+      game?.federalReforms?.totalSenateSeats ?? game?.totalSenateSeats ?? core?.getSenateTotalSeats(game) ?? 100;
+    const hasHouse = context?.hasHouse ?? election?.hasHouse ?? (counts.houseSeats > houseTotal / 2);
+    const hasSenate = context?.hasSenate ?? election?.hasSenate ??
+      (counts.senateSeats > senateTotal / 2 || (counts.senateSeats === senateTotal / 2 && hasPres));
     const hasTrifecta = Boolean(
       context?.hasTrifecta ??
       election?.hasTrifecta ??

@@ -356,23 +356,7 @@
     return fullCount;
   }
 
-  const FALLBACK_INSTITUTIONAL_TIERS = [
-    {
-      tier: 0,
-      id: 'extremist',
-      name: 'Extremist Movement',
-      shortLabel: 'Extremist',
-      maxFocusSlots: 1,
-      badgeColor: '#b91c1c',
-      description: 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.',
-      nextRequirement: 'Reach 350,000 registered voters nationwide, win 3 state legislative seats, or qualify on 5 state ballots to become a recognized Fringe Party.',
-    },
-    { tier: 1, id: 'fringe', name: 'Fringe Party', shortLabel: 'Fringe', maxFocusSlots: 3, badgeColor: '#6b7280', description: 'Operating outside national broadcast coverage with limited ballot lines and steep uphill organizing.', nextRequirement: 'Reach 2% national presidential vote or secure full ballot access in 10+ states to become Ballot-Qualified.' },
-    { tier: 2, id: 'ballot_qualified', name: 'Ballot-Qualified Minor', shortLabel: 'Ballot-Qualified', maxFocusSlots: 3, badgeColor: '#0284c7', description: 'Established multi-state ballot lines unlock Regional Chapter Momentum waves and Fusion cross-endorsement deals.', nextRequirement: 'Win 5% national presidential popular vote to earn Federal Recognition, FEC Matching Funds, and 5 Focus Slots.' },
-    { tier: 3, id: 'federally_recognized', name: 'Federally Recognized Party', shortLabel: 'Recognized', maxFocusSlots: 5, badgeColor: '#7c3aed', description: 'Qualifies for passive FEC Public Matching Funds, automatic state ballot retention, and 5 strategic Party Focus slots.', nextRequirement: 'Reach 15% in national polling or presidential vote to break the media blackout and qualify for the Debate Stage.' },
-    { tier: 4, id: 'debate_contender', name: 'Debate-Qualified Contender', shortLabel: 'Contender', maxFocusSlots: 5, badgeColor: '#d97706', description: 'Shatters the national broadcast blackout, qualifies for the Presidential Debate Stage, and unlocks fledgling allied Super PACs.', nextRequirement: 'Win 20% presidential vote, hold 35 House / 8 Senate / 5 Governor seats, or eclipse a major party to reach Major Party Status.' },
-    { tier: 5, id: 'major_party', name: 'Major Party', shortLabel: 'Major', maxFocusSlots: 7, badgeColor: '#059669', description: 'Full national institutional parity with 7 strategic Party Focus slots, unrestricted Super PAC coordination, and immunity to wasted-vote squeezes.', nextRequirement: 'Maximum institutional standing achieved.' },
-  ];
+  const FALLBACK_INSTITUTIONAL_TIERS = window.PartyChairData?.INSTITUTIONAL_TIERS || [];
 
   function getPartyRepresentedVoters(game, partyId) {
     const isPlayerArg = !partyId || partyId === 'player';
@@ -466,14 +450,13 @@
     const stateLegSeats = countStateLegislativeSeatsForParty(game, resolvedKey);
     const presBallotStates = countPresidentialBallotStatesForParty(game, resolvedKey);
 
-    const lastPres = (game?.elections || []).slice().reverse().find((e) => e.type !== 'midterm' && e.nationalVote);
+    const lastPres = window.PartyChairData.latestCertifiedPresidential(game);
     let lastPresShare = 0;
     if (lastPres && lastPres.nationalVote) {
       const nv = lastPres.nationalVote;
       lastPresShare = Number((isPlayerArg ? (nv.player ?? nv[resolvedKey] ?? 0) : (nv[resolvedKey] ?? 0)) || 0);
     }
 
-    // [v0.18.7 QA-FIX] BUG-02: Require genuine net voter growth (+150k above baseline or >=500k), >=3 state leg seats, or >=5 new pres ballot states so Tier-0 never auto-completes Cycle 1 with 0 actions
     const tier0Baselines = {
       liberty: 1147900,
       green: 493400,
@@ -492,7 +475,7 @@
     );
     const scaledStartingBaseline = Math.round(startingBaseline * popScale);
     const netVoterGrowth = voters - scaledStartingBaseline;
-    const scaledAbsoluteThreshold = Math.round(500000 * popScale);
+    const targets = window.PartyChairData.gauntletTargets(popScale);
     const startingBallotCount = Number(
       game?.startingPresBallotCount?.[resolvedKey]
       ?? (isCustomPlayer ? 1 : 0)
@@ -500,9 +483,9 @@
     const newBallotStates = Math.max(0, presBallotStates - startingBallotCount);
 
     // [v0.18.9 STAGE 2] Tier 0 -> 1: 3 paths (Grassroots Base, >= 1 state leg seat, >= 1.0% national Pres vote)
-    const path1Voters = (netVoterGrowth >= 150000) || (voters >= scaledAbsoluteThreshold);
-    const path2Statehouse = stateLegSeats >= 1;
-    const path4PopularVote = lastPresShare >= 1.0;
+    const path1Voters = netVoterGrowth >= targets.growth || voters >= targets.voters;
+    const path2Statehouse = stateLegSeats >= targets.seats;
+    const path4PopularVote = lastPresShare >= targets.vote;
 
     const achievedPaths = [];
     if (path1Voters) achievedPaths.push('grassroots_expansion');
@@ -520,10 +503,11 @@
       presBallotStates,
       newBallotStates,
       lastPresShare,
+      requirement: window.PartyChairData.gauntletRequirement(targets),
       paths: {
-        grassroots_expansion: { met: path1Voters, current: Math.max(0, netVoterGrowth), target: 150000, ratio: Math.min(1, Math.max(0, netVoterGrowth) / 150000) },
-        statehouse_foothold: { met: path2Statehouse, current: stateLegSeats, target: 1, ratio: Math.min(1, stateLegSeats / 1) },
-        popular_vote_beachhead: { met: path4PopularVote, current: lastPresShare, target: 1.0, ratio: Math.min(1, lastPresShare / 1.0) },
+        grassroots_expansion: { met: path1Voters, current: Math.max(0, netVoterGrowth), target: targets.growth, absoluteTarget: targets.voters, ratio: Math.min(1, Math.max(voters / targets.voters, netVoterGrowth / targets.growth)) },
+        statehouse_foothold: { met: path2Statehouse, current: stateLegSeats, target: targets.seats, ratio: Math.min(1, stateLegSeats / targets.seats) },
+        popular_vote_beachhead: { met: path4PopularVote, current: lastPresShare, target: targets.vote, ratio: Math.min(1, lastPresShare / targets.vote) },
       },
     };
   }
@@ -534,7 +518,7 @@
     const resolvedKey = isCustomPlayer ? 'player' : resolveTierPartyKey(game, partyId);
     const isBaselineMajor = !isCustomPlayer && ['people', 'heritage'].includes(resolvedKey);
 
-    const lastPres = (game?.elections || []).slice().reverse().find((e) => e.type !== 'midterm' && e.nationalVote);
+    const lastPres = window.PartyChairData.latestCertifiedPresidential(game);
     let lastPresShare = null;
     let eclipsedMajor = false;
     if (lastPres && lastPres.nationalVote) {
@@ -552,7 +536,7 @@
       }
     }
 
-    // Path 2: Bottom-Up Institutional Critical Mass (>= 35 House, >= 8 Senate, or >= 5 Governors)
+    // Count qualifying offices held by the party.
     const seatCounts = partySeatCounts(game, resolvedKey);
     const playerExtraSeats = (isPlayerArg || resolvedKey === (game?.player?.baseTemplateId || ''))
       ? Number(game?.seats || 0)
@@ -584,12 +568,14 @@
       return 5;
     }
 
-    // Tier 4: Debate-Qualified Contender (4 paths: >= 5 state legs, >= 10% Pres vote, >= 50 House & >= 5 Sen+Gov, OR >= 10 Sen+Gov)
+    const poll = window.PartyChairData.activePresidentialCampaign(game) ? (game.lastNationalPoll || game.nationalPolling) : null;
+    const playerKey = game.player?.custom ? 'player' : game.player?.baseTemplateId;
+    const pollingShare = Number(poll?.[resolvedKey] ?? (resolvedKey === playerKey ? poll?.player : 0) ?? 0);
     const hasTier4PathA = houseSeats >= 50 && combinedSenGov >= 5;
     const hasTier4PathB = combinedSenGov >= 10;
     if (
       controlledStateLegs >= 5
-      || (lastPresShare !== null && lastPresShare >= 10.0)
+      || Math.max(lastPresShare || 0, pollingShare) >= window.PartyChairData.DEBATE_THRESHOLD
       || hasTier4PathA
       || hasTier4PathB
     ) {
@@ -621,7 +607,7 @@
       return 2;
     }
 
-    // REQ-268 & REQ-273: Tier 0 Extremist Movement (< 350,000 represented voters AND no Ascension Gauntlet breakthrough)
+    // Tier 0 lasts until a Gauntlet path is complete.
     if (!isBaselineMajor) {
       const gauntlet = evaluateAscensionGauntlet(game, partyId);
       if (!gauntlet.completed) {
@@ -629,7 +615,7 @@
       }
     }
 
-    // Tier 1: Fringe (< 2%)
+    // Tier 1: Fringe
     return 1;
   }
 
@@ -678,10 +664,11 @@
     const partyKeys = ['people', 'heritage', 'liberty', 'green', 'constitution', 'socialist'];
     if (game?.player?.custom) partyKeys.push('player');
     const nextTiers = {};
-    const lastPres = (game?.elections || []).slice().reverse().find((e) => e.type !== 'midterm' && e.nationalVote);
-    const curYear = Number(game?.year || 2028);
-    // [v0.18.7 QA-FIX] BUG-08: Allow 1-tier drop-down per presidential cycle whenever computed < prev
-    const isPresCycleEval = Boolean(lastPres) && ((curYear % 4 === 0) || Number(lastPres?.year) === curYear);
+    game.enteringPartyTiers ??= { ...game.partyTiers };
+    const lastPres = window.PartyChairData.latestCertifiedPresidential(game);
+    const year = Number(lastPres?.year);
+    const fresh = !game.pendingContingentElection && year === Number(game.year) && year > Number(game.lastTierEvaluationYear || 0);
+    if (fresh) game.lastTierEvaluationYear = year;
     partyKeys.forEach((key) => {
       const computed = computePartyInstitutionalTierRaw(game, key);
       const seatCounts = partySeatCounts(game, key);
@@ -689,30 +676,13 @@
       const floor = Math.max(game?.ascensionGauntletCompleted?.[key] ? 1 : 0, senateFloor);
       const target = clamp(Math.max(floor, computed), 0, 5);
       const prev = Number(game?.partyTiers?.[key]);
-      const isBaselineMajor = ['people', 'heritage'].includes(key);
-      if (isBaselineMajor && lastPres && target < 5) {
-        if (Number.isFinite(prev) && target < prev) {
-          const alreadyDroppedThisCycle = Number(game?.lastTierDropYear?.[key] || 0) === curYear;
-          nextTiers[key] = (isPresCycleEval && !alreadyDroppedThisCycle) ? Math.max(target, prev - 1) : prev;
-          if (nextTiers[key] < prev && game && typeof game === 'object') {
-            game.lastTierDropYear = { ...(game.lastTierDropYear || {}), [key]: curYear };
-          }
-        } else {
-          nextTiers[key] = target;
-        }
-      } else if (Number.isFinite(prev)) {
-        // [v0.18.7 QA-FIX] BUG-02 & BUG-08: Cap Tier 0 single-cycle exit to Tier 1; drop 1 tier/presidential cycle when below threshold
-        if (prev === 0) {
-          nextTiers[key] = Math.min(1, Math.max(prev, target));
-        } else if (target < prev) {
-          const alreadyDroppedThisCycle = Number(game?.lastTierDropYear?.[key] || 0) === curYear;
-          nextTiers[key] = (isPresCycleEval && !alreadyDroppedThisCycle) ? Math.max(target, prev - 1) : prev;
-          if (nextTiers[key] < prev && game && typeof game === 'object') {
-            game.lastTierDropYear = { ...(game.lastTierDropYear || {}), [key]: curYear };
-          }
-        } else {
-          nextTiers[key] = target;
-        }
+      const entering = game.enteringPartyTiers?.[key] ?? prev;
+      if (entering === 0) {
+        nextTiers[key] = Math.min(1, Math.max(prev || 0, target));
+      } else if (target < prev) {
+        const drop = fresh && Number(game.lastTierDropYear?.[key]) !== year;
+        nextTiers[key] = drop ? prev - 1 : prev;
+        if (drop) game.lastTierDropYear = { ...game.lastTierDropYear, [key]: year };
       } else {
         nextTiers[key] = target;
       }

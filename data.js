@@ -1894,6 +1894,8 @@ const FIFTY_US_STATES_FOR_PRIORITIES = [
   { id: 'VA', name: 'Virginia' }, { id: 'WA', name: 'Washington' }, { id: 'WV', name: 'West Virginia' }, { id: 'WI', name: 'Wisconsin' }, { id: 'WY', name: 'Wyoming' }
 ];
 
+const DEBATE_THRESHOLD = 15;
+
 function isPresidentialElectionYear(game, year = game.year ?? 2028) {
   const next = game.federalReforms?.nextPresidentialYear ?? game.nextPresidentialYear;
   return next != null && Number.isFinite(Number(next)) ? Number(year) === Number(next) : year % 4 === 0;
@@ -2619,12 +2621,12 @@ const OVERALL_PRIORITY_QUESTS = [
   },
   {
     id: 'shatter-15pct-debate',
-    name: 'Shatter the 15% Debate Barrier',
+    name: 'Shatter the ' + DEBATE_THRESHOLD + '% Debate Barrier',
     difficulty: 'Hard',
     happinessReward: 12,
     acceptanceBonusText: '+2 Fame for Presidential Nominee & Rhetorical Leader.',
     rewardText: '+12 Member Happiness; permanently clears Media Blackout drag; +$15M to the treasury.',
-    description: 'Hit >= 15.0% national polling or finish >= 15.0% national presidential vote.',
+    description: 'Reach ' + DEBATE_THRESHOLD + '% in national polling or the presidential vote.',
     eligibilityRequirementText: 'Minor party; polling or prior vote between 4.0% and 14.9%; Presidential year.',
     isContextual: true,
     checkEligibility: (game) => {
@@ -2633,13 +2635,13 @@ const OVERALL_PRIORITY_QUESTS = [
       const isMinor = !['people', 'heritage'].includes(pid);
       const priorVote = priorPresidentialShare(game);
       const poll = livePriorityShare(game);
-      return isPresYear && isMinor && Math.max(priorVote, poll) >= 4 && Math.max(priorVote, poll) < 15;
+      return isPresYear && isMinor && Math.max(priorVote, poll) >= 4 && Math.max(priorVote, poll) < DEBATE_THRESHOLD;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const votes = certifiedPriorityVotes(outcome);
       return (outcome?.type || outcome?.cycleType) !== 'midterm' &&
-        ((votes[pid] ?? votes.player ?? 0) >= 15 || game.peakNationalPollShare >= 15 || livePriorityShare(game) >= 15);
+        ((votes[pid] ?? votes.player ?? 0) >= DEBATE_THRESHOLD || game.peakNationalPollShare >= DEBATE_THRESHOLD || livePriorityShare(game) >= DEBATE_THRESHOLD);
     },
   },
   {
@@ -3320,6 +3322,26 @@ function getBicameralChambersForYear(year = 2028) {
   return chambers;
 }
 
+function gauntletTargets(scale = 1) {
+  return { growth: 150000, voters: Math.round(500000 * scale), seats: 1, vote: 1 };
+}
+
+function gauntletRequirement({ growth, voters, seats, vote } = gauntletTargets()) {
+  return 'Gain ' + growth.toLocaleString('en-US') + ' represented voters, reach ' + voters.toLocaleString('en-US') +
+    ' total, win ' + seats + ' state legislative seat, or earn ' + vote + '% of the national presidential vote.';
+}
+
+function latestCertifiedPresidential(game) {
+  const certified = e => (e?.type || e?.cycleType) === 'presidential' && e.nationalVote &&
+    !e.contingentElectionRequired && e.certified !== false && !e.isHistorical;
+  return certified(game?.lastElection) ? game.lastElection : (game?.elections || []).findLast(certified);
+}
+
+function activePresidentialCampaign(game) {
+  return game.campaign?.active === true && ['general-campaign', 'campaign'].includes(game.phase) && !game.generalElectionResolved &&
+    game.cycleType !== 'midterm' && isPresidentialElectionYear(game);
+}
+
 const INSTITUTIONAL_TIERS = [
   {
     tier: 0,
@@ -3329,7 +3351,7 @@ const INSTITUTIONAL_TIERS = [
     maxFocusSlots: 1,
     badgeColor: '#b91c1c',
     description: 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.',
-    nextRequirement: 'Reach 350,000 registered voters nationwide, win 3 state legislative seats, or qualify on 5 state ballots to become a recognized Fringe Party.',
+    nextRequirement: gauntletRequirement(),
   },
   {
     tier: 1,
@@ -3339,7 +3361,7 @@ const INSTITUTIONAL_TIERS = [
     maxFocusSlots: 3,
     badgeColor: '#6b7280',
     description: 'Operating outside national broadcast coverage with limited ballot lines and steep uphill organizing.',
-    nextRequirement: 'Reach 2% national presidential vote or secure full ballot access in 10+ states to become Ballot-Qualified.',
+    nextRequirement: 'Earn 2.5% of the national presidential vote, win a House, Senate or governor seat, or hold 10 state legislative seats.',
   },
   {
     tier: 2,
@@ -3358,8 +3380,8 @@ const INSTITUTIONAL_TIERS = [
     shortLabel: 'Recognized',
     maxFocusSlots: 5,
     badgeColor: '#7c3aed',
-    description: 'Qualifies for passive FEC Public Matching Funds, automatic state ballot retention, and 5 strategic Party Focus slots.',
-    nextRequirement: 'Reach 15% in national polling or presidential vote to break the media blackout and qualify for the Debate Stage.',
+    description: 'Unlocks 5 strategic Party Focus slots and automatic ballot retention in qualifying states. Passive FEC matching funds require a certified 5% presidential vote.',
+    nextRequirement: 'Reach ' + DEBATE_THRESHOLD + '% in presidential voting or polling, control 5 state legislatures, hold 50 House seats plus 5 senators or governors combined, or hold 10 senators or governors combined.',
   },
   {
     tier: 4,
@@ -3369,7 +3391,7 @@ const INSTITUTIONAL_TIERS = [
     maxFocusSlots: 5,
     badgeColor: '#d97706',
     description: 'Shatters the national broadcast blackout, qualifies for the Presidential Debate Stage, and halves strategic spoiler defections nationwide.',
-    nextRequirement: 'Win 20% presidential vote, hold 35 House / 8 Senate / 5 Governor seats, or eclipse a major party to reach Major Party Status.',
+    nextRequirement: 'Win 20% of the presidential vote, control 15 state legislatures, eclipse a major party, or hold 100 House seats, 10 Senate seats and 10 governorships.',
   },
   {
     tier: 5,
@@ -3386,7 +3408,7 @@ const INSTITUTIONAL_TIERS = [
 const PRESIDENTIAL_DEBATE_STAGE_EVENT = {
   id: 'presidential-debate-stage-breakthrough',
   title: 'The National Debate Stage',
-  body: 'After crossing 15% in national polling, the bipartisan debate commission is forced to add a third podium under prime-time lights. Seventy million households are tuning in—this single broadcast can transform your movement into a permanent national force.',
+  body: 'After crossing ' + DEBATE_THRESHOLD + '% in national polling, the bipartisan debate commission is forced to add a third podium under prime-time lights. Seventy million households are tuning in—this single broadcast can transform your movement into a permanent national force.',
   severity: 'milestone',
   targetType: 'national',
   isMilestone: true,
@@ -15234,7 +15256,7 @@ window.PartyChairData = Object.assign(window.PartyChairData || {}, {
   DEFAULT_PRIMARY_SCHEDULES,
   DELEGATE_ALLOCATION_RULES,
   allocateDelegatesHareNiemeyer,
-  INSTITUTIONAL_TIERS,
+  INSTITUTIONAL_TIERS, DEBATE_THRESHOLD, gauntletTargets, gauntletRequirement, latestCertifiedPresidential, activePresidentialCampaign,
   MEMBERS,
   MINOR_PARTY_FOUNDING_FACTIONS,
   OCTOBER_SURPRISES,

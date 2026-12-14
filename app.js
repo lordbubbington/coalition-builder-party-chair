@@ -615,11 +615,11 @@ function formatPartyDisplayName(partyId, format = 'short') {
 }
 
 const FALLBACK_INSTITUTIONAL_TIERS = [
-  { tier: 0, id: 'extremist', name: 'Extremist Movement', shortLabel: 'Extremist', maxFocusSlots: 1, badgeColor: '#b91c1c', description: 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.', nextRequirement: 'Build a broad grassroots base, win state legislative footholds, secure multi-state ballot access, or break through in federal voting to become a recognized Fringe Party.' },
-  { tier: 1, id: 'fringe', name: 'Fringe Party', shortLabel: 'Fringe', maxFocusSlots: 3, badgeColor: '#6b7280', description: 'Operating outside national broadcast coverage with limited ballot lines.', nextRequirement: 'Reach 2% national presidential vote or secure full ballot access in 10+ states to become Ballot-Qualified.' },
+  { tier: 0, id: 'extremist', name: 'Extremist Movement', shortLabel: 'Extremist', maxFocusSlots: 1, badgeColor: '#b91c1c', description: 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.', nextRequirement: window.PartyChairData?.INSTITUTIONAL_TIERS?.[0]?.nextRequirement },
+  { tier: 1, id: 'fringe', name: 'Fringe Party', shortLabel: 'Fringe', maxFocusSlots: 3, badgeColor: '#6b7280', description: 'Operating outside national broadcast coverage with limited ballot lines.', nextRequirement: window.PartyChairData?.INSTITUTIONAL_TIERS?.[1]?.nextRequirement },
   { tier: 2, id: 'ballot_qualified', name: 'Ballot-Qualified Minor', shortLabel: 'Ballot-Qualified', maxFocusSlots: 4, badgeColor: '#0284c7', description: 'Unlocks Faction Recruitment, Courting Politicians, Fusion cross-endorsement deals, 4 Focus Slots, and 40 starting Statehouse slates.', nextRequirement: 'Hold >= 1 state legislature, win >= 5% presidential vote, or hold >= 10 combined House/Gov/Senate seats.' },
-  { tier: 3, id: 'federally_recognized', name: 'Federally Recognized Party', shortLabel: 'Recognized', maxFocusSlots: 5, badgeColor: '#7c3aed', description: 'Removes spoiler effect in states where you hold federal/gov office, unlocks Regional Chapter Momentum (+2% neighbor spillover), 5 Focus Slots, and 100 starting Statehouse slates.', nextRequirement: 'Hold >= 5 state legislatures, win >= 10% presidential vote, hold >= 50 House + >= 5 Sen/Gov, or hold >= 10 Sen/Gov.' },
-  { tier: 4, id: 'debate_contender', name: 'Debate-Qualified Contender', shortLabel: 'Contender', maxFocusSlots: 6, badgeColor: '#d97706', description: 'Shatters Media Blackout, guarantees Debate qualification, halves Duverger spoiler in ALL races, 6 Focus Slots, and 250 starting Statehouse slates.', nextRequirement: 'Hold >= 15 state legislatures, win >= 20% presidential vote, or hold >= 100 House + 10 Governors + 10 Senators.' },
+  { tier: 3, id: 'federally_recognized', name: 'Federally Recognized Party', shortLabel: 'Recognized', maxFocusSlots: 5, badgeColor: '#7c3aed', description: 'Removes spoiler effect in states where you hold federal/gov office, unlocks Regional Chapter Momentum (+2% neighbor spillover), 5 Focus Slots, and 100 starting Statehouse slates.', nextRequirement: window.PartyChairData?.INSTITUTIONAL_TIERS?.[3]?.nextRequirement },
+  { tier: 4, id: 'debate_contender', name: 'Debate-Qualified Contender', shortLabel: 'Contender', maxFocusSlots: 6, badgeColor: '#d97706', description: 'Shatters Media Blackout, guarantees Debate qualification, halves Duverger spoiler in ALL races, 6 Focus Slots, and 250 starting Statehouse slates.', nextRequirement: window.PartyChairData?.INSTITUTIONAL_TIERS?.[4]?.nextRequirement },
   { tier: 5, id: 'major_party', name: 'Major Party', shortLabel: 'Major', maxFocusSlots: 7, badgeColor: '#059669', description: 'Full national institutional parity with 7 Party Focus slots and immunity to tactical wasted-vote squeezes.', nextRequirement: 'Maximum institutional standing achieved.' },
 ];
 
@@ -628,7 +628,10 @@ function getPlayerTierInfo(g = game) {
     ? window.PartyChairEngine.getPartyInstitutionalTier(g, 'player')
     : (V07?.getPartyInstitutionalTier ? V07.getPartyInstitutionalTier(g, 'player') : (isMajorParty(g, 'player') ? 5 : 1));
   const catalog = window.PartyChairData?.INSTITUTIONAL_TIERS || FALLBACK_INSTITUTIONAL_TIERS;
-  return catalog.find((t) => t.tier === tierNum) || FALLBACK_INSTITUTIONAL_TIERS.find((t) => t.tier === tierNum) || FALLBACK_INSTITUTIONAL_TIERS[0];
+  const info = catalog.find((t) => t.tier === tierNum) || FALLBACK_INSTITUTIONAL_TIERS.find((t) => t.tier === tierNum) || FALLBACK_INSTITUTIONAL_TIERS[0];
+  if (tierNum !== 0) return info;
+  const status = V07?.evaluateAscensionGauntlet(g, 'player');
+  return { ...info, nextRequirement: status?.requirement || info.nextRequirement };
 }
 
 function getPlayerMaxFocusSlots(g = game) {
@@ -646,7 +649,6 @@ function ascensionGauntletProgressStripMarkup(g = game) {
   const pathMeta = [
     { key: 'grassroots_expansion', label: 'Grassroots Base' },
     { key: 'statehouse_foothold', label: 'Statehouse Foothold' },
-    { key: 'multi_state_footprint', label: 'Multi-State Ballot Footprint' },
     { key: 'popular_vote_beachhead', label: 'Federal Vote Beachhead' },
   ];
   let best = { label: 'Grassroots Base', ratio: 0 };
@@ -667,7 +669,7 @@ function ascensionGauntletProgressStripMarkup(g = game) {
 function institutionalStatusBadgeMarkup(g = game, compact = false) {
   const info = getPlayerTierInfo(g);
   if (info.tier === 0) {
-    const tier0Tooltip = 'Operating on the ideological periphery under intense civic stigma, radioactive ballot scrutiny, and severe media hostility.';
+    const tier0Tooltip = info.description + " " + info.nextRequirement;
     if (compact) {
       return `<span class="v159-resource-tier-line tier-0" style="color:${info.badgeColor}" title="${safe(tier0Tooltip)}"><i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${info.badgeColor}"></i>[ Tier 0 · Extremist Movement ]</span>`;
     }

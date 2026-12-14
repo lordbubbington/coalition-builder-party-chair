@@ -236,7 +236,9 @@
           : Math.round(rawDelta * 1000) / 1000;
 
         const finalMargin = Math.round((initialMargin + recountAdjustment) * 1000) / 1000;
-        const oldWinner = stData.winner;
+        const oldWinner = stData.localWinner || stData.winner;
+        stData.margin = finalMargin;
+        stData.lead = Math.abs(finalMargin);
         let newWinner = oldWinner;
 
         // Check if sign flipped
@@ -247,7 +249,10 @@
         }
 
         const flipped = newWinner !== oldWinner;
-        const ev = Number(stData.ev || 0);
+        // A local flip can transfer only electors awarded to the statewide winner.
+        const fixedAllocation = stData.npvicAwarded || stData.presidentialEvRule === 'proportional_ev';
+        const ev = fixedAllocation ? 0 : stData.isSplitEv
+          ? Math.min(2, stData.evByParty?.[oldWinner] || 0) : Number(stData.ev || 0);
 
         if (flipped) {
           flippedStates.push({
@@ -260,13 +265,16 @@
             recountAdjustment,
           });
 
-          // Adjust Electoral College
-          nextEvByParty[oldWinner] = Math.max(0, (nextEvByParty[oldWinner] || 0) - ev);
-          nextEvByParty[newWinner] = (nextEvByParty[newWinner] || 0) + ev;
-
-          stData.winner = newWinner;
-          stData.margin = finalMargin;
-          stData.lead = Math.abs(finalMargin);
+          stData.localWinner = newWinner;
+          if (!stData.npvicAwarded) stData.winner = newWinner;
+          if (ev > 0) {
+            const allocation = { ...stData.evByParty };
+            allocation[oldWinner] = Math.max(0, (allocation[oldWinner] || 0) - ev);
+            allocation[newWinner] = (allocation[newWinner] || 0) + ev;
+            stData.evByParty = stData.evsByParty = allocation;
+            nextEvByParty[oldWinner] = Math.max(0, (nextEvByParty[oldWinner] || 0) - ev);
+            nextEvByParty[newWinner] = (nextEvByParty[newWinner] || 0) + ev;
+          }
         }
 
         recounts.push({
@@ -288,7 +296,7 @@
 
     const maxEv = Math.max(0, ...Object.values(nextEvByParty));
     if (recounts.length > 0 && flippedStates.length > 0) {
-      if (maxEv < 270) {
+      if (maxEv < (electionResults.evMajorityThreshold || 270)) {
         contingentElectionTriggered = true;
         const Engine = getEngine();
         const tally = typeof Engine.computeHouseDelegationTally === 'function'
@@ -330,6 +338,7 @@
 
     return {
       game: nextGame,
+      byState: nextPresResults,
       recounts,
       flippedStates,
       evByParty: nextEvByParty,

@@ -393,13 +393,14 @@
       playerVoteShare = Number(lastElection.popularVotePercentage[playerParty] ?? 50.0);
     }
 
-    if (lastElection.presidentialWinner) {
+    const presidential = (lastElection.type || lastElection.cycleType) === 'presidential';
+    if (presidential && lastElection.presidentialWinner) {
       wonWhiteHouse = (lastElection.presidentialWinner === playerParty || lastElection.presidentialWinner === 'player');
     }
 
     let verdict = 'Standard Cycle Turnover';
     let shiftPercent = 0;
-    let isLandslide = (playerVoteShare >= 54.0 || wonWhiteHouse);
+    let isLandslide = presidential && (playerVoteShare >= 54.0 || wonWhiteHouse);
     let isCrushingLoss = (playerVoteShare < 46.0 && !wonWhiteHouse);
 
     if (isLandslide) {
