@@ -341,8 +341,12 @@
           return sum(factionSeats(caucus(game, id), c, id).map(({ f, seats: n }) =>
             (stance(f, law, tier, repeal).aligned || (id === sponsor && offer?.sponsorWhips.includes(f.id))) ? n : 0));
         }));
-        const potential = outside + (c.seats[pid] || 0);
-        return { office: c.office, threshold, votes, yes: own + outside, outside, potential };
+        // Each reform victory persuades one more percent of the outside chamber.
+        const reform = !repeal && (law.id === 'ranked_ballots' || /^(votingSystem_approval|legislative_(proportional|mmp|stv|open_list_proportional))$/.test(law.id));
+        const available = sum(Object.values(c.seats)) - (c.seats[pid] || 0);
+        const extra = reform && game.electoralReformMomentum ? Math.min(available - outside, Math.ceil(available * game.electoralReformMomentum / 100)) : 0;
+        const potential = outside + extra + (c.seats[pid] || 0);
+        return { office: c.office, threshold, votes, yes: own + outside + extra, outside: outside + extra, potential };
       });
       check(chambers.length, 'No legislature');
       const pivotal = chambers.every(c => c.potential >= c.threshold) && chambers.some(c => c.outside < c.threshold);
@@ -550,7 +554,10 @@
       game.government.proposals = game.government.proposals.filter(p => !fulfilled(p));
       const entry = { id: law.id, tier, passageCycle: game.year, rampProgress: 0 };
       if (playerBacked || commitments.length) entry.playerBacked = true;
-      if (coalitionConcession) entry.coalitionConcession = true;
+      if (coalitionConcession) {
+        entry.coalitionConcession = true;
+        entry.agreementId = commitments.find(p => p.source === 'Confidence-and-supply' && p.agreementId)?.agreementId;
+      }
       if (!repeal) entries.push(entry);
       if (!stateId) game = api.effects.applyFederalChanges(game, repeal ? null : law, tier, old);
       if (!repeal) game = api.effects.onPassage(game, law, tier, stateId, chambers);

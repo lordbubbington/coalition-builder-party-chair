@@ -1943,6 +1943,78 @@ function priorityParty(game) {
   return game.player?.custom ? 'player' : game.player?.baseTemplateId || 'people';
 }
 
+function priorPresidentialShare(game) {
+  const election = [...(game.elections || [])].reverse().find(e =>
+    (e.type || e.cycleType) === 'presidential' && e.nationalVote);
+  return Number(election?.nationalVote?.[priorityParty(game)] ?? election?.nationalVote?.player ?? 0);
+}
+
+function certifiedPriorityVotes(outcome = {}) {
+  return (outcome.type || outcome.cycleType) === 'midterm'
+    ? outcome.legislature?.nationalVote || outcome.nationalVote || outcome.popularVoteShare || {}
+    : outcome.nationalVote || outcome.presidentialPopularVoteShare || outcome.popularVoteShare || {};
+}
+
+function livePriorityShare(game, poll = window.PartyChairEngine.nationalPoll(game)) {
+  return Number(poll.player ?? poll[priorityParty(game)] ?? 0);
+}
+
+function priorityBallotCount(game) {
+  return window.PartyChairData.STATES.filter(s => !['DC', 'PR'].includes(s.id) &&
+    window.PartyChairEngine.hasBallotAccess(game, priorityParty(game), 'presidential:' + s.id)).length;
+}
+
+// Midterms retain the last presidential map for display. Only count fresh returns.
+function statewidePriorityShares(game, outcome = {}) {
+  const shares = {};
+  const record = (state, votes) => {
+    if (state && votes) shares[state] = Math.max(shares[state] || 0, Number(votes[priorityParty(game)] ?? votes.player ?? 0));
+  };
+  if ((outcome.type || outcome.cycleType) !== 'midterm') {
+    for (const [id, row] of Object.entries(outcome.presidential?.byState || outcome.presidentialResults || {})) record(id, row.shares);
+    for (const [id, votes] of Object.entries(outcome.stateVoteShares || {})) record(id, votes);
+  }
+  for (const row of [...(outcome.senate || []), ...(outcome.governors || [])]) record(row.stateId, row.shares);
+  return shares;
+}
+
+function regionalBastions(game, outcome) {
+  const shares = statewidePriorityShares(game, outcome);
+  return Object.keys(shares).filter(id => shares[id] >= 20 &&
+    ['stateHouseSeatCounts', 'stateSenateSeatCounts'].reduce((n, key) => {
+      const row = (outcome[key] || game[key])?.[id];
+      return n + Number((row?.seatsByParty || row)?.[priorityParty(game)] || 0);
+    }, 0) >= 5);
+}
+
+function activePriorityFactions(game) {
+  return (game.factions || []).filter(f => f.partyId === priorityParty(game) &&
+    f.active !== false && !f.inactive && !f.dissolved && !f.hidden && !f.bolted && !['inactive', 'dissolved', 'bolted'].includes(f.status));
+}
+
+function priorityHappiness(game, f) {
+  return Number(game.factionHappiness?.[f.id] ?? f.happiness ?? game.factionStandings?.[f.id] ?? 0);
+}
+
+function foundingRosterHappy(game, threshold, ids = game.customPriorityTracking?.foundingFactionIds || game.identityCrisis?.foundingFactionIds) {
+  const active = activePriorityFactions(game);
+  return Boolean(ids?.length && ids.every(id => active.some(f => f.id === id && priorityHappiness(game, f) >= threshold)));
+}
+
+function customCycle(game) {
+  return game.cycleNumber ?? 1 + Math.floor((game.year - (game.startYear ?? game.startingYear ?? 2028)) / 2);
+}
+
+function priorityOffices(game) {
+  return (game.sittingMembers || []).filter(m => !m.vacant && m.party === priorityParty(game)).length;
+}
+
+function wonTargetRace(game, outcome, id) {
+  const target = game.customPriorityTracking?.[id]?.targetId;
+  return Boolean(target && outcome?.electedCandidates?.some(c =>
+    c.raceId === target && [priorityParty(game), 'player'].includes(c.party)));
+}
+
 function priorityElectoralResult(game, outcome = {}) {
   const pres = outcome.presidential || {};
   const votes = outcome.evByParty || pres.evByParty || outcome.ev || {};
@@ -2536,13 +2608,13 @@ const OVERALL_PRIORITY_QUESTS = [
       const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const priorVote = game.lastElection?.presidentialVoteShare?.[pid] || 0;
+      const priorVote = priorPresidentialShare(game);
       return isPresYear && isMinor && priorVote < 5.0;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const vote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? outcome?.nationalVoteShare?.[pid] ?? 0;
-      return vote >= 5.0;
+      const votes = certifiedPriorityVotes(outcome);
+      return (outcome?.type || outcome?.cycleType) !== 'midterm' && (votes[pid] ?? votes.player ?? 0) >= 5;
     },
   },
   {
@@ -2551,7 +2623,7 @@ const OVERALL_PRIORITY_QUESTS = [
     difficulty: 'Hard',
     happinessReward: 12,
     acceptanceBonusText: '+2 Fame for Presidential Nominee & Rhetorical Leader.',
-    rewardText: '+12 Member Happiness; permanently clears Media Blackout drag; seeds an allied Super PAC (+$15M).',
+    rewardText: '+12 Member Happiness; permanently clears Media Blackout drag; +$15M to the treasury.',
     description: 'Hit >= 15.0% national polling or finish >= 15.0% national presidential vote.',
     eligibilityRequirementText: 'Minor party; polling or prior vote between 4.0% and 14.9%; Presidential year.',
     isContextual: true,
@@ -2559,16 +2631,15 @@ const OVERALL_PRIORITY_QUESTS = [
       const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const priorVote = game.lastElection?.presidentialVoteShare?.[pid] || 0;
-      const nationalPoll = game.nationalPollShare || (game.player?.baseShare || 0);
-      const val = Math.max(priorVote, nationalPoll);
-      return isPresYear && isMinor && (val >= 4.0 && val < 15.0);
+      const priorVote = priorPresidentialShare(game);
+      const poll = livePriorityShare(game);
+      return isPresYear && isMinor && Math.max(priorVote, poll) >= 4 && Math.max(priorVote, poll) < 15;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const vote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? 0;
-      const poll = game.nationalPollShare || 0;
-      return vote >= 15.0 || poll >= 15.0;
+      const votes = certifiedPriorityVotes(outcome);
+      return (outcome?.type || outcome?.cycleType) !== 'midterm' &&
+        ((votes[pid] ?? votes.player ?? 0) >= 15 || game.peakNationalPollShare >= 15 || livePriorityShare(game) >= 15);
     },
   },
   {
@@ -2582,17 +2653,10 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party missing ballot retention in >= 15 states.',
     isContextual: true,
     checkEligibility: (game) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const isMinor = !['people', 'heritage'].includes(pid);
-      const pBa = game.ballotAccess?.[pid]?.presidential || game.ballotAccess?.[pid] || {};
-      const qualifiedCount = Object.entries(pBa).filter(([k, v]) => k.length === 2 && k !== 'DC' && Boolean(v)).length;
-      return isMinor && (50 - qualifiedCount) >= 15;
+      return !['people', 'heritage'].includes(priorityParty(game)) && priorityBallotCount(game) <= 35;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const pBa = game.ballotAccess?.[pid]?.presidential || game.ballotAccess?.[pid] || {};
-      const qualifiedCount = Object.entries(pBa).filter(([k, v]) => k.length === 2 && k !== 'DC' && Boolean(v)).length;
-      return qualifiedCount >= 50;
+      return priorityBallotCount(game) === 50;
     },
   },
   {
@@ -2636,22 +2700,15 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party < 10% nationally; no state >= 20% yet.',
     isContextual: true,
     checkEligibility: (game) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const isMinor = !['people', 'heritage'].includes(pid);
-      const nationalShare = game.nationalPollShare || (game.player?.baseShare || 0);
-      return isMinor && nationalShare < 10.0;
+      const pid = priorityParty(game);
+      return !['people', 'heritage'].includes(pid) && livePriorityShare(game) < 10 &&
+        !window.PartyChairData.STATES.some(st => {
+          const votes = window.PartyChairEngine.supportByState(game, st, { raceId: 'presidential:' + st.id });
+          return (votes.player ?? votes[pid] ?? 0) >= 20;
+        }) && !Object.values(statewidePriorityShares(game, game.lastElection || {})).some(v => v >= 20);
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const stateVotes = outcome?.stateVoteShares || outcome?.popularVoteByState || {};
-      const hCounts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
-      const sCounts = outcome?.stateSenateSeatCounts || game.stateSenateSeatCounts || {};
-      for (const st of STATES) {
-        const vote = stateVotes[st.id]?.[pid] || 0;
-        const seats = Number(hCounts[st.id]?.[pid] || 0) + Number(sCounts[st.id]?.[pid] || 0);
-        if (vote >= 20.0 && seats >= 5) return true;
-      }
-      return false;
+      return regionalBastions(game, outcome).length > 0;
     },
   },
   {
@@ -2694,7 +2751,8 @@ const OVERALL_PRIORITY_QUESTS = [
       return isMinor && houseSeats < 50 && senateSeats < 15;
     },
     checkCompletion: (game, outcome) => {
-      return Boolean(outcome?.isHungHouse || outcome?.isHungSenate || (outcome?.hungStateChambersCount || 0) >= 2 || game.isHungHouse || game.isHungSenate);
+      return Boolean(outcome?.playerKingmakerHouse || outcome?.playerKingmakerSenate ||
+        new Set(outcome?.pivotalStateChambers || []).size >= 2);
     },
   },
   {
@@ -2709,11 +2767,11 @@ const OVERALL_PRIORITY_QUESTS = [
     isContextual: true,
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const tier = game.partyTiers?.[pid]?.tier ?? game.playerTier ?? 1;
+      const tier = window.PartyChairEngine.getPartyInstitutionalTier(game, pid);
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
       const houseSeats = game.seats || 0;
-      return tier >= 2 && senateSeats === 0 && houseSeats < 5;
+      return !['people', 'heritage'].includes(pid) && tier >= 2 && senateSeats === 0 && houseSeats < 5;
     },
     checkCompletion: (game, outcome) => {
       return (game.poachedLawmakersThisCycle || 0) >= 1;
@@ -2738,7 +2796,7 @@ const OVERALL_PRIORITY_QUESTS = [
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      return (outcome?.ev?.[pid] || 0) >= 1;
+      return (outcome?.presidential?.evByParty?.[pid] ?? outcome?.evByParty?.[pid] ?? outcome?.ev?.[pid] ?? 0) >= 1;
     },
   },
   {
@@ -2755,7 +2813,7 @@ const OVERALL_PRIORITY_QUESTS = [
       const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const poll = game.nationalPollShare || (game.player?.baseShare || 0);
+      const poll = livePriorityShare(game);
       return isPresYear && isMinor && poll >= 10.0;
     },
     checkCompletion: (game, outcome) => {
@@ -2773,15 +2831,16 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party ranked 3rd or lower nationally.',
     isContextual: true,
     checkEligibility: (game) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      return !['people', 'heritage'].includes(pid);
+      const pid = priorityParty(game);
+      const poll = window.PartyChairEngine.nationalPoll(game);
+      return !['people', 'heritage'].includes(pid) && Object.entries(poll)
+        .filter(([id, share]) => ![pid, 'player', 'independent', 'other'].includes(id) && share > livePriorityShare(game, poll)).length >= 2;
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const myVote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? 0;
-      const demVote = outcome?.presidentialPopularVoteShare?.people ?? outcome?.popularVoteShare?.people ?? 0;
-      const gopVote = outcome?.presidentialPopularVoteShare?.heritage ?? outcome?.popularVoteShare?.heritage ?? 0;
-      return myVote > 0 && (myVote > demVote || myVote > gopVote);
+      const votes = certifiedPriorityVotes(outcome);
+      const myVote = votes[pid] ?? votes.player ?? 0;
+      return myVote > votes.people || myVote > votes.heritage;
     },
   },
   {
@@ -2797,15 +2856,13 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
-      const poll = game.nationalPollShare || (game.player?.baseShare || 0);
+      const poll = livePriorityShare(game);
       return isMinor && poll >= 6.0;
     },
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const myVote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? 0;
-      const foundingFactions = (game.factions || []).filter((f) => (game.identityCrisis?.foundingFactionIds || []).includes(f.id) || f.status === 'leading');
-      const minFoundingHap = foundingFactions.length ? Math.min(...foundingFactions.map((f) => f.happiness ?? 70)) : 70;
-      return myVote >= 10.0 && minFoundingHap >= 60 && !game.puristFactionBolted;
+      const votes = certifiedPriorityVotes(outcome);
+      return (votes[priorityParty(game)] ?? votes.player ?? 0) >= 10 &&
+        foundingRosterHappy(game, 60) && !game.puristFactionBolted;
     },
   },
   {
@@ -2820,9 +2877,9 @@ const OVERALL_PRIORITY_QUESTS = [
     isContextual: false,
     checkEligibility: () => true,
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const myFactions = (game.factions || []).filter((f) => f.partyId === pid);
-      return myFactions.length > 0 && myFactions.every((f) => (f.happiness ?? 0) >= 65);
+      const active = activePriorityFactions(game);
+      return active.length > 0 && (game.minimumFactionHappiness ?? 100) >= 65 &&
+        active.every(f => priorityHappiness(game, f) >= 65);
     },
   },
   {
@@ -2859,13 +2916,10 @@ const OVERALL_PRIORITY_QUESTS = [
       const sitting = game.sittingMembers || [];
       const seats = sitting.filter((m) => (m.party === pid || m.caucus === pid) && ['house', 'senate', 'governor'].includes(m.office)).length;
       if (seats < 1) return false;
-      return STATES.some((st) => Math.abs(st.basePartisanLean || st.partisanLean || 0) >= 5.0);
+      return window.PartyChairEngine.hostilePriorityRaces(game, 5).length > 0;
     },
     checkCompletion: (game, outcome) => {
-      const targetId = game.priorities?.targetStateId || game.priorities?.targetScope || 'OH';
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const wonInTarget = (outcome?.electedCandidates || []).some((c) => (c.party === pid || c.caucus === pid) && (c.stateId === targetId || c.state === targetId));
-      return Boolean(wonInTarget);
+      return wonTargetRace(game, outcome, 'crack-opponent-stronghold');
     },
   },
   {
@@ -2885,13 +2939,10 @@ const OVERALL_PRIORITY_QUESTS = [
       const sitting = game.sittingMembers || [];
       const seats = sitting.filter((m) => (m.party === pid || m.caucus === pid) && ['house', 'senate', 'governor'].includes(m.office)).length;
       if (seats < 1) return false;
-      return STATES.some((st) => Math.abs(st.basePartisanLean || st.partisanLean || 0) >= 10.0);
+      return window.PartyChairEngine.hostilePriorityRaces(game, 10).length > 0;
     },
     checkCompletion: (game, outcome) => {
-      const targetId = game.priorities?.targetStateId || game.priorities?.targetScope || 'WY';
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const wonInTarget = (outcome?.electedCandidates || []).some((c) => (c.party === pid || c.caucus === pid) && (c.stateId === targetId || c.state === targetId));
-      return Boolean(wonInTarget);
+      return wonTargetRace(game, outcome, 'crack-opponents-fortress');
     },
   },
   // =========================================================================
@@ -2909,19 +2960,10 @@ const OVERALL_PRIORITY_QUESTS = [
     customOnly: true,
     isContextual: true,
     checkEligibility: (game) => {
-      const isCustom = Boolean(game.player?.custom);
-      const cycle = game.cycleNumber || Math.round(((game.year || 2028) - 2028) / 2) + 1;
-      const debutOffices = game.customPriorityTracking?.debutOfficesCount || (game.sittingMembers || []).filter((m) => m.party === 'player').length;
-      return isCustom && cycle === 2 && debutOffices >= 1;
+      return Boolean(game.player?.custom && customCycle(game) === 2 && game.customPriorityTracking?.debutOfficesCount >= 1);
     },
     checkCompletion: (game, outcome) => {
-      const pid = 'player';
-      const sitting = game.sittingMembers || [];
-      const currentOffices = sitting.filter((m) => m.party === pid).length;
-      const debutOffices = game.customPriorityTracking?.debutOfficesCount || 1;
-      const foundingFactions = (game.factions || []).filter((f) => f.partyId === pid && (f.status === 'leading' || (game.identityCrisis?.foundingFactionIds || []).includes(f.id)));
-      const minHap = foundingFactions.length ? Math.min(...foundingFactions.map((f) => f.happiness ?? 70)) : 70;
-      return currentOffices >= debutOffices && minHap >= 60;
+      return priorityOffices(game) >= game.customPriorityTracking?.debutOfficesCount && foundingRosterHappy(game, 60);
     },
   },
   {
@@ -2936,15 +2978,12 @@ const OVERALL_PRIORITY_QUESTS = [
     customOnly: true,
     isContextual: true,
     checkEligibility: (game) => {
-      const isCustom = Boolean(game.player?.custom);
-      const hasMerger = (game.dissolvedParties || []).length > 0;
-      const cycle = game.cycleNumber || Math.round(((game.year || 2028) - 2028) / 2) + 1;
-      return isCustom && hasMerger && cycle <= 2;
+      return Boolean(game.player?.custom && customCycle(game) === 1 && game.customPriorityTracking?.mergedFactionIds?.length);
     },
     checkCompletion: (game, outcome) => {
-      const pid = 'player';
-      const mergedFactions = (game.factions || []).filter((f) => f.partyId === pid);
-      return mergedFactions.every((f) => (f.happiness ?? 0) >= 35) && !game.factionBoltedThisCycle;
+      const ids = game.customPriorityTracking?.mergedFactionIds;
+      return customCycle(game) === 1 && foundingRosterHappy(game, 35, ids) &&
+        !ids.some(id => game.boltedFactionIds?.includes(id));
     },
   },
   {
@@ -2959,14 +2998,11 @@ const OVERALL_PRIORITY_QUESTS = [
     customOnly: true,
     isContextual: true,
     checkEligibility: (game) => {
-      return Boolean(game.player?.custom && game.player?.customOrigin === 'major_schism' && game.player?.schismParentPartyId);
+      return Boolean(game.player?.custom && ['major_schism', 'party_schism'].includes(game.player?.customOrigin) && game.player?.schismParentPartyId);
     },
     checkCompletion: (game, outcome) => {
-      const pid = 'player';
-      const parentId = game.player?.schismParentPartyId || 'people';
-      const myVote = outcome?.presidentialPopularVoteShare?.[pid] ?? outcome?.popularVoteShare?.[pid] ?? 0;
-      const parentVote = outcome?.presidentialPopularVoteShare?.[parentId] ?? outcome?.popularVoteShare?.[parentId] ?? 0;
-      return myVote > parentVote;
+      const votes = certifiedPriorityVotes(outcome);
+      return votes.player > votes[game.player.schismParentPartyId];
     },
   },
   {
@@ -2984,12 +3020,10 @@ const OVERALL_PRIORITY_QUESTS = [
       return Boolean(game.player?.custom && game.founderLegacy?.postSuccessionCyclePending);
     },
     checkCompletion: (game, outcome) => {
-      const pid = 'player';
-      const factions = (game.factions || []).filter((f) => f.partyId === pid);
-      const okFactions = factions.every((f) => (f.happiness ?? 0) >= 35);
-      const baselineSeats = game.founderLegacy?.preSuccessionBaseline?.seats || 0;
-      const currentSeats = (game.sittingMembers || []).filter((m) => m.party === pid).length;
-      return okFactions && currentSeats >= baselineSeats;
+      const active = activePriorityFactions(game);
+      return Boolean(game.founderLegacy?.postSuccessionCyclePending && active.length &&
+        active.every(f => priorityHappiness(game, f) >= 35) &&
+        priorityOffices(game) >= (game.customPriorityTracking?.debutOfficesCount ?? game.founderLegacy.preSuccessionBaseline?.seats ?? 0));
     },
   },
   {
@@ -3004,12 +3038,11 @@ const OVERALL_PRIORITY_QUESTS = [
     customOnly: true,
     isContextual: true,
     checkEligibility: (game) => {
-      return Boolean(game.player?.custom && (game.customPriorityTracking?.hasSpoiledRace || (game.lastElection?.spoiledRacesCount || 0) > 0));
+      return Boolean(game.player?.custom && game.customPriorityTracking?.spoiledRaceIds?.length);
     },
     checkCompletion: (game, outcome) => {
-      const pid = 'player';
-      const wonSpoiled = (outcome?.electedCandidates || []).some((c) => (c.party === pid || c.caucus === pid) && (game.customPriorityTracking?.spoiledRaceIds || []).includes(c.raceId || c.id));
-      return wonSpoiled || (outcome?.electedCandidates || []).some((c) => c.party === pid);
+      return Boolean(outcome?.electedCandidates?.some(c => c.party === 'player' &&
+        game.customPriorityTracking?.spoiledRaceIds?.includes(c.raceId)));
     },
   },
   {
@@ -3031,12 +3064,10 @@ const OVERALL_PRIORITY_QUESTS = [
       return isCustom && hasOffice;
     },
     checkCompletion: (game, outcome) => {
-      const homeState = game.player?.foundingStateId || 'PA';
-      const pid = 'player';
-      const homeVote = outcome?.stateVoteShares?.[homeState]?.[pid] ?? outcome?.popularVoteByState?.[homeState]?.[pid] ?? 0;
-      const chambers = outcome?.stateLegislatures?.[homeState] || game.stateLegislatures?.[homeState] || [];
-      const holdsChamber = Array.isArray(chambers) && chambers.includes(pid);
-      return homeVote >= 25.0 && holdsChamber;
+      const home = game.player?.foundingStateId;
+      return statewidePriorityShares(game, outcome)[home] >= 25 &&
+        ['stateHouseSeatCounts', 'stateSenateSeatCounts'].some(key =>
+          chamberMajority((outcome[key] || game[key])?.[home]) === 'player');
     },
   },
   {
@@ -3072,11 +3103,14 @@ const OVERALL_PRIORITY_QUESTS = [
     customOnly: true,
     isContextual: true,
     checkEligibility: (game) => {
-      return Boolean(game.player?.custom && (game.isHungHouse || game.isHungSenate || (game.hungStateChambersCount || 0) > 0));
+      return Boolean(game.player?.custom && (game.pendingKingmakerNegotiations?.some(n => n.playerSeats > 0 &&
+        (n.canKingmakeDem || n.canKingmakeRep || n.isThirdPartyPlurality)) ||
+        game.kingmakerAgreements?.some(a => a.playerPivotal && a.year >= game.year - 2 && a.concession !== 'none')));
     },
     checkCompletion: (game, outcome) => {
       return Object.values(game.government?.statuteBook?.states || {}).some(entries =>
-        entries.some(e => e.coalitionConcession && [game.year, game.year - 2].includes(e.passageCycle)));
+        entries.some(e => e.coalitionConcession && [game.year, game.year - 2].includes(e.passageCycle) &&
+          game.kingmakerAgreements?.some(a => a.playerPivotal && a.id === e.agreementId && a.year >= game.year - 2)));
     },
   },
   {
@@ -3092,11 +3126,11 @@ const OVERALL_PRIORITY_QUESTS = [
     isContextual: true,
     checkEligibility: (game) => {
       const isCustom = Boolean(game.player?.custom);
-      const standouts = game.stateLegStandouts?.player || (game.sittingMembers || []).filter((m) => m.office === 'stateLeg' && m.party === 'player');
+      const standouts = game.stateLegStandouts?.player || (game.sittingMembers || []).filter(m => m.office === 'stateLeg' && m.party === 'player' && m.isStateLegStandout);
       return isCustom && standouts.length >= 1;
     },
     checkCompletion: (game, outcome) => {
-      return (game.customPriorityTracking?.promotedStandoutsCount || 0) >= 2;
+      return (outcome?.promotedStandoutIds?.length || 0) >= 2;
     },
   }
 ];
@@ -15204,6 +15238,7 @@ window.PartyChairData = Object.assign(window.PartyChairData || {}, {
   MEMBERS,
   MINOR_PARTY_FOUNDING_FACTIONS,
   OCTOBER_SURPRISES,
+  priorityBallotCount, regionalBastions, certifiedPriorityVotes, activePriorityFactions, priorityHappiness, priorityOffices, customCycle,
   isPresidentialElectionYear, heldPresidencyRecently, chamberMajority, stateLegSeatCount, signatureDomain, samePresident,
   OVERALL_PRIORITY_QUESTS,
   OVERLAPPING_REGIONS,

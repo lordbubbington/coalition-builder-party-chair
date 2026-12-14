@@ -44,6 +44,7 @@ const mockLocalStorage = {
 };
 
 const sandbox = {
+  GovernmentUI: { bind() {} },
   window: {},
   document: mockDocument,
   localStorage: mockLocalStorage,
@@ -110,84 +111,31 @@ function loadScript(relPath) {
   const renderSelector = sandbox.window.renderTargetTerritorySelectorMarkup || sandbox.window.PartyChairApp?.renderTargetTerritorySelectorMarkup;
   assert(typeof renderSelector === 'function', 'renderTargetTerritorySelectorMarkup is exported and callable');
 
-  const quest = {
-    id: 'crack-opponent-stronghold',
-    name: 'Crack an Opponent Stronghold',
-    isTargetable: true,
-  };
-
   const game = {
-    player: { id: 'people', baseTemplateId: 'people' },
+    player: { id: 'player', baseTemplateId: 'people' },
     priorities: { handLocked: false },
-    customPriorityTracking: {},
+    activeSenateRaces: ['AL','CA'],
+    activeGubernatorialStates: ['AL'],
+    currentHouseMap: { districts: [
+      { id: 'AL-1', stateId: 'AL', lean: -5 },
+      { id: 'AL-2', stateId: 'AL', lean: -4.99 },
+      { id: 'CA-1', stateId: 'CA', lean: 10 },
+    ] },
   };
-
-  // Known shares matrix with above-threshold, exact-threshold, and below-threshold values
-  const knownShares = {
-    OH: 58.0, // Qualifying (>= 55%)
-    WY: 65.0, // Qualifying (>= 55%)
-    TX: 55.0, // Exact threshold (>= 55%)
-    PA: 50.0, // Non-qualifying (< 55%)
-    FL: 54.9, // Just below threshold (< 55%)
-    CA: 35.0, // Non-qualifying (< 55%)
-    VT: 30.0, // Non-qualifying (< 55%)
-  };
-
-  const html = renderSelector(game, quest, 'OH', knownShares);
-  assert(Boolean(html && html.includes('<select')), 'Selector HTML markup renders successfully');
-
-  // Parse options from rendered HTML
-  const optionRegex = /<option\s+value="([^"]+)"([^>]*)>([\s\S]*?)<\/option>/g;
-  const options = [];
-  let match;
-  while ((match = optionRegex.exec(html)) !== null) {
-    const stateId = match[1];
-    const attrs = match[2];
-    const text = match[3];
-    const isDisabled = attrs.includes('disabled');
-    const isSelected = attrs.includes('selected');
-    options.push({ stateId, attrs, text, isDisabled, isSelected });
-  }
-
-  assert(options.length === 50, `Selector includes all 50 states (got ${options.length})`);
-
-  // 1. Assert only >= 55% states are targetable
-  console.log('\n--- Checking Targetability & Disabled Status ---');
-  const ohOption = options.find((o) => o.stateId === 'OH');
-  const wyOption = options.find((o) => o.stateId === 'WY');
-  const txOption = options.find((o) => o.stateId === 'TX');
-  const paOption = options.find((o) => o.stateId === 'PA');
-  const flOption = options.find((o) => o.stateId === 'FL');
-  const caOption = options.find((o) => o.stateId === 'CA');
-
-  assert(ohOption && !ohOption.isDisabled, 'OH (58%) is targetable (not disabled)');
-  assert(wyOption && !wyOption.isDisabled, 'WY (65%) is targetable (not disabled)');
-  assert(txOption && !txOption.isDisabled, 'TX (55% exact) is targetable (not disabled)');
-  assert(paOption && paOption.isDisabled, 'PA (50%) is non-targetable (disabled)');
-  assert(flOption && flOption.isDisabled, 'FL (54.9%) is non-targetable (disabled)');
-  assert(caOption && caOption.isDisabled, 'CA (35%) is non-targetable (disabled)');
-
-  // 2. Assert threshold states render the qualifying flag
-  console.log('\n--- Checking Qualifying Flag Rendering ---');
-  assert(ohOption.text.includes('★ Hostile Stronghold') || ohOption.text.includes('Stronghold'), 'OH renders qualifying stronghold flag');
-  assert(wyOption.text.includes('★ Hostile Stronghold') || wyOption.text.includes('Stronghold'), 'WY renders qualifying stronghold flag');
-  assert(txOption.text.includes('★ Hostile Stronghold') || txOption.text.includes('Stronghold'), 'TX (threshold boundary) renders qualifying stronghold flag');
-  assert(!paOption.text.includes('★ Hostile Stronghold'), 'PA (< 55%) does NOT render qualifying stronghold flag');
-  assert(!flOption.text.includes('★ Hostile Stronghold'), 'FL (< 55%) does NOT render qualifying stronghold flag');
-
-  // 3. Assert Rule 7 compliance: label copy contains no numeric strings / percentages
-  console.log('\n--- Checking Rule 7 (No Raw Numbers / Percentages) ---');
-  options.forEach((opt) => {
-    assert(!opt.text.includes('%'), `Option ${opt.stateId} contains no percentage sign: "${opt.text}"`);
-    assert(!/\d/.test(opt.text), `Option ${opt.stateId} contains no numeric digits: "${opt.text}"`);
-  });
-
-  // Check label text as well
-  const labelMatch = html.match(/<label[^>]*>([\s\S]*?)<\/label>/);
-  if (labelMatch) {
-    assert(!labelMatch[1].includes('%'), 'Label contains no percentage sign');
-    assert(!/\d/.test(labelMatch[1]), 'Label contains no numeric digits');
-  }
+  const quest = sandbox.PartyChairData.OVERALL_PRIORITY_QUESTS.find(q => q.id === 'crack-opponent-stronghold');
+  const html = renderSelector(game, quest, 'house:AL-1');
+  assert(html.includes('<select'), 'Selector renders for a targetable Priority');
+  assert(html.includes('value="house:AL-1" selected'), 'Exact threshold district is selectable by race ID');
+  assert(!html.includes('house:AL-2'), 'District just under the threshold is excluded');
+  assert(html.includes('senate:AL') && html.includes('governor:AL'), 'Statewide races remain distinct');
+  assert(!html.includes('senate:CA') && !html.includes('house:CA-1'), 'Friendly lean is excluded');
+  const fortress = sandbox.PartyChairData.OVERALL_PRIORITY_QUESTS.find(q => q.id === 'crack-opponents-fortress');
+  assert(!renderSelector(game, fortress).includes('house:AL-1'), 'Fortress has a higher threshold');
+  game.player.baseTemplateId = 'heritage';
+  game.priorities.handLocked = true;
+  const reversed = renderSelector(game, fortress, 'house:CA-1');
+  assert(reversed.includes('house:CA-1') && !reversed.includes('senate:AL'), 'Hostility reverses with player party');
+  assert(reversed.includes('disabled'), 'Selector locks with the hand');
 
   console.log(`\n✅ All REQ-255 stronghold qualifier checks passed (${passedTests}/${totalTests} assertions).`);
   process.exit(0);

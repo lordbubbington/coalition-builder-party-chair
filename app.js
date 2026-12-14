@@ -2502,67 +2502,13 @@ function majorPrioritiesConfirmModalMarkup() {
   `;
 }
 
-// REQ-255: Targetable Opponent Stronghold Dropdown Qualification Indicator (>= 55% opponent share)
-function renderTargetTerritorySelectorMarkup(game, quest, currentTarget, knownSharesMatrix) {
-  if (!quest?.isTargetable) return '';
-  const tracking = game?.customPriorityTracking?.[quest.id] || {};
-  let selectedId = currentTarget || tracking.targetId || 'PA';
-  const isLocked = Boolean(game?.priorities?.handLocked || game?.prioritiesLocked);
-  const playerPid = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
-
-  const getOpponentShare = (st) => {
-    if (knownSharesMatrix) {
-      const entry = knownSharesMatrix[st.id] !== undefined ? knownSharesMatrix[st.id] : knownSharesMatrix[st.name];
-      if (typeof entry === 'number') {
-        return entry <= 1.0 ? entry * 100 : entry;
-      }
-      if (entry && typeof entry === 'object') {
-        if (typeof entry.opponentShare === 'number') return entry.opponentShare <= 1.0 ? entry.opponentShare * 100 : entry.opponentShare;
-        if (typeof entry.opponent === 'number') return entry.opponent <= 1.0 ? entry.opponent * 100 : entry.opponent;
-        const shares = Object.entries(entry).filter(([p]) => p !== playerPid && p !== 'player').map(([_, v]) => Number(v) || 0);
-        if (shares.length > 0) {
-          const maxVal = Math.max(...shares);
-          return maxVal <= 1.0 ? maxVal * 100 : maxVal;
-        }
-      }
-    }
-    try {
-      if (typeof window?.PartyChairEngine?.supportByState === 'function') {
-        const support = window.PartyChairEngine.supportByState(game, st);
-        const rivalShares = Object.entries(support).filter(([pid]) => pid !== playerPid && pid !== 'player').map(([_, v]) => Number(v) || 0);
-        if (rivalShares.length > 0) return Math.max(...rivalShares);
-      }
-    } catch (_) {}
-    const baseLean = Math.abs(st.basePartisanLean || st.partisanLean || 0);
-    return 50 + baseLean;
-  };
-
-  const isStrongholdQuest = quest.id === 'crack-opponent-stronghold';
-  const threshold = 55.0;
-
-  if (isStrongholdQuest) {
-    const selectedStateObj = STATES.find((s) => s.id === selectedId) || STATES[0];
-    if (getOpponentShare(selectedStateObj) < threshold) {
-      const firstQualifying = STATES.find((s) => getOpponentShare(s) >= threshold);
-      if (firstQualifying) selectedId = firstQualifying.id;
-    }
-  }
-
-  const optionsHtml = STATES.map((st) => {
-    const oppShare = getOpponentShare(st);
-    const qualifies = !isStrongholdQuest || oppShare >= threshold;
-    const isSelected = selectedId === st.id;
-
-    if (isStrongholdQuest) {
-      if (qualifies) {
-        return `<option value="${st.id}" ${isSelected ? 'selected' : ''}>★ Hostile Stronghold · ${st.name} (${st.id})</option>`;
-      } else {
-        return `<option value="${st.id}" disabled style="color:var(--dim)">${st.name} (${st.id}) · Uncontested Ground</option>`;
-      }
-    }
-    return `<option value="${st.id}" ${isSelected ? 'selected' : ''}>${st.name} (${st.id})</option>`;
-  }).join('');
-
+function renderTargetTerritorySelectorMarkup(game, quest, currentTarget) {
+  if (!quest?.minHostileLean) return '';
+  const isLocked = Boolean(game.priorities?.handLocked || game.prioritiesLocked);
+  const races = window.PartyChairEngine.hostilePriorityRaces(game, quest.minHostileLean);
+  const optionsHtml = races.map(r =>
+    `<option value="${safe(r.id)}" ${r.id === currentTarget ? 'selected' : ''}>${safe(r.id)} · ${r.hostile} points hostile</option>`
+  ).join('');
   return `
     <div style="margin:8px 0">
       <label style="font-size:11px;font-weight:700;color:var(--gold);display:block;margin-bottom:3px">Target Territory:</label>
@@ -2683,6 +2629,7 @@ function step2PrioritiesMarkup() {
               </button>
             ` : ''}
           </div>
+          ${quest.id === 'secure-50-state-ballot' ? `<b>${window.PartyChairData.priorityBallotCount(game)}/50 states qualified</b>` : ''}
           <div class="main-priority-goal">${safe(quest.description)}</div>
           <div class="main-priority-bonus">
             ⚡ <b>Acceptance:</b> ${safe(quest.acceptanceBonusText || 'None')}
@@ -3782,17 +3729,16 @@ function step4WorkMarkup() {
         <!-- 3. Court Politician to Caucus / Defect -->
         <div class="action-card" style="border-color:#1abc9c88;background:linear-gradient(145deg,#102624,#111b26)">
           <div class="action-head"><i style="color:#1abc9c">🤝</i><b>Court Politician to Caucus / Defect</b><span>50 PP · Free ($0M)</span></div>
-          <p>Court sitting Senators, Governors, and House members to switch party affiliation. Requires Tier 3 (or Happiness ≤ 10) and 50 PP in Recruitment.</p>
+          <p>Court sitting Senators, Governors, and House members to switch party affiliation. ${game.poachingHappinessGateBonus ? 'Priority allows Happiness up to 48.' : 'Requires Tier 3 (or Happiness ≤ 10).'} Costs 50 PP in Recruitment.</p>
           ${(() => {
             const pTier = (typeof getPartyInstitutionalTier === 'function')
               ? getPartyInstitutionalTier(game, identity)
               : (window.PartyChairEngine?.getPartyInstitutionalTier ? window.PartyChairEngine.getPartyInstitutionalTier(game, identity) : 5);
             const allNonPlayer = (game.sittingMembers || []).filter((m) => m && !m.vacant && m.party !== identity);
-            const eligibleTargets = pTier < 3
-              ? allNonPlayer.filter((m) => Number(m.happiness ?? 50) <= 10)
-              : allNonPlayer.filter((m) => m.party === 'independent' || Number(m.happiness ?? 50) <= 40);
+            const eligibleTargets = allNonPlayer.filter(m => ['house', 'senate', 'governor'].includes(m.office) &&
+              Number(m.happiness ?? 50) <= window.PartyChairEngine.poachingHappinessLimit(game, m, pTier));
 
-            if (pTier < 3 && eligibleTargets.length === 0) {
+            if (pTier < 3 && !game.poachingHappinessGateBonus && eligibleTargets.length === 0) {
               return `<div class="inline-controls" style="flex-direction:column;align-items:stretch;gap:6px">
                 <div class="v07-warn-note" style="margin:4px 0;font-size:12px;color:#f87171;line-height:1.4">
                   <b>Tier 3 Required:</b> Courting sitting lawmakers requires Tier 3 (unless lawmaker Happiness ≤ 10).
@@ -3900,10 +3846,8 @@ function step4WorkMarkup() {
         <!-- 9. Launch Presidential Ballot Access Petition Drive -->
         ${(() => {
           const allJurisdictions = STATES.some((s) => s.id === 'DC') ? STATES : [...STATES, { id: 'DC', name: 'District of Columbia' }];
-          const uncertified = allJurisdictions.filter((s) => {
-            const acc = game?.ballotAccess?.[identity];
-            return !(acc && (acc.presidential?.[s.id] || acc[s.id]));
-          });
+          const uncertified = allJurisdictions.filter(s =>
+            !window.PartyChairEngine.hasBallotAccess(game, identity, 'presidential:' + s.id));
           const certifiedCount = allJurisdictions.length - uncertified.length;
           const batchHint = certifiedCount < 35 ? '5–10 remaining states' : '3–5 remaining states';
           return `
@@ -8748,7 +8692,7 @@ function getFieldDirectorDispatch(state, game) {
 
   const groundIntel = chapters >= 1
     ? `Local machinery operates with ${chapters} active state chapter${chapters === 1 ? '' : 's'}, generating +$${(chapters * 100).toLocaleString()}K and +${(chapters * 500).toLocaleString()} voters per cycle.`
-    : `No state chapters established yet; opening a chapter ($1M) generates +$100K and +500 voters in this state each cycle.`;
+    : `No state chapters established yet; opening a chapter ($${game.ballotPetitionCostMultiplier ?? 1}M) generates +$100K and +500 voters in this state each cycle.`;
 
   const donorNote = visits > 0
     ? `Surrogate donor tours have visited this state ${visits} time${visits === 1 ? '' : 's'}; repeat appeals will encounter diminishing returns from donor fatigue.`
@@ -9131,7 +9075,7 @@ function statesTabMarkup() {
     <section class="panel section-panel">
       <div class="section-heading">
         <div><div class="eyebrow">Fullscreen 50-State Directory</div><h2>States, Chapters & Sitting Officials</h2>
-${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) === 0 ? '<div style="font-size:12px;color:#fcd34d;margin:6px 0;">Tip: Establish your first state chapter ($1M) to earn +$100K and +500 voters in that state each cycle when moving to off-cycle elections.</div>' : ''}</div>
+${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) === 0 ? '<div style="font-size:12px;color:#fcd34d;margin:6px 0;">Tip: Establish your first state chapter to earn +$100K and +500 voters in that state each cycle when moving to off-cycle elections.</div>' : ''}</div>
         <span class="turnout-chip">${totalPlayerStateChapters().toLocaleString()} Total Player Chapters</span>
       </div>
 
@@ -9236,7 +9180,7 @@ ${Object.values(game?.chapters || {}).reduce((a, b) => a + (Number(b) || 0), 0) 
               <small>Party Chapters</small>
               <b>${activeChapters} Player · ${rivalChapters} Rival</b>
               <span>Includes Youth Chapters (active organizational category)</span>
-              <button type="button" class="button button-small" data-quick-chapter="${activeState.id}" ${game.phase === 'complete' || game.treasury < 1 ? 'disabled' : ''}>Open State Chapter ($1M)</button>
+              <button type="button" class="button button-small" data-quick-chapter="${activeState.id}" ${game.phase === 'complete' || game.treasury < (game.ballotPetitionCostMultiplier ?? 1) ? 'disabled' : ''}>Open State Chapter ($${game.ballotPetitionCostMultiplier ?? 1}M)</button>
             </div>
             <div class="v07-kpi-box">
               <small>State Legislature & Statutes</small>
@@ -9632,7 +9576,7 @@ function step1LeadershipAndBylawsMarkup() {
         const rawChapterSel = actionStateSelections['chapter-state'];
         const selectedChapterState = rawChapterSel || (stateChaptersFor(mapState) >= maxChapters ? firstOpenChapterState : mapState);
         const stateChapterOptions = STATES.map((s) => `<option value="${s.id}" ${s.id === selectedChapterState ? 'selected' : ''}>${s.id} · ${safe(s.name)} (${stateChaptersFor(s.id)} chapters)</option>`).join('');
-        const chCost = 1;
+        const chCost = game.ballotPetitionCostMultiplier ?? 1;
         const costBadge = chCost === 0 ? 'Free ($0M)' : `$${chCost}M`;
         const selChapCount = stateChaptersFor(selectedChapterState);
         const chapterMaxed = selChapCount >= maxChapters;
@@ -9679,7 +9623,7 @@ function step1LeadershipAndBylawsMarkup() {
           <!-- 4. Open a State Chapter (50 States) -->
           <div class="action-card">
             <div class="action-head"><i>✳</i><b>Open a State Chapter (50 States)</b><span>${costBadge}</span></div>
-            <p>Costs $1M to set up. Each chapter grants <b>+$100K/cycle</b> treasury and <b>+500 voters/cycle</b> in its state (applied when moving to Off-Cycle Elections).${chapterMaxed ? ` <strong class="neg">Max Chapters Reached (${maxChapters}/${maxChapters})</strong>` : ''}</p>
+            <p>Costs ${costBadge} to set up. Each chapter grants <b>+$100K/cycle</b> treasury and <b>+500 voters/cycle</b> in its state (applied when moving to Off-Cycle Elections).${chapterMaxed ? ` <strong class="neg">Max Chapters Reached (${maxChapters}/${maxChapters})</strong>` : ''}</p>
             <div class="inline-controls">
               <select id="chapter-state">${stateChapterOptions}</select>
               <button type="button" class="button button-small v09-btn-chapter-75" data-action="chapter" ${chapDisabledAttr} ${chapTitleAttr}>${chapterMaxed ? `Max (${maxChapters}/${maxChapters})` : 'Open State Chapter'}</button>
@@ -14152,8 +14096,7 @@ function bind() {
   }));
   document.querySelectorAll('[data-targetable-select]').forEach((sel) => sel.addEventListener('change', (e) => {
     const questId = sel.dataset.targetableSelect;
-    const targetStateId = e.target.value;
-    dispatchAction('select-main-priority', { questId, targetStateId });
+    dispatchAction('select-main-priority', { questId, targetScope: 'race', targetId: e.target.value });
     render();
   }));
   document.querySelector('#btn-lock-main-priorities')?.addEventListener('click', () => {

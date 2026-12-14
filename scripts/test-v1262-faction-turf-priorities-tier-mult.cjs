@@ -232,10 +232,12 @@ assert.strictEqual(impBrand.checkCompletion({ player: { baseTemplateId: 'green' 
 assert.strictEqual(impBrand.checkCompletion({ player: { baseTemplateId: 'green' }, startingPartyApproval: 40, partyApprovals: { green: { approval: 47 } } }), true, 'improving-brand must work with object partyApprovals');
 assert.strictEqual(impBrand.checkCompletion({ player: { baseTemplateId: 'green' }, startingPartyApproval: 40, partyApprovals: { green: 43 } }), false, 'improving-brand must stay false when gain < 6');
 
-// 6d. become-the-kingmaker triggers on hung house/senate/state chambers
+// 6d. A hung chamber only qualifies if the player's votes are pivotal.
 const kingmaker = byId('become-the-kingmaker');
-assert.strictEqual(kingmaker.checkCompletion(gMinor, { isHungHouse: true }), true, 'become-the-kingmaker must trigger on hung House');
-assert.strictEqual(kingmaker.checkCompletion(gMinor, { isHungHouse: false, isHungSenate: false, hungStateChambersCount: 2 }), true, 'become-the-kingmaker must trigger on >=2 hung state chambers');
+assert.strictEqual(kingmaker.checkCompletion(gMinor, { isHungHouse: true, hungStateChambersCount: 2 }), false);
+assert.strictEqual(kingmaker.checkCompletion(gMinor, { playerKingmakerHouse: true }), true);
+assert.strictEqual(kingmaker.checkCompletion(gMinor, { playerKingmakerSenate: true }), true);
+assert.strictEqual(kingmaker.checkCompletion(gMinor, { pivotalStateChambers: ['PA-house', 'PA-senate'] }), true);
 
 // 6e. build-up-the-bench enriches electedCandidates with traits/fame via normalizeOutcomeForQuests
 const benchQ = byId('build-up-the-bench');

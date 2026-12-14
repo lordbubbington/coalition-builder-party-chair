@@ -288,6 +288,7 @@
       finalCost *= 0.50;
     }
 
+    if (isPlayerMatch) finalCost *= game.ballotPetitionCostMultiplier ?? 1;
     const autopsyDiscountPct = isPlayerMatch
       ? Math.max(0, Math.min(90, Number(game?.autopsyPetitionCostDiscountPct ?? game?.petitionCostDiscountPct ?? 0)))
       : 0;
@@ -325,9 +326,10 @@
     const certified = [];
     const remaining = [];
     allIds.forEach((stId) => {
-      const holdsOffice = eng?.partyHoldsAnyOfficeInState ? eng.partyHoldsAnyOfficeInState(game, partyId, stId) : false;
-      const hasFoothold = eng?.partyHasStateFoothold ? eng.partyHasStateFoothold(game, partyId, stId) : false;
-      if (access.presidential?.[stId] || access[stId] || holdsOffice || hasFoothold) certified.push(stId);
+      const qualified = eng?.hasBallotAccess
+        ? eng.hasBallotAccess(game, partyId, 'presidential:' + stId)
+        : access.presidential?.[stId] || access[stId];
+      if (qualified) certified.push(stId);
       else remaining.push(stId);
     });
     return { allIds, certified, remaining, certifiedCount: certified.length, totalCount: allIds.length };
@@ -768,6 +770,10 @@
    * REQ-206: Sitting Politician Courting Guard (Tier 3+, or Happiness <= 10 at any tier).
    */
   function canCourtPoliticians(game, partyId = 'player', targetMember = null) {
+    const isPlayer = partyId === 'player' || partyId === (game.player?.custom ? 'player' : game.player?.baseTemplateId);
+    if (isPlayer && targetMember && getEngine()?.poachingHappinessLimit) {
+      return Number(targetMember.happiness ?? 50) <= getEngine().poachingHappinessLimit(game, targetMember);
+    }
     if (targetMember && targetMember.happiness !== undefined && targetMember.happiness !== null && Number(targetMember.happiness) <= 10) {
       return true;
     }

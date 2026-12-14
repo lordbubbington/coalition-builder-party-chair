@@ -370,6 +370,8 @@
     const evMap = {
       ...(outcome.presidential?.ev || {}),
       ...(outcome.presidential?.electoralVotes || {}),
+      ...(outcome.presidential?.evByParty || {}),
+      ...(outcome.evByParty || {}),
       ...(outcome.ev || {}),
     };
 
@@ -407,16 +409,22 @@
       ...(game?.candidates || []),
       ...(game?.politicians || []),
     ].filter(Boolean);
+    const canonical = id => id === 'player' || (game.player?.custom && id === 'custom') ? pid : id;
     const lookupPolMeta = (office, stateId, districtId, winnerName, party) => {
-      const match = polPool.find((m) =>
-        (winnerName && m.name === winnerName)
-        || (office === 'house' && districtId && (m.districtId === districtId || m.district === districtId))
-        || (office !== 'house' && m.office === office && (m.stateId === stateId || m.state === stateId) && (!party || m.party === party || m.caucus === party))
-      );
+      const raceId = office + ':' + (districtId || stateId);
+      const nominee = (game.primaryResults || []).find(r => r.raceId === raceId && canonical(r.partyId) === canonical(party));
+      const recruit = nominee && (game.recruitedCandidates || []).find(r => r.raceId === raceId && r.id === nominee.winnerId);
+      const match = recruit || polPool.find(m => canonical(m.party || m.partyId) === canonical(party) && (
+        (nominee?.winnerId && m.id === nominee.winnerId) ||
+        (winnerName && m.name === winnerName) ||
+        (office === 'house' && districtId && (m.districtId === districtId || m.district === districtId)) ||
+        (office !== 'house' && m.office === office && (m.stateId === stateId || m.state === stateId))));
       return {
-        name: winnerName || match?.name || '',
-        traits: Array.isArray(match?.traits) ? match.traits : [],
-        fame: Number(match?.fame ?? 0),
+        id: nominee?.winnerId || match?.id,
+        name: nominee?.winnerName || winnerName || match?.name || '',
+        traits: nominee?.traits || match?.traits || [],
+        fame: Number(nominee?.fame ?? match?.fame ?? 0),
+        promotedStandout: Boolean(recruit?.isStateLegStandout || nominee?.isStateLegStandout),
       };
     };
     const electedCandidates = Array.isArray(outcome.electedCandidates) ? [...outcome.electedCandidates] : [];
@@ -443,6 +451,9 @@
       });
     }
 
+    const winners = electedCandidates.map(c => ({ ...c, party: canonical(c.party || c.partyId), caucus: canonical(c.caucus) }));
+    const promotedStandoutIds = [...new Set(winners.filter(c => c.party === pid && c.id &&
+      ['house', 'senate', 'governor'].includes(c.office) && c.promotedStandout).map(c => c.id))];
     return {
       ...outcome,
       ev: evMap,
@@ -451,7 +462,8 @@
       nationalVoteShare: popVote,
       stateVoteShares,
       popularVoteByState: stateVoteShares,
-      electedCandidates,
+      electedCandidates: winners,
+      promotedStandoutIds,
     };
   }
 
