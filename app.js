@@ -1535,25 +1535,10 @@ function resolveSeatIdentity(seat, liveSitting = null) {
 }
 
 function allUniversalSenateSeats() {
-  const class3Results = new Map((game.senateResults || []).map((r) => [r.stateId, r]));
-  const sittingSenators = (game.sittingMembers || []).filter((m) => m.office === 'senate');
-  return MAPS.senators.map((row) => {
-    const cls = Number(row.class);
-    const liveMatch = sittingSenators.find((m) => m.stateId === row.stateId && Number(m.senateClass || m.class) === cls);
-    let merged = liveMatch ? { ...row, ...liveMatch, incumbent: liveMatch.name || row.incumbent } : { ...row };
-    if (game.phase === 'complete' && cls === 3 && class3Results.has(row.stateId)) {
-      const res = class3Results.get(row.stateId);
-      merged = {
-        ...merged,
-        party: res.winner,
-        rawParty: res.rawParty || res.winner,
-        caucus: res.caucus || res.winner,
-        incumbent: res.incumbent || res.candidateName || merged.incumbent || merged.label,
-        label: `${res.incumbent || merged.label} (${res.winner === 'people' ? 'D' : res.winner === 'heritage' ? 'R' : 'I'} winner)`,
-      };
-    }
-    const idMeta = resolveSeatIdentity(merged);
-    return { ...merged, ...idMeta, classNum: cls };
+  const sitting = (game.sittingMembers || []).filter(m => m.office === 'senate');
+  return (sitting.length ? sitting : MAPS.senators).map(row => {
+    const seat = { ...row, incumbent: row.name || row.incumbent, classNum: Number(row.senateClass || row.class) };
+    return { ...seat, ...resolveSeatIdentity(seat) };
   });
 }
 
@@ -1965,7 +1950,7 @@ function setupMarkup() {
   }
   const isCustomMode = custom || selectedTemplate === 'custom';
   return `
-    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.7</span></div></header>
+    <header class="topbar"><div class="brand"><img class="brand-icon" src="assets/coalition-builder-icon.svg" alt=""> COALITION BUILDER: <i>PARTY CHAIR</i></div><div class="topbar-actions"><button type="button" class="text-button" id="open-save-slots-1" data-dup-id="open-save-slots">Load Saved Game (5 Slots)</button><span class="top-status">VERSION 1.2.9</span></div></header>
     <main class="screen setup-screen">
       <section class="hero panel">
         <div class="eyebrow">Build a party that lasts</div>
@@ -1993,7 +1978,7 @@ function setupMarkup() {
           <!-- [v0.18.4 ATLAS-HOTSEAT] -->
           ${window.AtlasMultiplayerSystem ? window.AtlasMultiplayerSystem.renderHotseatSetupToggle(isCustomMode ? 'player' : selectedTemplate) : ''}
           <button type="button" id="start-game" class="button button-gold start-button" ${isCustomMode && ((customOrigin === 'not_major_movement' && Object.values(custom100kStateAllocations || {}).reduce((s, v) => s + (Number(v) || 0), 0) !== 100000) || (customOrigin !== 'not_major_movement' && (!customSelectedFactionIds || customSelectedFactionIds.length === 0))) ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Take the chair <span>→</span></button>
-          <p class="setup-foot">Version 1.2.7 · Voting &amp; Constitutional Reforms · Local autosave</p>
+          <p class="setup-foot">Version 1.2.9 · Voting &amp; Constitutional Reforms · Local autosave</p>
         </section>
         <aside class="panel setup-aside">
           <div class="eyebrow">The ${game?.year || 2028} turn loop</div>
@@ -2247,9 +2232,10 @@ function electionMarkup() {
   if (!election) return '';
   const winner = partyList(game).find((party) => party.id === election.winner);
   const pres = election.presidential;
-  const isPresidential = (election.type === 'presidential' || election.cycleType === 'presidential' || ((election.year || game.year || 2028) % 4 === 0));
+  const isPresidential = (election.type || election.cycleType) === 'presidential';
+  const referendum = election.presidentialRetentionReferendum;
   const presWinnerId = election.presidentialWinner || (election.ev?.people >= 270 ? 'people' : election.ev?.heritage >= 270 ? 'heritage' : (Object.entries(election.evByParty || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || 'heritage'));
-  const presWinnerName = presWinnerId === 'people'
+  const presWinnerName = referendum?.retained ? referendum.incumbent : presWinnerId === 'people'
     ? (game.presidentialTicket?.people || 'Jon Ossoff')
     : presWinnerId === 'heritage'
       ? (game.presidentialTicket?.heritage || 'J. D. Vance')
@@ -2278,19 +2264,23 @@ function electionMarkup() {
     const houseWinnerId = election.legislature?.winner || winner?.id;
     const houseWinner = partyList(game).find((p) => p.id === houseWinnerId) || winner;
     const senateCount = (election.senate || []).filter((race) => race.winner === 'people').length;
-    const senateTotal = (election.senate || []).length || 33;
-    const senateClassRoman = election.senateClass === 1 ? 'I' : election.senateClass === 2 ? 'II' : election.senateClass === 3 ? 'III' : (game.activeSenateClass === 1 ? 'I' : game.activeSenateClass === 2 ? 'II' : 'III');
+    const senateTotal = election.senate.length;
+    const senateLabel = game.federalReforms?.syncedSenateCycles ? 'Senate' : 'Senate Class ' + election.senateClass;
     const govCount = (election.governors || []).filter((race) => race.winner === 'people').length;
     const govTotal = (election.governors || []).length;
     const stateLegCount = Object.values(election.stateLegislatures || {}).reduce((sum, chambers) => sum + chambers.filter((party) => party === 'people').length, 0);
     return `<section class="panel election-panel ${election.playerWon ? 'win' : 'loss'}">
-      <div class="eyebrow">${election.year || game.year || 2028} ${isPresidential ? 'Presidential' : 'Midterm'} General Election · All Maps Called</div>
+      <div class="eyebrow">${election.year || game.year || 2028} ${referendum?.retained ? 'Retention' : isPresidential ? 'Presidential' : 'Midterm'} General Election · All Maps Called</div>
       <h2>Election Night is Decided</h2>
-      ${presCard}
-      <p>${safe(houseWinner?.name || 'Coalition')} leads the U.S. House with ${legSeats[houseWinner?.id] ?? game.seats ?? 0} seats. Your 20-turn organizing machine shaped ${isPresidential ? 'presidential, ' : ''}House, Senate Class ${senateClassRoman}, gubernatorial, and state legislative outcomes.</p>
+      ${referendum ? `<div class="presidential-outcome-card">
+        <div class="outcome-badge">Presidential Retention Referendum</div>
+        <h3>${safe(referendum.incumbent || 'Incumbent')} · ${referendum.retained ? 'Retained through ' + referendum.nextPresidentialYear : 'Retention rejected'}</h3>
+        <p>Yes ${referendum.yes}% · No ${referendum.no}%</p></div>` : ''}
+      ${referendum?.retained ? '' : presCard}
+      <p>${safe(houseWinner?.name || 'Coalition')} leads the U.S. House with ${legSeats[houseWinner?.id] ?? game.seats ?? 0} seats. Your 20-turn organizing machine shaped ${isPresidential ? 'presidential, ' : ''}House, ${senateLabel}, gubernatorial, and state legislative outcomes.</p>
       <div class="election-pills">
         ${isPresidential ? `<span style="--party:#3478c8"><i></i>Presidency · ${safe(presWinnerName)} (${presEv} EV)</span>` : `<span style="--party:#3478c8"><i></i>White House · ${safe(presWinnerName)} (${presWinnerParty})</span>`}
-        <span style="--party:#2459b3"><i></i>Democrats · ${senateCount}/${senateTotal} Senate Class ${senateClassRoman} · ${govCount}/${govTotal} Governors · ${stateLegCount} State Chambers</span>
+        <span style="--party:#2459b3"><i></i>Democrats · ${senateCount}/${senateTotal} ${senateLabel} · ${govCount}/${govTotal} Governors · ${stateLegCount} State Chambers</span>
         <span style="--party:${game.player.color}"><i></i>${safe(game.player.name)} · ${legSeats.player ?? game.seats ?? 0} U.S. House seats · ${election.nationalVote?.player ?? 0}% national vote</span>
       </div>
       ${game.lastCyclePPReward && window.PoliticalPowerIncome?.renderCycleIncomeBreakdownMarkup ? window.PoliticalPowerIncome.renderCycleIncomeBreakdownMarkup(game.lastCyclePPReward, game.lastSeatWinReward) : ''}
@@ -3205,7 +3195,7 @@ function step3PrimariesMarkup() {
 
   const senateRaces = activeSenateRacesList.map((race) => {
     const stateObj = STATES.find((s) => s.id === race.state);
-    return { id: `senate:${race.state}`, kind: 'senate', stateId: race.state, label: `${race.state} · ${stateObj?.name || race.state} Senate (Class ${senateClassRoman})` };
+    return { id: race.raceKey || `senate:${race.state}`, kind: 'senate', stateId: race.state, label: `${race.state} · ${stateObj?.name || race.state} Senate (Class ${race.senateClass || senateClassRoman}${race.isSabatoExpandedSeat ? " expanded" : ""})` };
   });
   const govRaces = activeGovStatesList.map((stateId) => {
     const stateObj = STATES.find((s) => s.id === stateId);
@@ -3643,7 +3633,7 @@ function step4WorkMarkup() {
   const activeSenateRacesList2 = game.activeSenateRaces || window.PartyChairData.VERSION_01_SENATE_RACES || [];
   const activeGovStatesList2 = game.activeGubernatorialStates || window.PartyChairData.VERSION_01_GUBERNATORIAL_ELECTIONS || [];
   const recruitRaces = [
-    ...activeSenateRacesList2.map((r) => ({ id: `senate:${r.state}`, label: `Senate Class ${recruitSenateRoman} · ${r.state}` })),
+    ...activeSenateRacesList2.map((r) => ({ id: r.raceKey || `senate:${r.state}`, label: `Senate Class ${r.senateClass || recruitSenateRoman}${r.isSabatoExpandedSeat ? " expanded" : ""} · ${r.state}` })),
     ...activeGovStatesList2.map((st) => ({ id: `governor:${st}`, label: `Governor ${game?.year || 2028} · ${st}` })),
   ];
 
@@ -4261,7 +4251,7 @@ function forecastersMarkup() {
   const cooked = game.forecasters?.cooked || game.forecasters?.cook || {};
   const inside = game.forecasters?.inside || {};
   const consensus = game.forecasters?.consensus || {};
-  const isPresYear = (game?.year || 2028) % 4 === 0;
+  const isPresYear = window.PartyChairData.isPresidentialElectionYear(game);
 
   const tallyOutlet7 = (outletMap) => {
     const counts = { 'Solid Dem': 0, 'Likely Dem': 0, 'Lean Dem': 0, 'Toss-Up': 0, 'Lean GOP': 0, 'Likely GOP': 0, 'Solid GOP': 0 };
@@ -4337,16 +4327,12 @@ function forecastersMarkup() {
         const stId = r.stateId || r.state;
         const stObj = STATES.find((s) => s.id === stId);
         return {
-          key: `senate:${stId}`,
+          key: r.raceKey || `senate:${stId}`,
           office: 'U.S. Senate',
           name: `${stObj?.name || stId} Senate (Class ${activeSenateRoman})`,
         };
       })
-    : ['PA', 'GA', 'NV', 'AZ', 'WI', 'OH', 'TX', 'FL', 'NC'].map((st) => ({
-        key: `senate:${st}`,
-        office: 'U.S. Senate',
-        name: `${STATES.find((s) => s.id === st)?.name || st} Senate (Class ${activeSenateRoman})`,
-      }));
+    : [];
 
   const activeGovStates = (Array.isArray(game?.activeGubernatorialStates) && game.activeGubernatorialStates.length)
     ? game.activeGubernatorialStates
@@ -4538,12 +4524,12 @@ function forecastersMarkup() {
             }
           } else if (effectiveForecastChamber === 'senate') {
             chamberHeadline = `U.S. Senate Polling Average (Class ${activeSenateRoman} · ${game?.year || 2028})`;
-            const senateList = activeSenateList.length ? activeSenateList : STATES.map((s) => ({ stateId: s.id }));
+            const senateList = activeSenateList;
             let dLead = 0, rLead = 0, close = 0, oLead = 0;
             senateList.forEach((r) => {
               const st = STATES.find((s) => s.id === (r.stateId || r.state));
               if (!st) return;
-              const bd = getStatePollingBreakdown(st, null, `senate:${st.id}`);
+              const bd = getStatePollingBreakdown(st, null, r.raceKey || `senate:${st.id}`);
               if (bd.margin < 3.0) close += 1;
               else if (bd.leader.canonicalId === 'people') dLead += 1;
               else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -4714,10 +4700,10 @@ function forecastersMarkup() {
         } else if (effectiveForecastChamber === 'senate') {
           const counts = {};
           TIER_13_ORDER.forEach((t) => { counts[t] = 0; });
-          const senateList = activeSenateList.length ? activeSenateList : STATES.map((s) => ({ stateId: s.id }));
+          const senateList = activeSenateList;
           senateList.forEach((r) => {
             const stId = r.stateId || r.state;
-            const k = `senate:${stId}`;
+            const k = r.raceKey || `senate:${stId}`;
             const rat = activeOutletData[k] || consensusRating(game.forecasters?.sallow?.[k], game.forecasters?.cooked?.[k], game.forecasters?.inside?.[k]) || 'Toss-Up';
             counts[rat] = (counts[rat] || 0) + 1;
           });
@@ -5644,7 +5630,7 @@ function renderElectoralSystemsMap(targetGame) {
 }
 
 function campaignPollingMapMarkup() {
-  const isPresYear = (Number(game?.year || 2028) % 4) === 0;
+  const isPresYear = window.PartyChairData.isPresidentialElectionYear(game);
   const activeClass = game?.activeSenateClass || (window.PartyChairEngine?.getSenateClassForYear ? window.PartyChairEngine.getSenateClassForYear(game?.year || 2028) : 3);
   const activeRoman = activeClass === 1 ? 'I' : activeClass === 2 ? 'II' : 'III';
 
@@ -5691,7 +5677,7 @@ function campaignPollingMapMarkup() {
     activeSenateList.forEach((r) => {
       const st = STATES.find((s) => s.id === (r.stateId || r.state));
       if (!st) return;
-      const bd = getStatePollingBreakdown(st, null, `senate:${st.id}`);
+      const bd = getStatePollingBreakdown(st, null, r.raceKey || `senate:${st.id}`);
       if (bd.margin < 3.0) close += 1;
       else if (bd.leader.canonicalId === 'people') dLead += 1;
       else if (bd.leader.canonicalId === 'heritage') rLead += 1;
@@ -5809,7 +5795,7 @@ function commissionPollModalMarkup() {
             <optgroup label="U.S. Senate (Class ${activeClass === 1 ? 'I' : activeClass === 2 ? 'II' : 'III'})">
               ${senateRaces.map((r) => {
                 const st = STATES.find((s) => s.id === r.state);
-                return `<option value="senate:${r.state}" data-office="senate" data-state-id="${r.state}">Senate: ${st ? st.name : r.state} (${r.state})</option>`;
+                return `<option value="${r.raceKey || `senate:${r.state}`}" data-office="senate" data-state-id="${r.state}">Senate: ${st ? st.name : r.state} (${r.state})</option>`;
               }).join('')}
             </optgroup>
             <optgroup label="Gubernatorial Contests">
@@ -5982,7 +5968,7 @@ function getRecommendedCampaignTargets(maxCount = 10) {
     const stId = r.stateId || r.state;
     const stObj = STATES.find((s) => s.id === stId);
     if (!stObj) return;
-    const raceKey = `senate:${stId}`;
+    const raceKey = r.raceKey || `senate:${stId}`;
     const bm = computePlayerBreakdownMargin(stObj, null, raceKey);
     if (bm.absMargin <= 5.0) {
       senateTargets.push({
@@ -7726,7 +7712,7 @@ function nationalMapSvg(mode, options = {}) {
 
   let geometry = '';
   const isComplete = game.phase === 'complete';
-  const isPresYear = (game?.year || 2028) % 4 === 0;
+  const isPresYear = window.PartyChairData.isPresidentialElectionYear(game);
   const isForecasterMode = options.forecaster !== undefined
     ? Boolean(options.forecaster)
     : false;
@@ -8368,7 +8354,7 @@ function renderFinalMapsModalMarkup() {
 }
 
 function mapTabMarkup() {
-  const isPresYear = (game?.year || 2028) % 4 === 0;
+  const isPresYear = window.PartyChairData.isPresidentialElectionYear(game);
   const activeSenateClass = game?.activeSenateClass || (window.PartyChairEngine?.getSenateClassForYear ? window.PartyChairEngine.getSenateClassForYear(game?.year || 2028) : 3);
   const activeSenateRoman = activeSenateClass === 1 ? 'I' : activeSenateClass === 2 ? 'II' : 'III';
 
@@ -8406,13 +8392,6 @@ function mapTabMarkup() {
   const nationalLabel = env === 0 ? 'Even' : `${env > 0 ? 'D' : 'R'}+${Math.abs(env).toFixed(1)}`;
   const map = nationalMapSvg(currentMapMode, { forecaster: false, chamberClass: activeSenateRoman });
   const chamber = map.chamber || computeSenateChamberBreakdown();
-
-  const senatePairByState = new Map();
-  chamber.seats.forEach((row) => {
-    const arr = senatePairByState.get(row.stateId) || [];
-    arr.push(row);
-    senatePairByState.set(row.stateId, arr);
-  });
 
   let detail = '';
 
@@ -8534,7 +8513,9 @@ function mapTabMarkup() {
     </div>`;
   } else if (currentMapMode === 'senate-class') {
     const clsNum = activeSenateClass;
-    const seats = chamber.seats.filter((row) => row.classNum === clsNum);
+    const synced = game.federalReforms?.syncedSenateCycles;
+    const seats = synced ? (game.activeSenateRaces?.length ? chamber.seats : []) :
+      chamber.seats.filter(row => row.classNum === clsNum);
     const senClassCounts = {};
     seats.forEach((r) => {
       const k = resolveCanonicalControlPartyId(r.party || r.caucus || 'people', game);
@@ -8543,24 +8524,21 @@ function mapTabMarkup() {
     const senClassBar = renderMultiPartySeatBar(senClassCounts, Math.max(1, seats.length), game, {});
     detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
-        <h4 style="margin:0;font-size:15px;color:var(--gold)">Current U.S. Senate Class ${activeSenateRoman} (${seats.length} Seats Contested)</h4>
-        <span style="font-size:12px;color:var(--muted)">Inactive states (${Math.max(0, 50 - seats.length)} states) shaded slate</span>
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Current U.S. Senate ${synced ? 'Election' : 'Class ' + activeSenateRoman} (${seats.length} Seats Contested)</h4>
+        <span style="font-size:12px;color:var(--muted)">${new Set(seats.map(s => s.stateId)).size} delegations contested</span>
       </div>
       ${senClassBar}
     </div>`;
   } else if (currentMapMode === 'senate-combined') {
     const seatTotals = {};
-    MAPS.states.filter((s) => s.id !== 'DC').forEach((st) => {
-      const pair = (senatePairByState.get(st.id) || []);
-      pair.forEach((s) => {
-        const key = resolveCanonicalControlPartyId((s && (s.party || s.caucus)) || 'people', game);
-        seatTotals[key] = (seatTotals[key] || 0) + 1;
-      });
+    chamber.seats.forEach(s => {
+      const key = resolveCanonicalControlPartyId(s.caucus || s.party || 'people', game);
+      seatTotals[key] = (seatTotals[key] || 0) + 1;
     });
     const senTotalBar = renderMultiPartySeatBar(seatTotals, senateTotalMap, game, { majorityThreshold: Math.floor(senateTotalMap / 2) + 1 });
     detail = `<div class="presidential-scoreboard v08-qualitative-scoreboard" style="display:flex;flex-direction:column;gap:6px;padding:12px;background:#101a26;border:1px solid var(--line);border-radius:8px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
-        <h4 style="margin:0;font-size:15px;color:var(--gold)">Combined 50-State U.S. Senate Seats (${senateTotalMap} Total)</h4>
+        <h4 style="margin:0;font-size:15px;color:var(--gold)">Combined U.S. Senate Seats (${senateTotalMap} Total)</h4>
         <span style="font-size:12px;color:var(--muted)">Majority: ${Math.floor(senateTotalMap / 2) + 1} seats</span>
       </div>
       ${senTotalBar}
@@ -8645,7 +8623,7 @@ function mapTabMarkup() {
   return `
     <section class="panel section-panel version01-map">
       <div class="section-heading">
-        <div><div class="eyebrow">Version 1.2.7 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
+        <div><div class="eyebrow">Version 1.2.9 · Fullscreen National Political Map</div><h2>Political Landscape</h2></div>
         <div class="environment-chip">National environment <b>${nationalLabel}</b></div>
       </div>
       <div class="map-tabs">${tabs.map(([id, label]) => `<button type="button" data-map="${id}" class="${(currentMapMode === id || (id === 'senate-class' && activeMap === 'senate')) ? 'selected' : ''}">${label}</button>`).join('')}<button type="button" class="vr-overlay-toggle-btn ${showVotingSystemsOverlay ? 'active' : ''}" data-toggle-voting-overlay aria-pressed="${showVotingSystemsOverlay}">${showVotingSystemsOverlay ? '✓ Show Voting Systems' : '⊞ Show Voting Systems'}</button></div>
@@ -11636,7 +11614,7 @@ function campaignMarkup() {
         <div style="display:flex;align-items:center;gap:16px">
           ${customEmblemSvg ? `<div class="dashboard-custom-emblem" style="width:48px;height:48px;color:${player.color || 'var(--gold)'}">${customEmblemSvg}</div>` : ''}
           <div>
-            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.7</div>
+            <div class="eyebrow">Coalition Builder: Party Chair · Version 1.2.9</div>
             <h1>${safe(player.name)}</h1>
             ${player.custom && player.customMotto ? `<div class="custom-party-motto" style="font-style:italic;color:var(--gold);font-size:13.5px;margin:2px 0 6px">“${safe(player.customMotto)}”</div>` : ''}
             <p>${game?.year || 2028} cycle · ${safe(templateForDisplay(player.baseTemplateId))} · ${game.phase === 'organizing' ? `${currentPpHudDisplay} Political Power available before primaries & Campaign Phase` : game.campaign?.active ? `Campaign Month ${game.campaign.week} of 5 · ${5 - game.campaign.week} months to Election Night` : `${game?.year || 2028} general election complete`}</p>
@@ -11720,7 +11698,7 @@ function campaignMarkup() {
       ${window.PartySystemsUI ? (window.PartySystemsUI.renderActivePartySystemsModal ? window.PartySystemsUI.renderActivePartySystemsModal(game) : window.PartySystemsUI.renderRealignmentModal(game)) : ''}
       ${eraDossierModalOpen && window.PartySystemsUI ? window.PartySystemsUI.renderEraDossierModal(game) : ''}
 
-      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.7</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
+      <footer class="footer"><span>COALITION BUILDER: PARTY CHAIR · V1.2.9</span><span>${formatMillions(totalModeledElectorate())}M Represented Voters Model · Local Autosave</span></footer>
     </main>`;
 }
 
@@ -11746,7 +11724,7 @@ function renderPendingFactionUltimatumModalMarkup(g) {
         </div>
         <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
           <button type="button" class="button" data-resolve-faction-ultimatum="reject" data-ultimatum-id="${safe(ult.id || ult.factionId)}" style="border-color:#ef4444;color:#fca5a5">Reject (Bolt to Unaffiliated)</button>
-          <button type="button" class="button button-gold" data-resolve-faction-ultimatum="accept" data-ultimatum-id="${safe(ult.id || ult.factionId)}">Accept Ultimatum</button>
+          <button type="button" class="button button-gold" data-resolve-faction-ultimatum="accept" data-ultimatum-id="${safe(ult.id || ult.factionId)}" ${Number(g.treasury ?? 0) >= Number(ult.costTreasury ?? 3) ? '' : 'disabled'}>Accept Ultimatum ($${Number(ult.costTreasury ?? 3).toFixed(1)}M)</button>
         </div>
       </div>
     </div>
@@ -13249,7 +13227,7 @@ function dispatchAction(actionId, payload = {}) {
   if (
     actionId === 'start-campaign' &&
     game &&
-    (game.year || 2028) % 4 === 0 &&
+    window.PartyChairData.isPresidentialElectionYear(game) &&
     !game.simulatedPrimaries?.[game.year || 2028]?.[playerIdentity()] &&
     game.phase !== 'presidential-primary'
   ) {
@@ -14835,7 +14813,7 @@ function bind() {
   // Post-Election Autopsy Modal Actions (REQ-76, REQ-77)
   document.querySelector('#btn-show-final-maps')?.addEventListener('click', () => {
     finalMapsModalOpen = true;
-    finalMapsMode = ((game?.year || 2028) % 4 === 0) ? 'presidential' : 'senate-class';
+    finalMapsMode = (game.lastElection?.type === 'presidential') ? 'presidential' : 'senate-class';
     render();
   });
   document.querySelector('#btn-close-final-maps')?.addEventListener('click', () => {

@@ -395,7 +395,7 @@
         kind: 'senate_special',
         stateId: senState,
         districtId: null,
-        senateClass: senClass,
+        senateClass: senClass, seatId: chosenSen.seatId,
         title: `${stObj.name || senState} (${senState}) U.S. Senate Special Election`,
         weight: RACE_WEIGHTS.senate_special,
         baselineLean: round(getStateLeanPercent(senState), 2),
@@ -476,7 +476,7 @@
         kind: 'senate_special',
         stateId: stObj.id,
         districtId: null,
-        senateClass: chosenSen.senateClass || chosenSen.class || 1,
+        senateClass: chosenSen.senateClass || chosenSen.class || 1, seatId: chosenSen.seatId,
         title: `${stObj.name || stObj.id} (${stObj.id}) U.S. Senate Special Election`,
         weight: RACE_WEIGHTS.senate_special,
         baselineLean: round(getStateLeanPercent(stObj.id), 2),
@@ -578,7 +578,7 @@
       kind,
       stateId: stId,
       districtId: race.districtId || null,
-      senateClass: race.senateClass || null,
+      senateClass: race.senateClass || null, seatId: race.seatId,
       title: race.title || `${stId} ${kind}`,
       weight,
       baselineLean,
@@ -605,6 +605,7 @@
   function initializeOffCycleInterlude(game, oddYear = null) {
     // [PERF-STRESS-FIX] B3-02: do not enter the Governing Phase if party has already collapsed
     if (!game || typeof game !== 'object' || game.gameOver) return game;
+    game = root.PartyChairEngine?.syncAllPartyLegitimacy?.({ ...game }) || game;
     const fromYear = Number(game.year || 2028);
     const resolvedOddYear = (oddYear != null && Number.isFinite(Number(oddYear)) && Number(oddYear) > 0) ? Number(oddYear) : (fromYear + 1);
     const nextFederalYear = fromYear + 2;
@@ -1487,7 +1488,7 @@
       if (!m || !m.office) return null;
       if (m.office === 'governor' && m.stateId) return `governor:${m.stateId}`;
       if (m.office === 'house' && (m.districtId || m.district)) return `house:${m.districtId || m.district}`;
-      if (m.office === 'senate' && m.stateId) return `senate:${m.stateId}:class-${m.senateClass || m.class || 1}`;
+      if (m.office === 'senate' && m.stateId) return m.seatId || `senate:${m.stateId}:class-${m.senateClass || m.class || 1}`;
       if (m.office === 'statewide_executive' && (m.officeId || (m.stateId && m.subOffice))) {
         return `seo:${m.officeId || `${m.stateId}-${m.subOffice}`}`;
       }
@@ -1663,11 +1664,11 @@
         }
       } else if (race.kind === 'senate_special') {
         const sClass = Number(race.senateClass || 1);
-        const targetId = `senate:${race.stateId}:class-${sClass}`;
+        const targetId = race.seatId || `senate:${race.stateId}:class-${sClass}`;
         const stObj = getStateObj(race.stateId);
-        let existingIdx = nextSitting.findIndex((m) => m && m.id === targetId);
+        let existingIdx = nextSitting.findIndex(m => m && (m.seatId || m.id) === targetId);
         if (existingIdx < 0) {
-          existingIdx = nextSitting.findIndex((m) => m && m.office === 'senate' && m.stateId === race.stateId);
+          existingIdx = nextSitting.findIndex(m => m.office === 'senate' && m.stateId === race.stateId && Number(m.senateClass || m.class) === sClass);
         }
         const resolvedId = existingIdx >= 0 ? nextSitting[existingIdx].id : targetId;
         const replacement = {
@@ -1970,7 +1971,7 @@
       ...ready,
       year: nextYear,
       phase: 'organizing',
-      cycleType: nextYear % 4 === 0 ? 'presidential' : 'midterm',
+      cycleType: (root.PartyChairData?.isPresidentialElectionYear?.(ready, nextYear) ?? nextYear % 4 === 0) ? 'presidential' : 'midterm',
     });
     return {
       ...withBonus,

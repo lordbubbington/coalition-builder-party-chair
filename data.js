@@ -1898,6 +1898,13 @@ const DEBATE_THRESHOLD = 15;
 
 function isPresidentialElectionYear(game, year = game.year ?? 2028) {
   const next = game.federalReforms?.nextPresidentialYear ?? game.nextPresidentialYear;
+  if (game.lastElection?.year === year && game.lastElection.type && game.generalElectionResolved) {
+    return ['presidential', 'retention'].includes(game.lastElection.type);
+  }
+  if (next == null && game.federalReforms?.presidentialTermYears === 6) {
+    const start = game.currentPresident?.electedYear ?? game.startYear ?? 2028;
+    return (year - start) % 6 === 0;
+  }
   return next != null && Number.isFinite(Number(next)) ? Number(year) === Number(next) : year % 4 === 0;
 }
 

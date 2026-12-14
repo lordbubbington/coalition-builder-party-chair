@@ -112,7 +112,12 @@ function loadScript(relPath) {
   'campaign-events-system.js',
   'off-cycle-interlude.js',
   'election-night-engine.js',
+  'trifecta-reforms-core.js',
+  'lawsCatalog.js',
+  'legislative-engine.js',
+  'government-effects.js',
   'engine.js',
+  'government-ui.js',
   'app.js',
 ].forEach(loadScript);
 
@@ -779,9 +784,14 @@ async function runTests() {
     assert(baMod2.hasPartyStateSupermajority(gVRef, 'PA', 'people') === true, 'PA qualifies via 2/3 supermajority in both chambers without Governor');
     assert(baMod2.hasPartyStateSupermajority(gVRef, 'NE', 'people') === true, 'NE qualifies via 2/3 supermajority in unicameral legislature without Governor');
     assert(baMod2.hasPartyStateSupermajority(gVRef, 'OH', 'people') === false, 'OH blocked when lower chamber is below 2/3 and Governor is rival');
-    assert(baMod2.canEnactStateVotingLaw(gVRef, 'PA', 'universal-vote-by-mail', 'people') === true, 'State Voting Reform is allowed at $0 treasury with 2/3 supermajority');
-    const gVRefAfter = baMod2.enactStateVotingLaw(gVRef, { stateId: 'PA', billId: 'universal-vote-by-mail', partyId: 'people' });
-    assert((gVRefAfter.stateVotingLaws?.PA || []).includes('universal-vote-by-mail') && gVRefAfter.treasury === 0, 'Enacting State Voting Reform succeeds for $0M');
+    // Verify the same treasury invariant through the Governing Phase roll call.
+    gVRef = Engine.setPoliticalPower({ ...gVRef, phase: 'off-cycle-interlude', offCycle: { active: true },
+      factions: [{ id: 'reform', partyId: 'people', caucusShare: 1, sliders: { economic: 4, social: 4, governance: 4 } }] }, 500);
+    const proposal = { stateId: 'PA', lawId: 'universal-vote-by-mail' };
+    assert(Engine.resolveLegislativeVotes(gVRef, proposal).passed, 'Voting reform wins a roll call with $0 treasury');
+    const gVRefAfter = Engine.submitLegislation(gVRef, proposal).game;
+    assert(gVRefAfter.government.statuteBook.states.PA.some(e => e.id === proposal.lawId) &&
+      gVRefAfter.treasury === 0, 'Enacting State Voting Reform succeeds for $0M');
 
     // 3rd-party loaded save backfills sitting incumbents (non-term-limited) and free tier auto-candidates
     loadScript('v0185-playtest-fixes.js');

@@ -20,6 +20,25 @@
   function create(api) {
     const { getPlayerPartyId, getPoliticalPower, setPoliticalPower } = api;
     const lookup = id => api.lawsCatalog.find(l => l.id === id);
+    const issueDomains = {
+      'institutional-trust': 'corruption-ethics', 'medicare-social-security': 'healthcare',
+      'health-coverage': 'healthcare', 'corporate-tax-rate': 'taxes', 'wealth-tax': 'taxes',
+      'taxes-spending': 'taxes', 'minimum-wage': 'labor', 'cost-of-living': 'state-policy',
+      'nimbyism-housing': 'state-policy', 'federal-public-lands-energy': 'climate',
+      'racial-equity': 'civil-rights', 'lgbtq-policy': 'civil-rights',
+      'religious-liberty': 'civil-rights', 'criminal-justice-reform': 'civil-rights',
+      'church-state-schools': 'civil-rights', 'abortion': 'civil-rights',
+      'immigration-visas': 'state-federal', 'border-enforcement': 'state-federal',
+    };
+    function promiseDomain(f) {
+      for (const issue of [f.topPriority, ...(f.keyIssues || [])]) {
+        const id = issue?.id || issue;
+        if (!id) continue;
+        const domain = lookup(id)?.domain || window.PartyChairData?.signatureDomain?.(id) || issueDomains[id] || id;
+        if (api.lawsCatalog.some(law => law.domain === domain)) return domain;
+      }
+      return null;
+    }
     const caucus = (game, pid) => game.factions.filter(f => f.partyId === pid && !f.inactive && !f.locked);
 
     function chamber(game, stateId, office) {
@@ -323,8 +342,9 @@
         check(f && !positions[id].aligned, 'Invalid whip target');
         if (method === 'pp') whipCost += positions[id].whipCost;
         else {
-          check(method === 'promise' && priority(f) && !game.government.promises.some(p => p.factionId === id), 'Unavailable promise');
-          promises.push({ factionId: id, priority: priority(f), dueYear: game.year + 2 });
+          const domain = promiseDomain(f);
+          check(method === 'promise' && domain && !game.government.promises.some(p => p.factionId === id), 'Unavailable promise');
+          promises.push({ factionId: id, priority: domain, dueYear: game.year + 2 });
         }
       }
 
@@ -354,7 +374,8 @@
       const protectedLaw = !!stateId && old?.enactedVia === 'ballot_initiative';
       const governor = game.governorships?.[stateId];
       // Only the governing party can provide executive assent. Legislative deals do not bind a governor.
-      const governorApproved = !protectedLaw || governor === pid || governor === 'player';
+      const responsibleParty = canonical(game, (incoming || action === 'bundle') ? sponsor : pid);
+      const governorApproved = !protectedLaw || canonical(game, governor) === responsibleParty;
       const complete = !protectedLaw || chambers.length ===
         (game.stateHouseSeatCounts?.[stateId]?.chamber === 'unicameral' ? 1 : 2);
       const supporting = stateId ? factions.filter(f => positions[f.id].aligned || whips[f.id]) : [];
@@ -365,7 +386,7 @@
       const passed = (!signoff?.required || signoff.canPass) && complete && governorApproved && chambers.every(c => c.yes >= c.threshold);
 
       const penalty = !passed && action !== 'block' ? Math.ceil(cost / 4) : 0;
-      return { action, tier, repeal, positions, promises, chambers, pivotal, passed, penalty, governorApproved, signoff,
+      return { action, tier, repeal, responsibleParty, positions, promises, chambers, pivotal, passed, penalty, governorApproved, signoff,
         cost: (incoming ? 0 : cost) + whipCost + (passed ? deal.price : 0), partnerCost: passed ? deal.price : 0, whipCost, contracts: deal.contracts };
     }
 
@@ -540,7 +561,7 @@
       }
     }
 
-    function recordPassage(game, stateId, law, tier, chambers, old, repeal, playerBacked = false) {
+    function recordPassage(game, stateId, law, tier, chambers, old, repeal, sponsor, playerBacked = false) {
       if (law.isConstitutionalAmendment) {
         return api.effects.referAmendment(game, law, tier, chambers, repeal);
       }
@@ -565,7 +586,7 @@
         game = api.effects.onLegislativeDecision(game, law, stateId, entry, repeal, old);
       }
       if (stateId && old?.enactedVia === 'ballot_initiative' && game.year - old.passageCycle < 10) {
-        const pid = getPlayerPartyId(game);
+        const pid = canonical(game, sponsor || game.governorships?.[stateId] || game.governingParty);
         const row = game.government.opinion[stateId] || {};
         game.government.opinion[stateId] = { ...row,
           backlash: { ...row.backlash, [pid]: (row.backlash?.[pid] || 0) + 30 },
@@ -605,7 +626,7 @@
         if (trade) gov.legislativeDeals.splice(gov.legislativeDeals.indexOf(trade), 1);
         const law = lookup(lawId);
         gov.legislativeActivity[key] = [law.domain, lawId];
-        next = recordPassage(next, stateId, law, tier, votes, undefined, false, !!trade);
+        next = recordPassage(next, stateId, law, tier, votes, undefined, false, sponsor, !!trade);
         const factions = law.tiers[tier].effects?.immediate?.factions;
         if (factions) {
           api.effects.refreshPolicy(next);
@@ -675,7 +696,6 @@
       } else if (action !== 'block') {
         for (const [id, p] of Object.entries(positions)) deltas[id] = passed ? (p.aligned ? 4 : -5) : -3;
         if (passed) {
-          gov.promises.push(...result.promises);
           for (const contract of result.contracts) {
             const { partyId, type, amount } = contract;
             if (type === 'pp') next = setPoliticalPower(next, getPoliticalPower(next, partyId) + amount, partyId);
@@ -697,9 +717,10 @@
           if (!repeal) {
             issues.add(law.domain);
             issues.add(law.id);
-            gov.promises = gov.promises.filter(p => p.dueYear !== game.year || ![law.domain, law.id].includes(p.priority));
           }
-          next = recordPassage(next, stateId, law, tier, result.chambers, old, repeal, true);
+          next = recordPassage(next, stateId, law, tier, result.chambers, old, repeal, result.responsibleParty, true);
+          // The vote creates an obligation for a future enactment.
+          next.government.promises.push(...result.promises);
           api.effects.refreshPolicy(next);
           const factions = law.tiers[tier].effects?.immediate?.factions;
           if (!repeal && factions) next = api.effects.coolFactions(next, factions, stateId);
@@ -739,7 +760,7 @@
 
     return { runAIGoverning, previewIncomingOffer, declineIncomingOffer, isRaceRestricted, grantBargainingChip,
       quotePartner, previewPact: pact, projectVotingLawGain, getGoverningTier, billProposalCost, getIncomingOffers, resolveLegislativeVotes,
-      submitLegislation, abolishFilibuster, stateRatifies, canProposeLaw, getEffectiveLaws, finishLegislativeCycle };
+      promiseDomain, submitLegislation, abolishFilibuster, stateRatifies, canProposeLaw, getEffectiveLaws, finishLegislativeCycle };
   }
   window.LegislativeEngine = { create };
 })();

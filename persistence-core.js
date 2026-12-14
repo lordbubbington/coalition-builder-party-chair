@@ -6,7 +6,8 @@
 (function (root) {
   'use strict';
 
-  const SAVE_KEY = 'partyChairGame.save.v1.2.7';
+  const SAVE_KEY = 'partyChairGame.save.v1.2.9';
+  const PREVIOUS_SAVE_KEY_V127 = 'partyChairGame.save.v1.2.7';
   const PREVIOUS_SAVE_KEY_V1264 = 'partyChairGame.save.v1.2.6.4';
   const PREVIOUS_SAVE_KEY_V1262 = 'partyChairGame.save.v1.2.6.2';
   const PREVIOUS_SAVE_KEY_V1261 = 'partyChairGame.save.v1.2.6.1';
@@ -53,6 +54,8 @@
 
   const ALL_AUTOSAVE_KEYS = [
     SAVE_KEY,
+    PREVIOUS_SAVE_KEY_V127,
+    PREVIOUS_SAVE_KEY_V1264,
     PREVIOUS_SAVE_KEY_V1262,
     PREVIOUS_SAVE_KEY_V1261,
     PREVIOUS_SAVE_KEY_V126,
@@ -633,7 +636,7 @@
       label: slotNum === 0 ? 'Autosave' : (label || g.player?.name || `Slot ${slotNum}`).trim(),
       savedAt: encoded.savedAt,
       timestamp: Number(g._savedAt || Date.now()),
-      version: g.version || '1.2.0',
+      version: g.version || '1.2.9',
       year: g.year || 2028,
       phase: g.phase || 'organizing',
       partyName: g.player?.name || 'Party',
@@ -683,7 +686,7 @@
         backend: 'idb-v2',
         activeSlot: Number.isFinite(Number(game._activeSaveSlot)) ? Number(game._activeSaveSlot) : slotNum,
         slot: slotNum,
-        version: game.version || '1.2.0',
+        version: game.version || '1.2.9',
         year: game.year || 2028,
         partyName: game.player?.name || 'Party',
         savedAt: Number(game._savedAt || Date.now()),
@@ -979,7 +982,7 @@
           year: g.year || 2028,
           phase: g.phase || 'organizing',
           savedAt: meta.savedAt || null,
-          version: g.version || '1.2.0',
+          version: g.version || '1.2.9',
           encoding: 'legacy-localStorage',
           rawBytes,
           compressedBytes: rawBytes,
@@ -1019,7 +1022,7 @@
                 year: rec.year || g.year || 2028,
                 phase: rec.phase || g.phase || 'organizing',
                 savedAt: rec.savedAt || null,
-                version: rec.version || g.version || '1.2.0',
+                version: rec.version || g.version || '1.2.9',
                 encoding: rec.encoding || 'raw-object',
                 rawBytes: estRawBytes,
                 compressedBytes: estCompBytes,

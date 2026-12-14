@@ -112,7 +112,7 @@ assert.throws(() => preview(federal(live, 5), { ...federalOffer, action: 'block'
 assert.equal(preview(federal(live, 10), { ...federalOffer, action: 'block' }).action, 'block');
 const pledged = control(live);
 pledged.factions = pledged.factions.map(f => f.id === 'dem_liberal_establishment'
-  ? { ...f, topPriority: 'education', sliders: { economic: 1, social: 1, governance: 1 } } : f);
+  ? { ...f, topPriority: 'health-coverage', sliders: { economic: 1, social: 1, governance: 1 } } : f);
 const promised = submit(pledged, { lawId: 'tax_relief', whips: { dem_liberal_establishment: 'promise' } }).game;
 assert.ok(promised.government.promises.length && promised.government.incomingOffers.length);
 roundTrip(promised);
@@ -135,7 +135,7 @@ const click = (gov, key) => panel.onclick({ target: { closest: () => ({ dataset:
 const change = (field, value, key) => panel.onchange({ target: { dataset: { field, key }, value } });
 assert.match(ui.dossier(active, 'VA'), /State Fatigue[\s\S]*Local/);
 assert.match(ui.render(debt), /Lower is better/);
-assert.match(ui.render(promised), /education in 2030[\s\S]*Projected breach/);
+assert.match(ui.render(promised), /healthcare by 2030[\s\S]*Projected breach/);
 show(live);
 const first = engine.getIncomingOffers(live)[0];
 click('jump', first.stateId || '');

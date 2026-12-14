@@ -68,7 +68,7 @@ for (const [id, domain] of Object.entries({
   assert.equal(book(game).length, 0);
 }
 const deal = engine.resolveKingmakerNegotiation({ ...game, pendingKingmakerNegotiations: [
-  { chamber: 'stateLeg', stateId: sid }] }, { chamber: 'stateLeg', stateId: sid, partner: 'heritage',
+  { id: 'oh-alliance', chamber: 'stateLeg', stateId: sid, playerSeats: 1, canKingmakeRep: true }] }, { chamber: 'stateLeg', stateId: sid, partner: 'heritage',
   concession: 'electoral_reform', reformType: 'rcv' });
 assert.equal(deal.ballotAccess.people.senate.OH, true);
 assert.equal(book(deal).length, 0);

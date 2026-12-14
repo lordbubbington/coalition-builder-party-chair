@@ -358,7 +358,7 @@
       <div class="gov-row">${vote.chambers.map(c => `<strong>${title(c.office)} · ${c.yes} yes / ${c.threshold} needed · ${c.outside} outside</strong>`).join('')}</div>
       ${Object.entries(vote.positions).map(([id, p]) => {
         const f = g.factions.find(item => item.id === id);
-        const priority = f.topPriority || f.keyIssues?.[0];
+        const priority = E.promiseDomain(f);
         const options = { '': 'No whip', pp: 'Whip · ' + p.whipCost + ' PP' };
         if (priority && !g.government.promises.some(item => item.factionId === id))
           options.promise = 'Future promise · ' + priority + ' by ' + (g.year + 2);
@@ -383,7 +383,7 @@
       const f = g.factions.find(f => f.id === p.factionId);
       const loss = Math.min(30, g.factionHappiness?.[p.factionId] ?? f?.happiness ?? 50);
       const friction = Math.min(45, 100 - (f?.frictionIndex || 0));
-      return `<p><b>${esc(faction(g, p.factionId))}</b> · Pass ${esc(law(p.priority)?.name || p.priority)} in ${p.dueYear}
+      return `<p><b>${esc(faction(g, p.factionId))}</b> · Pass ${esc(law(p.priority)?.name || p.priority)} by ${p.dueYear}
         · Projected breach: −${loss} happiness, +${friction} friction</p>`;
     }).join('') || '<small>No outstanding faction promises.</small>'}</article>`;
   }

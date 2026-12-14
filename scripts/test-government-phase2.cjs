@@ -86,6 +86,7 @@ assert.equal(preview(g, { ...req, compromise: true }).passed, true);
 assert.equal(preview(fixture(55, 59), { ...req, compromise: true }).passed, false);
 assert.equal(preview(fixture(55, 59), { lawId: 'budget', compromise: true }).passed, true);
 const pledged = submit(g, { ...req, whips: { b: 'promise' } }).game;
+assert.equal(submit(pledged, { lawId: 'budget', compromise: true }).game.government.promises.length, 0);
 const due = { ...pledged, year: g.year + 2, government: { ...pledged.government, legislativeActivity: {} } };
 assert.equal(engine.finishLegislativeCycle(pledged, { ...due, government: { ...due.government } }).government.promises.length, 1);
 const broken = engine.finishLegislativeCycle(due, { ...due, government: { ...due.government } });

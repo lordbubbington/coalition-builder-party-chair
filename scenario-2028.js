@@ -10643,8 +10643,7 @@ function getSittingIncumbentForRace(raceId, partyId = null) {
   return null;
 }
 
-function version01PrimaryField(raceId, stateName, partyId, seed = 1) {
-  const sittingIncumbent = getSittingIncumbentForRace(raceId, partyId);
+function version01PrimaryField(raceId, stateName, partyId, seed = 1, sittingIncumbent = getSittingIncumbentForRace(raceId, partyId)) {
   const isMajorParty = ['people', 'heritage'].includes(partyId);
 
   // Small parties without a sitting incumbent do not have auto-generated candidates;

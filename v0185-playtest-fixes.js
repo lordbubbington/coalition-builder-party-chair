@@ -233,8 +233,6 @@
 
       // 0. Guarantee all sitting non-retired, non-term-limited incumbents of pid file for re-election
       const termLimitsCfg = game.federalReforms?.congressionalTermLimits;
-      const activeSenateSet = new Set(activeSenate.map((r) => String(r?.state || r?.stateId || '')).filter(Boolean));
-      const activeSenateClassByState = new Map(activeSenate.map((r) => [String(r?.state || r?.stateId || ''), Number(r?.class || r?.senateClass || 0)]));
       const activeGovSet = new Set(activeGovs.map((g) => (typeof g === 'string' ? g : (g?.state || g?.stateId || ''))).filter(Boolean));
       const onCycleSeoIds = new Set(seoRegistry.filter((seo) => seo?.id && isSeoOnCycle(seo, year)).map((seo) => seo.id));
       const isPartyMember = (m) => {
@@ -265,11 +263,10 @@
           baKey = distId;
         } else if (off === 'senate') {
           const st = m.stateId || m.state;
-          if (!st || !activeSenateSet.has(st)) return;
-          const onCls = activeSenateClassByState.get(st);
-          const mCls = Number(m.senateClass || m.class || 0);
-          if (onCls && mCls && onCls !== mCls) return;
-          raceId = `senate:${st}`;
+          const race = activeSenate.find(r => (r.state || r.stateId) === st && (r.seatId && m.seatId ?
+            r.seatId === m.seatId : Number(r.senateClass || r.class) === Number(m.senateClass || m.class)));
+          if (!race) return;
+          raceId = race.raceKey || 'senate:' + st;
           baBucket = 'senate';
           baKey = st;
         } else if (off === 'governor') {
@@ -317,7 +314,7 @@
       activeSenate.forEach((r, idx) => {
         const st = r.state || r.stateId;
         if (!st) return;
-        placeAuto(`senate:${st}`, st, 'senate', 'senate', st, rates.senateGov, idx);
+        placeAuto(r.raceKey || `senate:${st}`, st, 'senate', 'senate', st, rates.senateGov, idx);
       });
 
       // 2. Active Governor races
@@ -410,15 +407,16 @@
       ...(game?.politicians || []),
     ].filter(Boolean);
     const canonical = id => id === 'player' || (game.player?.custom && id === 'custom') ? pid : id;
-    const lookupPolMeta = (office, stateId, districtId, winnerName, party) => {
-      const raceId = office + ':' + (districtId || stateId);
+    const lookupPolMeta = (office, stateId, districtId, winnerName, party, race = null) => {
+      const raceId = race?.raceKey || office + ':' + (districtId || stateId);
       const nominee = (game.primaryResults || []).find(r => r.raceId === raceId && canonical(r.partyId) === canonical(party));
       const recruit = nominee && (game.recruitedCandidates || []).find(r => r.raceId === raceId && r.id === nominee.winnerId);
       const match = recruit || polPool.find(m => canonical(m.party || m.partyId) === canonical(party) && (
         (nominee?.winnerId && m.id === nominee.winnerId) ||
         (winnerName && m.name === winnerName) ||
         (office === 'house' && districtId && (m.districtId === districtId || m.district === districtId)) ||
-        (office !== 'house' && m.office === office && (m.stateId === stateId || m.state === stateId))));
+        (office !== 'house' && m.office === office && (m.stateId === stateId || m.state === stateId) &&
+          (!race?.seatId || m.seatId === race.seatId))));
       return {
         id: nominee?.winnerId || match?.id,
         name: nominee?.winnerName || winnerName || match?.name || '',
@@ -431,7 +429,7 @@
     if (!electedCandidates.length) {
       (outcome.senate || []).forEach((r) => {
         if (r?.winner) {
-          const meta = lookupPolMeta('senate', r.stateId, null, r.winnerName || r.candidateName, r.winner);
+          const meta = lookupPolMeta('senate', r.stateId, null, r.winnerName || r.candidateName, r.winner, r);
           electedCandidates.push({ raceId: r.raceKey || `senate:${r.stateId}`, stateId: r.stateId, office: 'senate', party: r.winner, caucus: r.winner, ...meta });
         }
       });

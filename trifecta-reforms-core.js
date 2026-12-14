@@ -269,43 +269,24 @@
   // 5. Senate 136-Seat Expansion & Honorary National Senators (Sabato #1)
   // --------------------------------------------------------------------------
 
-  function computeSenateApportionment(expanded136 = false) {
+  function computeSenateApportionment(expanded136 = false, game = {}) {
     const seatsByState = {};
-    const stateIds = Object.keys(DEFAULT_STATE_POPULATIONS);
-
-    if (!expanded136) {
-      stateIds.forEach((sid) => { seatsByState[sid] = 2; });
-      seatsByState.DC = 0;
-      return {
-        expanded136: false,
-        totalSeats: 100,
-        majorityThreshold: 51,
-        seatsByState,
-        dcSeats: 0,
-      };
-    }
-
     const top10 = new Set(SABATO_TOP_10_STATES);
     const next15 = new Set(SABATO_NEXT_15_STATES);
-    stateIds.forEach((sid) => {
-      if (top10.has(sid)) seatsByState[sid] = 4;
-      else if (next15.has(sid)) seatsByState[sid] = 3;
-      else seatsByState[sid] = 2;
-    });
-    seatsByState.DC = 1;
-
+    for (const id of Object.keys(DEFAULT_STATE_POPULATIONS)) {
+      seatsByState[id] = !expanded136 ? 2 : top10.has(id) ? 4 : next15.has(id) ? 3 : 2;
+    }
+    if (game.prStatehood) seatsByState.PR = 2;
+    // Statehood replaces the single Sabato district seat with a full delegation.
+    seatsByState.DC = game.dcStatehood ? 2 : expanded136 ? 1 : 0;
     const totalSeats = Object.values(seatsByState).reduce((s, n) => s + n, 0);
-    return {
-      expanded136: true,
-      totalSeats, // 136
-      majorityThreshold: Math.floor(totalSeats / 2) + 1, // 69
-      seatsByState,
-      dcSeats: 1,
-    };
+    return { expanded136, seatsByState, totalSeats, dcSeats: seatsByState.DC,
+      majorityThreshold: Math.floor(totalSeats / 2) + 1 };
   }
 
   function getSenateTotalSeats(game) {
-    if (game?.federalReforms?.senateExpanded136) return 136 + (game.prStatehood ? 2 : 0) + (game.dcStatehood ? 1 : 0);
+    if (game?.federalReforms?.senateExpanded136 || game?.prStatehood || game?.dcStatehood)
+      return computeSenateApportionment(!!game.federalReforms?.senateExpanded136, game).totalSeats;
     if (Number.isFinite(game?.federalReforms?.totalSenateSeats) && game.federalReforms.totalSenateSeats > 0) {
       return game.federalReforms.totalSenateSeats;
     }
@@ -313,7 +294,8 @@
   }
 
   function getSenateMajorityThreshold(game) {
-    if (game?.federalReforms?.senateExpanded136) return Math.floor(getSenateTotalSeats(game) / 2) + 1;
+    if (game?.federalReforms?.senateExpanded136 || game?.prStatehood || game?.dcStatehood)
+      return Math.floor(getSenateTotalSeats(game) / 2) + 1;
     if (Number.isFinite(game?.federalReforms?.senateMajorityThreshold) && game.federalReforms.senateMajorityThreshold > 0) {
       return game.federalReforms.senateMajorityThreshold;
     }
@@ -378,7 +360,7 @@
       || computeHouseApportionment(reforms.houseApportionmentMode || 'standard_435', statePopulations || game).seatsByState;
     const sMap = senateSeatsByState
       || reforms.senateSeatsByState
-      || computeSenateApportionment(Boolean(reforms.senateExpanded136)).seatsByState;
+      || computeSenateApportionment(Boolean(reforms.senateExpanded136), game).seatsByState;
 
     const pops = resolveStatePopulations(statePopulations || game);
     const top15 = Object.keys(pops)
@@ -607,11 +589,7 @@
     const seatsByState = seats || computeHouseApportionment(mode, pops).seatsByState;
     const totalSeats = Object.values(seatsByState).reduce((n, count) => n + count, 0);
     const houseApp = { mode, seatsByState, totalSeats, majorityThreshold: Math.floor(totalSeats / 2) + 1 };
-    const senApp = computeSenateApportionment(Boolean(reforms.senateExpanded136));
-    if (game.prStatehood) senApp.seatsByState.PR = 2;
-    if (game.dcStatehood) senApp.seatsByState.DC = senApp.dcSeats = 2;
-    senApp.totalSeats = Object.values(senApp.seatsByState).reduce((n, count) => n + count, 0);
-    senApp.majorityThreshold = Math.floor(senApp.totalSeats / 2) + 1;
+    const senApp = computeSenateApportionment(Boolean(reforms.senateExpanded136), game);
     const evApp = computeElectoralVotes(game, seatsByState, senApp.seatsByState, pops);
 
     reforms.apportionedHouseSeats = houseApp.seatsByState;

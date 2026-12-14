@@ -2,6 +2,8 @@
 const fs = require('fs'), vm = require('vm'), assert = require('node:assert/strict');
 const context = vm.createContext({ console, atob, btoa, Blob, Response, DecompressionStream, setTimeout, clearTimeout });
 context.window = context;
+// Game creation seeds the simulation from the clock. Keep boundary cases reproducible.
+vm.runInContext('Date.now = () => 1800000000000', context);
 for (const [, file] of fs.readFileSync('index.html', 'utf8').matchAll(/<script src="([\w.-]+\.js)/g)) {
   if (file === 'app.js') break;
   vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });

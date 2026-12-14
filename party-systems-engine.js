@@ -2163,11 +2163,11 @@
     const playerBase = game?.player?.baseTemplateId || 'people';
     const isPlayerMatch = (partyId === 'player' && game?.player?.custom) || (!game?.player?.custom && partyId === playerBase);
     const count = sitting.filter((m) => {
-      if (m.office !== chamber) return false;
+      if (m.office !== chamber || m.vacant) return false;
       const mParty = m.party || m.partyId;
       const mCaucus = m.caucus || mParty;
-      if (chamber === 'senate') return mParty === partyId || mCaucus === partyId;
-      return mParty === partyId;
+      const owner = chamber === 'senate' ? mCaucus : mParty;
+      return (owner === 'player' && !game.player?.custom ? playerBase : owner) === partyId;
     }).length;
     if (chamber === 'house' && isPlayerMatch) {
       return Math.max(count, Number(game?.seats || 0));
@@ -2182,7 +2182,13 @@
     const displacedHoldsWH = govParty === displaced;
     const displacedHouse = countPartyChamberSeats(game, displaced, 'house');
     const displacedSenate = countPartyChamberSeats(game, displaced, 'senate');
-    if (displacedHoldsWH || displacedHouse >= 218 || displacedSenate >= 51) return null;
+    const core = typeof window !== 'undefined' && window.TrifectaReformsCore;
+    const house = lastElection?.legislature?.mmpSummary?.totalHouseSeats ||
+      game.federalReforms?.totalHouseSeats || game.totalHouseSeats || core?.getHouseTotalSeats(game) || 435;
+    const senate = core && (game.federalReforms?.senateExpanded136 || game.prStatehood || game.dcStatehood)
+      ? core.getSenateTotalSeats(game) :
+      game.federalReforms?.totalSenateSeats || game.totalSenateSeats || core?.getSenateTotalSeats(game) || 100;
+    if (displacedHoldsWH || displacedHouse > house / 2 || displacedSenate > senate / 2) return null;
 
     const playerId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
     const candidates = new Set();
@@ -2192,8 +2198,8 @@
 
     for (const pid of candidates) {
       const holdsWH = govParty === pid;
-      const holdsHouse = countPartyChamberSeats(game, pid, 'house') >= 218;
-      const holdsSenate = countPartyChamberSeats(game, pid, 'senate') >= 51;
+      const holdsHouse = countPartyChamberSeats(game, pid, 'house') > house / 2;
+      const holdsSenate = countPartyChamberSeats(game, pid, 'senate') > senate / 2;
       if (!holdsWH && !holdsHouse && !holdsSenate) continue;
       const avg = computeAveragePillarStance(game, pid === playerId ? null : pid);
       if (side === 'left' && avg <= 3.0) {
@@ -2260,8 +2266,10 @@
       }
       case 'era_04_landslide_realignment': {
         // Trigger: Any party wins national popular vote by >= 20% OR holds >= 40 state trifectas
-        const nv = lastElection?.nationalVote || {};
-        const includePlayerKey = Boolean(game?.player?.custom) || !nv[game?.player?.baseTemplateId || 'people'];
+        const nv = lastElection?.type && lastElection.type !== 'presidential'
+          ? lastElection.legislature?.nationalVote || lastElection.nationalVote || {}
+          : lastElection?.presidential?.nationalPopularVoteShares || lastElection?.nationalVote || {};
+        const includePlayerKey = game?.player?.custom || !Object.hasOwn(nv, game?.player?.baseTemplateId || 'people');
         const sorted = Object.entries(nv)
           .filter(([k]) => includePlayerKey || k !== 'player')
           .map(([, v]) => Number(v) || 0)
@@ -2294,9 +2302,8 @@
       }
       case 'era_08_ideologies_cool': {
         // Trigger: Dem leader has 4+ stances >= 6.0 OR Rep leader has 4+ stances <= 4.0
-        const pId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
-        const demPos = pId === 'people' ? (game?.issuePositions || {}) : (game?.partyIssuePositions?.people || {});
-        const repPos = pId === 'heritage' ? (game?.issuePositions || {}) : (game?.partyIssuePositions?.heritage || {});
+        const demPos = resolvePartyPositionsMap(game, 'people');
+        const repPos = resolvePartyPositionsMap(game, 'heritage');
         const demVals = Object.values(demPos).map(Number).filter(Number.isFinite);
         const repVals = Object.values(repPos).map(Number).filter(Number.isFinite);
         if (demVals.filter((v) => v >= 6.0).length >= 4) return true;

@@ -196,7 +196,10 @@
       return api.checkDonorRedLineRevolts(game);
     }
 
-    function onPassage(game, law, tier, sid, chambers) {
+    function onPassage(game, law, tier, sid, chambers, enactedYear = game.year) {
+      // This hook runs for amendments only when the states have ratified.
+      game.government.promises = game.government.promises.filter(p =>
+        p.dueYear < enactedYear || (p.priority !== law.domain && p.priority !== law.id));
       const key = sid || 'federal';
       const row = opinion(game, sid);
       const pid = ruler(game, sid);

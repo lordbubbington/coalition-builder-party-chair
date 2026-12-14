@@ -1,7 +1,7 @@
 {
   "name": "coalition-builder-party-chair",
-  "version": "1.2.7",
-  "description": "Coalition Builder: Party Chair — Version 1.2.7 (Faction Turf Ratings & Progression, Bordering State-Leg Recruiting Bonus, Communist Faction Merge, Puerto Rico & D.C. Statehood, Constitutional Amendment System)",
+  "version": "1.2.9",
+  "description": "Coalition Builder: Party Chair — Version 1.2.9 (Trigger and Priority accuracy, constitutional elections, and faction realignment)",
   "main": "engine.js",
   "scripts": {
     "test": "node scripts/test-mas01-phase4.cjs",

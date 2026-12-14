@@ -575,8 +575,9 @@
     const safeGame = game || {};
     const safeElection = election || safeGame.lastElection || {};
     const year = safeGame.year || 2028;
-    const isPresidential = (year % 4 === 0);
-    const cycleType = isPresidential ? 'presidential' : 'midterm';
+    const isPresidential = safeElection.type ? safeElection.type === 'presidential' :
+      (typeof window !== 'undefined' && window.PartyChairData?.isPresidentialElectionYear?.(safeGame, year)) ?? (year % 4 === 0);
+    const cycleType = safeElection.type || (isPresidential ? 'presidential' : 'midterm');
     const seedKey = `${year}|${safeGame.seed || 'pc'}`;
     const races = [];
 
@@ -624,7 +625,7 @@
       presResults = fallbackPres;
     }
 
-    if (senateResults.length === 0) {
+    if (senateResults.length === 0 && !safeGame.federalReforms?.syncedSenateCycles) {
       const senFc = safeGame.forecasters?.senate?.races || {};
       const activeSen = (Array.isArray(safeGame.activeSenateRaces) && safeGame.activeSenateRaces.length > 0)
         ? safeGame.activeSenateRaces
@@ -635,10 +636,11 @@
       senateResults = activeSen
         .map((s) => {
           const stId = s.stateId || s.state;
-          if (!stId || seenSenStates.has(stId)) return null;
-          seenSenStates.add(stId);
-          const margin = getProjectedMargin(stId, senFc[stId] || senFc[`senate:${stId}`]);
-          return { stateId: stId, margin, winner: margin >= 0 ? 'people' : 'heritage' };
+          const key = s.seatId || stId;
+          if (!stId || seenSenStates.has(key)) return null;
+          seenSenStates.add(key);
+          const margin = getProjectedMargin(stId, senFc[s.raceKey] || senFc[stId] || senFc['senate:' + stId]);
+          return { ...s, stateId: stId, margin, winner: margin >= 0 ? 'people' : 'heritage' };
         })
         .filter(Boolean);
       if (senateResults.length === 0) {
@@ -791,10 +793,10 @@
       const finalShares = normalizeMultiPartyShares(sen.shares || sen.allShares, margin);
 
       const raceDef = {
-        id: `senate:${stateId}`,
+        id: sen.raceKey || sen.seatId || 'senate:' + stateId,
         raceKind: 'senate',
-        raceId: stateId,
-        name: `${stateId} Senate`,
+        raceId: sen.seatId || stateId,
+        name: sen.seatId ? stateId + ' Senate · ' + sen.seatId.split(':').slice(2).join(' ') : stateId + ' Senate',
         code: stateId,
         stateId,
         seats: 1,
@@ -1058,13 +1060,15 @@
     } else if (Array.isArray(safeGame?.sittingMembers)) {
       const senateMembers = safeGame.sittingMembers.filter((m) => m && m.office === 'senate');
       if (senateMembers.length > 0) {
+        const contestedSeats = new Set(senateResults.map(s => s.seatId).filter(Boolean));
         const contestedStatePool = new Set(senateResults.map((s) => s.stateId || s.state).filter(Boolean));
         const activeClassNum = Number(safeGame.activeSenateClass || 0);
         const consumedContested = new Set();
         senateMembers.forEach((m) => {
           const stId = m.stateId || m.state;
           const mCls = Number(m.senateClass || m.class || 0);
-          const isContested = contestedStatePool.has(stId) && (
+          const isContested = contestedSeats.size ? contestedSeats.has(m.seatId || 'senate:' + stId + ':class-' + mCls) :
+            contestedStatePool.has(stId) && (
             activeClassNum > 0
               ? mCls === activeClassNum
               : (!consumedContested.has(stId) && (consumedContested.add(stId), true))

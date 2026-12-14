@@ -241,7 +241,7 @@
     federalReform('sabato_mended_ec', 'Mended Electoral College', 'Distribute 75 bonus electors among the 15 largest states',
       { mendedElectoralCollege: true }, amendment),
     federalReform('sabato_senate_136', 'Expanded 136-Seat Senate', 'Add senators for populous states and D.C.', { senateExpanded136: true }, amendment),
-    federalReform('sabato_term_cycle_overhaul', '6-Year Presidency & Retention Referendum', 'Set six-year presidential terms with a retention referendum',
+    federalReform('sabato_term_cycle_overhaul', '6-Year Presidency & Retention Referendum', 'After six years, a majority vote can extend the incumbent’s term by two years. The next election then chooses a successor.',
       { termCycleOverhaul: true, presidentialTermYears: 6, presidentialRetentionReferendum: true }, amendment),
     federalReform('sabato_synced_senate', 'Synchronized Senate Elections', 'Hold Senate elections in presidential years',
       { syncedSenateCycles: true }, amendment),

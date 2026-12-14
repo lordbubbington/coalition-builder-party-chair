@@ -84,6 +84,17 @@ for (const id of ['dc_statehood', 'pr_statehood']) {
   assert.throws(() => vote(admitted, id), /conflict/);
   assert.equal(admitted.government.statuteBook.federal.filter(e => e.id === id).length, 1);
 }
+// Admission order cannot leave a third DC seat or lose either PR class.
+for (const expanded of [vote(admitted, 'sabato_senate_136'),
+  vote(vote(vote(game, 'sabato_senate_136'), 'pr_statehood'), 'dc_statehood')]) {
+  const back = reload(expanded);
+  const members = back.sittingMembers.filter(m => m.office === 'senate');
+  assert.equal(new Set(members.map(m => m.seatId)).size, 139);
+  assert.equal(members.length, 139);
+  assert.equal(back.federalReforms.senateMajorityThreshold, 70);
+  assert.equal(back.senateSeatsByState.DC, 2);
+  assert.equal(back.senateSeatsByState.PR, 2);
+}
 const noDC = vote(admitted, null, 'dc_statehood');
 parity(noDC, 439);
 assert.equal(noDC.totalEv, 544);
@@ -160,4 +171,16 @@ const legacy = engine.migrateSave({ ...engine.compactGameForSave(game),
 assert.ok(legacy.federalReforms.regionalPrimaries);
 const repealed = vote(legacy, null, 'sabato_regional_primaries');
 assert.ok(!engine.migrateSave(engine.compactGameForSave(repealed)).federalReforms.regionalPrimaries);
+const pending = structuredClone(game);
+pending.stateHouseSeatCounts = pending.stateSenateSeatCounts = {};
+pending.government.promises = [{ factionId: 'a', priority: 'voting-rights', dueYear: pending.year + 2 }];
+engine.evaluateConstitutionalAmendmentsCycle(pending, pending.year, {
+  lawId: 'sabato_synced_senate', congressionalVote: { house: 435, senate: 100 } });
+const amendment = pending.constitutionalAmendments.amendments.sabato_synced_senate;
+assert.equal(amendment.status, 'proposed');
+assert.equal(pending.government.promises.length, 1);
+amendment.ratifiedStates = states.slice(0, amendment.requiredStates);
+engine.evaluateConstitutionalAmendmentsCycle(pending, pending.year + 2);
+assert.equal(amendment.status, 'ratified');
+assert.equal(pending.government.promises.length, 0);
 console.log('Federal migration checks passed.');

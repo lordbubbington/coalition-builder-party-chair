@@ -197,7 +197,7 @@
   function evaluateIncumbentVulnerability(game) {
     const year = Number(game?.year || 2028);
     // Dynamic primaries unlock in 2032+ presidential election cycles
-    if (year % 4 !== 0 || year < 2032) {
+    if (!(globalThis.PartyChairData?.isPresidentialElectionYear?.(game, year) ?? (year % 4 === 0)) || year < 2032) {
       return { vulnerable: false, reason: null, challenger: null };
     }
 
@@ -380,7 +380,7 @@
    */
   function initPresidentialPrimaries(game, options = {}) {
     const year = Number(game?.year || 2028);
-    if (year % 4 !== 0 || year < 2032) {
+    if (!(globalThis.PartyChairData?.isPresidentialElectionYear?.(game, year) ?? (year % 4 === 0)) || year < 2032) {
       return {
         active: false,
         stage: 'pre_filing',
@@ -403,7 +403,7 @@
 
     parties.forEach((pid) => {
       delegatesByParty[pid] = {};
-      if (pid === governingParty && !vulnCheck.vulnerable) {
+      if (pid === governingParty && !game.federalReforms?.presidentialRetentionReferendum && !vulnCheck.vulnerable) {
         // Uncontested incumbent renomination
         const sittingPresName = game.presidentialTicket?.[governingParty] || (governingParty === 'people' ? 'Jon Ossoff' : 'J. D. Vance');
         const incumbentCand = {
@@ -423,7 +423,7 @@
         };
         primaryFieldByParty[pid] = [incumbentCand];
         delegatesByParty[pid][incumbentCand.id] = CLINCH_THRESHOLD;
-      } else if (pid === governingParty && vulnCheck.vulnerable && !options.stepAside) {
+      } else if (pid === governingParty && !game.federalReforms?.presidentialRetentionReferendum && vulnCheck.vulnerable && !options.stepAside) {
         // Incumbent contested primary revolt
         const sittingPresName = game.presidentialTicket?.[governingParty] || (governingParty === 'people' ? 'Jon Ossoff' : 'J. D. Vance');
         const incumbentCand = {

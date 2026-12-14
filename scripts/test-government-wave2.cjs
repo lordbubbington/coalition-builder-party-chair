@@ -74,6 +74,17 @@ for (const replacement of [undefined, 'votingSystem_approval']) {
   assert.equal(engine.getGovernmentModifiers(approved.game, 'people', 'PA').trust, 0);
   assert.equal(engine.getStateElectoralSystem(approved.game, sid).allRaces, replacement ? 'approval' : 'plurality');
 }
+// The larger partner sponsors the repeal and provides executive assent.
+const bundled = fixture(saved, 'heritage', 45);
+bundled.stateHouseSeatCounts.OH.heritage = 55;
+bundled.stateSenateSeatCounts.OH = { people: 18, heritage: 22, total: 40 };
+const repeal = { action: 'bundle', stateId: sid, repealId: 'ranked_ballots', sponsor: 'heritage',
+  offers: [{ partyId: 'heritage', type: 'pp' }] };
+if (!engine.resolveLegislativeVotes(bundled, repeal).positions.a.aligned) repeal.whips = { a: 'pp' };
+const sponsored = engine.submitLegislation(bundled, repeal);
+assert.ok(sponsored.result.passed);
+assert.equal(sponsored.game.government.opinion.OH.overturn.party, 'heritage');
+assert.equal(engine.getGovernmentModifiers(sponsored.game, 'people', sid).trust, 0);
 const mature = vote(fixture({ ...saved, year: saved.year + 10 }), undefined, 'ranked_ballots');
 assert.ok(mature.result.passed);
 assert.equal(engine.getGovernmentModifiers(mature.game, 'people', sid).trust, 0);
