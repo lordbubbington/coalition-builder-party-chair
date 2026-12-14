@@ -19,7 +19,8 @@
 
   function create(api) {
     const { getPlayerPartyId, getPoliticalPower, setPoliticalPower } = api;
-    const lookup = id => api.lawsCatalog.find(l => l.id === id);
+    const lookup = api.lookupLaw || (id => api.lawsCatalog.find(law => law.id === id));
+    const federalCache = new WeakMap();
     const issueDomains = {
       'institutional-trust': 'corruption-ethics', 'medicare-social-security': 'healthcare',
       'health-coverage': 'healthcare', 'corporate-tax-rate': 'taxes', 'wealth-tax': 'taxes',
@@ -143,8 +144,17 @@
     function getEffectiveLaws(game, stateId) {
       const book = game.government.statuteBook;
       const states = book.states;
-      const federal = book.federal.filter(e => !book.federal.some(other =>
-        lookup(other.id)?.preempts?.includes(e.id)));
+      // The statute book can also be edited in place by amendments and migrations.
+      const entries = book.federal;
+      let cached = federalCache.get(entries);
+      if (!cached || cached.catalogSize !== api.lawsCatalog.length || cached.ids.length !== entries.length ||
+          entries.some((entry, i) => entry.id !== cached.ids[i] || entry !== cached.rows[i])) {
+        const preempted = new Set(entries.flatMap(e => lookup(e.id)?.preempts || []));
+        cached = { catalogSize: api.lawsCatalog.length, ids: entries.map(e => e.id), rows: entries.slice(),
+          federal: entries.filter(e => !preempted.has(e.id)) };
+        federalCache.set(entries, cached);
+      }
+      const federal = cached.federal;
       if (!stateId) return [...federal];
       return [...federal, ...(states[stateId] || []).filter(entry => {
         const local = lookup(entry.id);
@@ -206,27 +216,44 @@
 
     // Replay the last House vote under the proposed rules. Count missing
     // returns in the denominator so a few reported races cannot inflate gains.
-    function projectVotingLawGain(game, partyId, law, tier, stateId) {
+    function projectVotingLawGain(game, partyId, law, tier, stateId, projections = new Map()) {
       const system = law.tiers[tier].effects?.immediate?.structuralRules?.votingSystem;
       if (!['rcv', 'plurality'].includes(system)) return 0;
-      const parties = api.partyList(game);
-      let gain = 0, total = 0;
-      for (const row of game.representatives || []) {
-        if (stateId && row.stateId !== stateId) continue;
-        total++;
-        if (!row.allShares) continue;
-        const candidates = parties.filter(p => row.allShares[p.id] > 0);
-        if (!candidates.length) continue;
-        const winner = system === 'rcv' ? api.rankedChoice(row.allShares, candidates, game).winner
-          : candidates.sort((a, b) => row.allShares[b.id] - row.allShares[a.id])[0].id;
-        gain += Number(canonical(game, winner) === partyId) - Number(canonical(game, row.partyId) === partyId);
+      if (!projections.has(system)) {
+        const parties = api.partyList(game);
+        const groups = new Map();
+        const group = id => {
+          if (!groups.has(id)) groups.set(id, { total: 0, gains: new Map() });
+          return groups.get(id);
+        };
+        const national = group(null);
+        for (const row of game.representatives || []) {
+          const local = row.stateId ? group(row.stateId) : null;
+          national.total++;
+          if (local) local.total++;
+          if (!row.allShares) continue;
+          const candidates = parties.filter(p => row.allShares[p.id] > 0);
+          if (!candidates.length) continue;
+          const winner = system === 'rcv' ? api.rankedChoice(row.allShares, candidates, game).winner
+            : candidates.sort((a, b) => row.allShares[b.id] - row.allShares[a.id])[0].id;
+          const incoming = canonical(game, winner), outgoing = canonical(game, row.partyId);
+          for (const bucket of [national, local]) {
+            if (!bucket) continue;
+            const gains = bucket.gains;
+            gains.set(incoming, (gains.get(incoming) || 0) + 1);
+            gains.set(outgoing, (gains.get(outgoing) || 0) - 1);
+          }
+        }
+        projections.set(system, groups);
       }
-      return gain > 0 ? gain / total : 0;
+      const result = projections.get(system).get(stateId || null);
+      const gain = result?.gains.get(partyId);
+      return gain > 0 ? gain / result.total : 0;
     }
 
-    function reluctant(game, id, law, tier, stateId) {
+    function reluctant(game, id, law, tier, stateId, projections) {
       return law.isVotingLaw && (api.isMajorPartyId(game, id) || api.isMajorParty(game, id)) &&
-        projectVotingLawGain(game, id, law, tier, stateId) < .10;
+        projectVotingLawGain(game, id, law, tier, stateId, projections) < .10;
     }
 
     // Campaign and coalition systems can award a single-use, party-specific chip.
@@ -295,6 +322,7 @@
      *   offers?: Array<{partyId: string, type: 'pp'|'chip'|'voteCredit'|'voteTrade'|'nonAggression'|'dropSpoiler', raceId?: string}>}} request
      */
     function resolveLegislativeVotes(game, request) {
+      const projections = new Map();
       const { stateId, sponsor, whips = {}, action = 'agenda' } = request;
       const pid = getPlayerPartyId(game);
       const access = getGoverningTier(game, stateId);
@@ -357,7 +385,7 @@
         const outside = sum(Object.entries(c.seats).map(([id, seats]) => {
           if (id === pid) return 0;
           if (deal.partners.has(id)) return seats;
-          if (id !== offer?.sponsor && reluctant(game, id, law, tier, stateId)) return 0;
+          if (id !== offer?.sponsor && reluctant(game, id, law, tier, stateId, projections)) return 0;
           return sum(factionSeats(caucus(game, id), c, id).map(({ f, seats: n }) =>
             (stance(f, law, tier, repeal).aligned || (id === sponsor && offer?.sponsorWhips.includes(f.id))) ? n : 0));
         }));
@@ -436,13 +464,24 @@
 
     // Allocate seats once per legislature. Try bills in priority order and
     // buy dissenting factions only when their votes would close a shortfall.
-    function planAgenda(game, stateId, leaders, reserved) {
+    function planAgenda(game, stateId, leaders, reserved, cache) {
+      const eligible = id => {
+        if (!cache.caucuses.has(id)) cache.caucuses.set(id, caucus(game, id));
+        return cache.caucuses.get(id);
+      };
+      const position = (f, law, tier) => {
+        if (!cache.stances.has(f)) cache.stances.set(f, new Map());
+        const positions = cache.stances.get(f);
+        const key = law.id + ':' + tier;
+        if (!positions.has(key)) positions.set(key, stance(f, law, tier));
+        return positions.get(key);
+      };
       const player = getPlayerPartyId(game);
       const chambers = chambersFor(game, stateId);
       if (!chambers.length) return;
       const ids = [...new Set(chambers.flatMap(c => Object.keys(c.seats)))];
       const rows = chambers.map(c => Object.fromEntries(ids.map(id =>
-        [id, factionSeats(caucus(game, id), c, id)])));
+        [id, factionSeats(eligible(id), c, id)])));
       const meters = api.getConditionMeters(game, stateId);
       const crisis = !stateId && api.effects.getGoverningCrisis(game);
       const active = getEffectiveLaws(game, stateId);
@@ -460,7 +499,7 @@
           const cost = billProposalCost(law, tier, stateId);
           const urgency = sum(Object.entries(changes).map(([key, delta]) =>
             delta > 0 && key !== 'federalDebt' ? Math.max(0, 50 - meters[key]) + (crisis?.trigger?.meter === key ? 50 : 0) : 0));
-          const resistant = new Set(represented.filter(id => reluctant(game, id, law, tier, stateId)));
+          const resistant = new Set(represented.filter(id => reluctant(game, id, law, tier, stateId, cache.projections)));
           for (const sponsor of represented) {
             const request = game.stateBillRequests?.[stateId];
             const requested = (request?.id === law.id && (!request.sponsor || request.sponsor === sponsor)) ||
@@ -478,12 +517,12 @@
             if (!leaders.has(sponsor)) leaders.set(sponsor, api.getPartyLeadingFactionObj(game, sponsor));
             const leader = leaders.get(sponsor);
             if (!leader) continue;
-            const fit = stance(leader, law, tier);
+            const fit = position(leader, law, tier);
             const priorityBill = [law.id, law.domain].includes(priority(leader));
             const controls = chambers.every(c => c.seats[sponsor] > c.total / 2);
             const compromise = controls && tier === 'moderate' && fit.distance <= 4;
             if (!requested && !urgency && !priorityBill && !fit.aligned && !compromise) continue;
-            if (!caucus(game, sponsor).some(f => stance(f, law, tier).aligned)) continue;
+            if (!eligible(sponsor).some(f => position(f, law, tier).aligned)) continue;
             const weight = sum(chambers.map(c => (c.seats[sponsor] || 0) / c.total));
             const score = (map ? 200 : requested ? 100 : 0) + urgency - (resistant.has(sponsor) ? 20 : 0) + weight * 5 - fit.distance +
               (priorityBill ? 8 : 0) + (tier === 'standard' ? 1 : 0);
@@ -501,7 +540,7 @@
             if (id === player || (id !== sponsor && resistant.has(id))) continue;
             for (const { f, seats } of rows[i][id]) {
               if (!seats) continue;
-              const pos = stance(f, law, tier);
+              const pos = position(f, law, tier);
               if (pos.aligned) {
                 yes += seats;
                 supporters.add(f);
@@ -530,8 +569,8 @@
           }
           if (votes.some(short)) return null;
           if (stateId) {
-            const blocs = [...supporters, ...caucus(game, sponsor).filter(f => whips.includes(f.id))];
-            if (includePlayer) blocs.push(...caucus(game, player));
+            const blocs = [...supporters, ...eligible(sponsor).filter(f => whips.includes(f.id))];
+            if (includePlayer) blocs.push(...eligible(player));
             const signoff = api.getPartySystemsEngine()?.getBillSignoffRequirement?.(game, blocs);
             if (signoff?.required && !signoff.canPass) return null;
           }
@@ -604,13 +643,16 @@
       let next = { ...game, government: { ...api.normalizeGovernment(game),
         aiGoverningYear: game.year, aiAgenda: {}, incomingOffers: [] } };
       const leaders = new Map(), reserved = {};
+      const cache = { caucuses: new Map(), stances: new Map(), projections: new Map() };
+      const pendingStates = new Set();
+      let federalChanged = false;
       let changed = false;
       // Rotate first access to limited national party budgets each cycle.
       const states = Object.keys(next.government.statuteBook.states);
       const start = Math.floor(api.hash(game.seed + ':' + game.year) * states.length);
       for (const stateId of [undefined, ...states.slice(start), ...states.slice(0, start)]) {
         const key = stateId || 'federal';
-        const plan = planAgenda(next, stateId, leaders, reserved);
+        const plan = planAgenda(next, stateId, leaders, reserved, cache);
         const gov = next.government;
         if (!plan) {
           gov.aiAgenda[key] = { status: 'noPassableBill' };
@@ -626,11 +668,22 @@
         if (trade) gov.legislativeDeals.splice(gov.legislativeDeals.indexOf(trade), 1);
         const law = lookup(lawId);
         gov.legislativeActivity[key] = [law.domain, lawId];
+        const before = next.factions;
         next = recordPassage(next, stateId, law, tier, votes, undefined, false, sponsor, !!trade);
         const factions = law.tiers[tier].effects?.immediate?.factions;
+        if (stateId) pendingStates.add(stateId);
+        else federalChanged = true;
         if (factions) {
-          api.effects.refreshPolicy(next);
+          // Cooling reads all jurisdictions, including earlier bills without faction effects.
+          api.effects.refreshPolicy(next, federalChanged ? null : pendingStates);
+          pendingStates.clear();
+          federalChanged = false;
           next = api.effects.coolFactions(next, factions, stateId);
+        }
+        if (next.factions !== before) {
+          cache.caucuses.clear();
+          cache.stances.clear();
+          cache.projections.clear();
         }
         changed = true;
       }

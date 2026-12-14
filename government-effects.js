@@ -23,7 +23,8 @@
   function create(api) {
     const canonical = (game, id) => id === 'player' ? api.getPlayerPartyId(game) : id;
     const ruler = (game, sid) => canonical(game, sid ? game.governorships?.[sid] : game.governingParty);
-    const lawEffects = entry => api.lawsCatalog.find(l => l.id === entry.id)?.tiers[entry.tier]?.effects;
+    const lookup = api.lookupLaw || (id => api.lawsCatalog.find(law => law.id === id));
+    const lawEffects = entry => lookup(entry.id)?.tiers[entry.tier]?.effects;
     const stateIds = game => Object.keys(game.government.conditions.local);
     // The District has an electorate even before it has a legislature.
     const electorates = game => new Set([...stateIds(game), 'DC']);
@@ -74,9 +75,10 @@
 
     // Rates and rules are overlays. Recompute them from all effective stages
     // so repeal and federal preemption expose the original rules again.
-    function refreshPolicy(game) {
-      const policy = game.government.policy = {};
-      for (const sid of electorates(game)) {
+    function refreshPolicy(game, changedStates = null) {
+      if (!game.government.policy) changedStates = null;
+      const policy = game.government.policy = changedStates ? { ...game.government.policy } : {};
+      for (const sid of changedStates || electorates(game)) {
         const row = { birthRate: 0, turnout: 0, factions: {} };
         const entries = api.getEffectiveLaws(game, game.government.statuteBook.states[sid] ? sid : null);
         for (const entry of entries) {
@@ -101,8 +103,9 @@
         row.birthRate = clamp(row.birthRate, -.1, .1);
         row.turnout = clamp(row.turnout, -20, 20);
         if (entries.length) policy[sid] = row;
+        else delete policy[sid];
       }
-      api.syncStateLaws?.(game);
+      api.syncStateLaws?.(game, changedStates);
     }
 
     function applyStage(game, sid, effects, drift) {

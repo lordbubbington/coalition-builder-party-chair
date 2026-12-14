@@ -2830,105 +2830,91 @@ function computePartyLegitimacy(game, partyId = 'player', stateId = null) {
   const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
   const pid = (!partyId || partyId === 'player') ? playerPid : partyId;
 
-  const statePopMap = {};
-  const allSids = stateId ? [stateId] : getActiveStateCodes(game);
-  let totalUsPop = 0;
-  allSids.forEach((sid) => {
-    const p = getStateTotalPopulationForLegitimacy(game, sid);
-    statePopMap[sid] = p;
-    totalUsPop += p;
-  });
+  return collectLegitimacy(game, playerPid, stateId, pid)(pid, stateId);
+}
 
-  const districtCountByState = {};
-  if (!stateId) allSids.forEach(id => {
-    const s = STATES.find(st => st.id === id) || { id };
-    districtCountByState[s.id] = Math.max(1, Number(game?.federalReforms?.apportionedHouseSeats?.[s.id] ?? s.districtCount ?? Math.max(1, Number(s.ev || 3) - 2)));
-  });
-
-  let heldOfficeCount = 0;
-  const breakdown = { presidency: 0, senate: 0, house: 0, governors: 0, statewideExec: 0, stateHouse: 0, stateSenate: 0 };
-
-  // 1. Presidency
-  const govParty = game.currentPresident?.partyId || game.governingParty || game.lastElection?.presidentialWinner;
-  if (!stateId && (govParty === 'player' ? playerPid : govParty) === pid) {
-    heldOfficeCount += 1;
-    breakdown.presidency += totalUsPop;
+function collectLegitimacy(game, playerPid, stateId = null, onlyParty = null) {
+  const national = new Map();
+  const local = new Map();
+  const populations = new Map();
+  const districtCounts = new Map();
+  let population = 0;
+  for (const sid of stateId ? [stateId] : getActiveStateCodes(game)) {
+    const pop = getStateTotalPopulationForLegitimacy(game, sid);
+    populations.set(sid, pop);
+    population += pop;
+    if (!stateId) {
+      const state = STATES.find(st => st.id === sid) || {};
+      districtCounts.set(sid, Math.max(1, Number(game.federalReforms?.apportionedHouseSeats?.[sid]
+        ?? state.districtCount ?? Math.max(1, Number(state.ev || 3) - 2))));
+    }
   }
-
-  // 2. Sitting Members (Senate, House, Governors, Statewide Executive)
-  const countedGovStates = new Set();
-  (game.sittingMembers || []).forEach((m) => {
-    if (!m || m.vacant) return;
+  const bucket = (map, pid) => {
+    if (!map.has(pid)) map.set(pid, { heldOfficeCount: 0, breakdown: {
+      presidency: 0, senate: 0, house: 0, governors: 0, statewideExec: 0, stateHouse: 0, stateSenate: 0,
+    } });
+    return map.get(pid);
+  };
+  const stateBuckets = sid => {
+    if (!local.has(sid)) local.set(sid, new Map());
+    return local.get(sid);
+  };
+  const credit = (pid, sid, office, count = 1, total = 1) => {
+    if (!pid || (onlyParty && pid !== onlyParty) || (stateId && sid !== stateId)) return;
+    const pop = sid == null ? population : populations.get(sid) || getStateTotalPopulationForLegitimacy(game, sid);
+    const represented = office === 'house' ? pop / (districtCounts.get(sid) || 1) : pop * (count / total);
+    if (!stateId) {
+      const row = bucket(national, pid);
+      row.heldOfficeCount += count;
+      row.breakdown[office] += represented;
+    }
+    if (sid != null && office !== 'house' && office !== 'senate') {
+      const row = bucket(stateBuckets(sid), pid);
+      row.heldOfficeCount += count;
+      row.breakdown[office] += represented;
+    }
+  };
+  const resolve = pid => pid === 'player' ? playerPid : pid;
+  credit(resolve(game.currentPresident?.partyId || game.governingParty || game.lastElection?.presidentialWinner), null, 'presidency');
+  const governors = new Set();
+  for (const m of game.sittingMembers || []) {
+    if (!m || m.vacant) continue;
     const sid = String(m.stateId || '').toUpperCase();
-    const affiliation = m.caucus || m.party || m.partyId;
-    if ((affiliation === 'player' ? playerPid : affiliation) !== pid) {
-      // The fallback governorship map must not credit a second party.
-      if (m.office === 'governor' && affiliation) countedGovStates.add(sid);
-      return;
-    }
-    if (stateId && (sid !== stateId || m.office === 'house' || m.office === 'senate')) return;
-    const sPop = statePopMap[sid] || getStateTotalPopulationForLegitimacy(game, sid);
-    if (m.office === 'senate') {
-      heldOfficeCount += 1;
-      breakdown.senate += sPop;
-    } else if (m.office === 'house') {
-      heldOfficeCount += 1;
-      breakdown.house += sPop / Math.max(1, districtCountByState[sid] || 1);
-    } else if (m.office === 'governor') {
-      if (!countedGovStates.has(sid)) {
-        countedGovStates.add(sid);
-        heldOfficeCount += 1;
-        breakdown.governors += sPop;
+    const pid = resolve(m.caucus || m.party || m.partyId);
+    if (m.office === 'house' || m.office === 'senate') credit(pid, sid, m.office);
+    else if (m.office === 'governor' && pid && !governors.has(sid)) {
+      governors.add(sid);
+      credit(pid, sid, 'governors');
+    } else if (m.office === 'statewide_executive' || m.office === 'minorStatewide') credit(pid, sid, 'statewideExec');
+  }
+  for (const [state, pid] of Object.entries(game.governorships || {})) {
+    const sid = state.toUpperCase();
+    if (governors.has(sid)) continue;
+    governors.add(sid);
+    credit(pid, sid, 'governors');
+  }
+  for (const [office, records] of [['stateHouse', game.stateHouseSeatCounts], ['stateSenate', game.stateSenateSeatCounts]]) {
+    for (const [state, rec] of Object.entries(records || {})) {
+      if (!rec || typeof rec !== 'object') continue;
+      const total = Math.max(1, Number(rec.total || 0));
+      for (const pid of onlyParty ? [onlyParty] : Object.keys(rec)) {
+        if (pid === 'total') continue;
+        const seats = Number(rec[pid] || 0);
+        if (seats > 0) credit(pid, state.toUpperCase(), office, seats, total);
       }
-    } else if (m.office === 'statewide_executive' || m.office === 'minorStatewide') {
-      heldOfficeCount += 1;
-      breakdown.statewideExec += sPop;
     }
-  });
+  }
+  return (pid, sid) => summarizeLegitimacy(pid, bucket(sid ? stateBuckets(sid) : national, pid), !onlyParty);
+}
 
-  Object.entries(game.governorships || {}).forEach(([sid, gParty]) => {
-    const uSid = String(sid || '').toUpperCase();
-    if ((!stateId || stateId === uSid) && gParty === pid && !countedGovStates.has(uSid)) {
-      countedGovStates.add(uSid);
-      heldOfficeCount += 1;
-      breakdown.governors += (statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid));
-    }
-  });
-
-  // 3. State House Seats
-  Object.entries(game.stateHouseSeatCounts || {}).forEach(([sid, rec]) => {
-    if (stateId && stateId !== sid.toUpperCase()) return;
-    if (!rec || typeof rec !== 'object') return;
-    const seats = Math.max(0, Number(rec[pid] || 0));
-    const total = Math.max(1, Number(rec.total || 0));
-    if (seats > 0) {
-      heldOfficeCount += seats;
-      const uSid = String(sid || '').toUpperCase();
-      const sPop = statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid);
-      breakdown.stateHouse += sPop * (seats / total);
-    }
-  });
-
-  // 4. State Senate Seats
-  Object.entries(game.stateSenateSeatCounts || {}).forEach(([sid, rec]) => {
-    if (stateId && stateId !== sid.toUpperCase()) return;
-    if (!rec || typeof rec !== 'object') return;
-    const seats = Math.max(0, Number(rec[pid] || 0));
-    const total = Math.max(1, Number(rec.total || 0));
-    if (seats > 0) {
-      heldOfficeCount += seats;
-      const uSid = String(sid || '').toUpperCase();
-      const sPop = statePopMap[uSid] || getStateTotalPopulationForLegitimacy(game, uSid);
-      breakdown.stateSenate += sPop * (seats / total);
-    }
-  });
-
+function summarizeLegitimacy(pid, { heldOfficeCount, breakdown }, scoreOnly) {
   const totalPeopleRepresented = Math.round(
     breakdown.presidency + breakdown.senate + breakdown.house + breakdown.governors + breakdown.statewideExec + breakdown.stateHouse + breakdown.stateSenate
   );
   const rawLegitimacy = totalPeopleRepresented / 100_000;
   const legitimacy = heldOfficeCount > 0 ? Math.max(0.01, round(rawLegitimacy, 2)) : 0;
 
+  if (scoreOnly) return legitimacy;
   return {
     partyId: pid,
     legitimacy,
@@ -2942,17 +2928,14 @@ function syncAllPartyLegitimacy(game) {
   if (!game) return game;
   const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
   const activeIds = getActivePartyIdsForIdeology(game);
-  const map = {};
-  activeIds.forEach((pid) => {
-    map[pid] = computePartyLegitimacy(game, pid).legitimacy;
-  });
-  game.partyLegitimacy = map;
-  game.statePartyLegitimacy = Object.fromEntries(getActiveStateCodes(game).map(sid =>
-    [sid, Object.fromEntries(activeIds.map(id => [id, computePartyLegitimacy(game, id, sid).legitimacy]))]));
-  game.legitimacy = map[playerPid] ?? computePartyLegitimacy(game, 'player').legitimacy;
+  const read = collectLegitimacy(game, playerPid);
+  const scores = sid => Object.fromEntries(activeIds.map(id =>
+    [id, read(id === 'player' ? playerPid : id, sid)]));
+  game.partyLegitimacy = scores(null);
+  game.statePartyLegitimacy = Object.fromEntries(getActiveStateCodes(game).map(sid => [sid, scores(sid)]));
+  game.legitimacy = game.partyLegitimacy[playerPid] ?? read(playerPid);
   return game;
 }
-
 
 const ensureThirdPartyAffiliations = initializeVoterModelBaselines;
 
@@ -3424,7 +3407,53 @@ function partyHasStateFoothold(game, partyId, stateId) {
   return false;
 }
 
+// Nested synchronous calculations may share a snapshot. Never retain it across actions.
+const electionScopes = new WeakMap();
+function withElectionScope(game, calculate) {
+  if (electionScopes.has(game)) return calculate();
+  electionScopes.set(game, { turnout: new Map(), exemptions: new Map() });
+  try {
+    return calculate();
+  } finally {
+    electionScopes.delete(game);
+  }
+}
+
+function primaryLookup(game) {
+  const scope = electionScopes.get(game);
+  if (scope?.results) return scope.results;
+  const results = Object.fromEntries((game?.primaryResults || []).map(r => [r.raceId + ':' + r.partyId, r]));
+  if (scope) scope.results = results;
+  return results;
+}
+
+function districtIncumbents(game) {
+  const scope = electionScopes.get(game);
+  if (scope?.incumbents) return scope.incumbents;
+  const exact = new Map(), aliases = new Map(), sitting = new Map();
+  for (const rep of game.representatives || []) {
+    if (!rep) continue;
+    if (!exact.has(rep.districtId)) exact.set(rep.districtId, rep);
+    for (const id of [rep.districtId, rep.district]) {
+      if (id && !aliases.has(id)) aliases.set(id, rep);
+    }
+  }
+  for (const member of game.sittingMembers || []) {
+    if (member?.office !== 'house' || member.vacant) continue;
+    const id = member.districtId || member.district || member.seat;
+    if (!sitting.has(id)) sitting.set(id, member);
+  }
+  const index = { exact, aliases, sitting };
+  if (scope) scope.incumbents = index;
+  return index;
+}
+
 // [v0.18.9.5] Any election where a party has >= 1 candidate in the primary automatically grants ballot access
+function districtRepresentative(game, id) {
+  if (electionScopes.has(game)) return districtIncumbents(game).aliases.get(id);
+  return game.representatives?.find(r => r && (r.districtId === id || r.district === id));
+}
+
 function partyHasPrimaryCandidateInRace(game, partyId, raceId) {
   if (!game || !partyId || !raceId) return false;
   const playerBase = game.player?.custom ? 'player' : (game.player?.baseTemplateId || game.player?.id || 'people');
@@ -3572,8 +3601,17 @@ function hasOfficialCandidateRunning(game, partyId, raceId) {
   if (partyHasPrimaryCandidateInRace(game, resolved, raceId) || (isPlayerParty && partyHasPrimaryCandidateInRace(game, 'player', raceId))) {
     return true;
   }
-  const hasPrimaryWinner = (game.primaryResults || []).some((r) => r && r.raceId === raceId && (r.partyId === resolved || (isPlayerParty && r.partyId === 'player')));
-  if (hasPrimaryWinner) return true;
+  const scope = electionScopes.get(game);
+  if (scope) {
+    if (!scope.winners) {
+      scope.winners = new Set();
+      for (const row of game.primaryResults || []) {
+        if (row) scope.winners.add(row.raceId + ':' + (row.partyId === 'player' ? playerBase : row.partyId));
+      }
+    }
+    if (scope.winners.has(raceId + ':' + resolved)) return true;
+  } else if ((game.primaryResults || []).some(r => r && r.raceId === raceId &&
+      (r.partyId === resolved || (isPlayerParty && r.partyId === 'player')))) return true;
   if (isPlayerParty && game.candidateFunding?.[raceId]) return true;
   // For AI minor parties, fall back to contest ballot access if they don't populate primaryFields
   if (!isPlayerParty) {
@@ -11380,23 +11418,24 @@ function migrateStateLaws(game) {
   }
 }
 
-function syncStateLaws(game) {
+function syncStateLaws(game, changedStates = null) {
   if (!game.stateStatutesMigrated) return;
   const states = game.government.statuteBook.states;
   const compact = new Set((game.npvicStates || []).filter(sid => !states[sid]));
   const systems = { ...game.stateElectoralSystems };
   const commissions = { ...game.redistrictingCommissions };
-  const voting = {};
+  const voting = changedStates ? { ...game.stateVotingLaws } : {};
   for (const sid of Object.keys(states)) {
     const rules = game.government.policy[sid] || {};
+    if (rules.npvic) compact.add(sid);
+    if (changedStates && !changedStates.has(sid)) continue;
     systems[sid] = {
       allRaces: rules.votingSystem || 'plurality', legislative: rules.legislative || 'plurality',
       presidentialEvRule: rules.presidentialEvRule || 'winner_take_all',
       primarySystem: rules.primarySystem, autoVoterRegistration: !!rules.autoVoterRegistration,
     };
-    if (rules.npvic) compact.add(sid);
     commissions[sid] = !!rules.independentCommission || !!window.RedistrictingBallotSystem?.DEFAULT_COMMISSION_STATES.includes(sid);
-    voting[sid] = states[sid].filter(e => lawsCatalog.find(l => l.id === e.id)?.isVotingLaw).map(e => e.id);
+    voting[sid] = states[sid].filter(e => lookupLaw(e.id)?.isVotingLaw).map(e => e.id);
   }
   game.stateVotingLaws = voting;
   game.stateElectoralSystems = systems;
@@ -15044,6 +15083,10 @@ function houseReturns(game, districts) {
 
 
 function presidentialForecast(game, options = {}) {
+  return withElectionScope(game, () => presidentialForecastScoped(game, options));
+}
+
+function presidentialForecastScoped(game, options) {
   const vrCorePres = getVotingReformsCore();
   const trCorePres = getTrifectaReformsCore();
   const evPack = (trCorePres && typeof trCorePres.computeElectoralVotes === 'function' && game?.federalReforms)
@@ -15504,6 +15547,10 @@ function majorPriorityShift(game, points) {
 }
 
 function calculateDistrictElection(game, year, type = null) {
+  return withElectionScope(game, () => calculateDistrictElectionScoped(game, year, type));
+}
+
+function calculateDistrictElectionScoped(game, year, type) {
   const baseParties = partyList(game);
   const robotParties = (game.partySystems?.isSyntheticSuffrageActive && window.PartySystemsRobots?.ROBOT_PARTY_CATALOG)
     ? window.PartySystemsRobots.ROBOT_PARTY_CATALOG.filter((rp) => !baseParties.some((p) => p.id === rp.id))
@@ -15511,7 +15558,7 @@ function calculateDistrictElection(game, year, type = null) {
   const parties = [...baseParties, ...robotParties];
   const demParty = parties.find((party) => (party.baseTemplateId || party.id) === 'people');
   const repParty = parties.find((party) => (party.baseTemplateId || party.id) === 'heritage');
-  const primaryResults = Object.fromEntries((game.primaryResults || []).map((result) => [`${result.raceId}:${result.partyId}`, result]));
+  const primaryResults = primaryLookup(game);
   const districts = legislativeDistricts(game);
   const seats = {
     ...Object.fromEntries(parties.map((party) => [party.id, 0])),
@@ -15525,6 +15572,7 @@ function calculateDistrictElection(game, year, type = null) {
   const independentVotes = {};
   const districtsPerState = {};
   for (const d of districts) districtsPerState[d.stateId] = (districtsPerState[d.stateId] || 0) + 1;
+  const incumbents = districtIncumbents(game).exact;
   const districtResults = districts.map((district, index) => {
     const stateId = district.stateId;
     const stateObj = STATES.find((s) => s.id === stateId) || { id: stateId, region: 'South' };
@@ -15538,7 +15586,7 @@ function calculateDistrictElection(game, year, type = null) {
 
     const fusionDeal = game.fusionEndorsements?.[`house:${district.id}`];
 
-    const incumbent = game.representatives?.find((representative) => representative.districtId === district.id);
+    const incumbent = incumbents.get(district.id);
     const eraIndHouse = game.partySystems?.eraState?.independentDownballotRaces?.[`house:${district.id}`] || null;
     const indPrimaryCand = primaryResults[`house:${district.id}:independent`] || null;
 
@@ -16120,6 +16168,10 @@ function supportByState(game, state, options = {}) {
 }
 
 function nationalPoll(game) {
+  return withElectionScope(game, () => nationalPollScoped(game));
+}
+
+function nationalPollScoped(game) {
   const _closeKeyCount = game?.closeRaceSpoilerApplied ? Object.keys(game.closeRaceSpoilerApplied).length : 0;
   if (game && typeof game === 'object') {
     const _cachedNat = _nationalPollCache.get(game);
@@ -16159,6 +16211,13 @@ function nationalPoll(game) {
 }
 
 function computeFactionHappinessTurnoutFactor(game, partyId) {
+  const cache = electionScopes.get(game)?.turnout;
+  if (!cache) return calculateFactionTurnout(game, partyId);
+  if (!cache.has(partyId)) cache.set(partyId, calculateFactionTurnout(game, partyId));
+  return cache.get(partyId);
+}
+
+function calculateFactionTurnout(game, partyId) {
   const playerIdentityId = game?.player?.custom ? 'player' : (game?.player?.baseTemplateId || 'people');
   const isPlayer = partyId === 'player' || partyId === playerIdentityId;
   const canonicalId = partyId === 'player' ? playerIdentityId : partyId;
@@ -17198,11 +17257,11 @@ function resolveElectionSchedule(game) {
   return { type: retained ? 'retention' : 'presidential', nextYear, referendum };
 }
 
-function holdElection(game, forecast = null, schedule = resolveElectionSchedule(game)) {
-  return enforceGameTrustCaps(holdElectionInternal(game, forecast, schedule));
+function holdElection(game, forecast = null, schedule = resolveElectionSchedule(game), certification = null) {
+  return enforceGameTrustCaps(holdElectionInternal(game, forecast, schedule, certification));
 }
 
-function holdElectionInternal(game, forecast, schedule) {
+function holdElectionInternal(game, forecast, schedule, certification) {
   const { type, nextYear, referendum } = schedule;
   const isPresidential = type === 'presidential';
   game = { ...game, cycleType: type };
@@ -17287,6 +17346,11 @@ function holdElectionInternal(game, forecast, schedule) {
   let presMmpSummary = null;
   if (pscMmpPres && game?.partySystems?.coalitionSystem?.mmpActive) {
     const houseSim = calculateDistrictElection(game, game.year, type);
+    // Ordinary presidential certification realigns voters and changes turnout inputs.
+    // Only carry returns across the trust-cap step when those effects are absent.
+    if (certification && !nextYear && (!isPresidential || outcome.contingentElectionRequired)) {
+      certification.house = houseSim;
+    }
     presMmpSummary = houseSim?.mmpSummary || pscMmpPres.resolveNationwideMMP(game, {
       seats: houseSim?.seats || {},
       districtResults: houseSim?.districtResults || [],
@@ -17607,7 +17671,39 @@ function enrichPrimaryFieldWithEndorsements(game, raceId, partyId, rawField) {
   });
 }
 
-function version01CandidateField(game, raceId, partyId) {
+function indexPrimaryMembers(game) {
+  const switched = new Map(), byId = new Map(), byName = new Map(), statewide = new Map();
+  for (const pol of game.politicians || []) {
+    if (!pol?.switchedPartyYear) continue;
+    for (const sid of new Set([pol.stateId, pol.state])) {
+      for (const pid of new Set([pol.formerParty, pol.party, pol.partyId])) {
+        if (!sid || !pid) continue;
+        const key = sid + ':' + pid;
+        if (!switched.has(key)) switched.set(key, []);
+        switched.get(key).push(pol);
+      }
+    }
+  }
+  for (const [index, member] of (game.sittingMembers || []).entries()) {
+    if (!member) continue;
+    if (!byId.has(member.id)) byId.set(member.id, []);
+    byId.get(member.id).push({ member, index });
+    if (member.raceId) {
+      if (!byName.has(member.name)) byName.set(member.name, []);
+      byName.get(member.name).push(member.raceId);
+    }
+    if (member.office === 'statewide_executive') {
+      for (const id of [member.officeId, member.stateId + '-' + member.subOffice]) {
+        if (!statewide.has(id)) statewide.set(id, member);
+      }
+    }
+  }
+  const proteges = [...new Set(Array.isArray(game.partyProteges) ? game.partyProteges : [])].flatMap(id => byId.get(id) || [])
+    .sort((a, b) => a.index - b.index).map(row => row.member);
+  return { switched, byName, statewide, proteges };
+}
+
+function version01CandidateField(game, raceId, partyId, index = null) {
   // REQ-258 Part 3: Candidates without ballot access must not appear on active general election ballots (national presidential:US primary always open)
   if (raceId !== 'presidential:US' && !hasBallotAccess(game, partyId, raceId)) {
     return [];
@@ -17630,7 +17726,7 @@ function version01CandidateField(game, raceId, partyId) {
     }
     const officeId = parts[1];
     const seoDef = (window.PartyChairData?.STATEWIDE_OFFICES_REGISTRY || []).find((o) => o.id === officeId);
-    const inc = (game.sittingMembers || []).find((m) => m.office === 'statewide_executive' && (m.officeId === officeId || `${m.stateId}-${m.subOffice}` === officeId));
+    const inc = index ? index.statewide.get(officeId) : (game.sittingMembers || []).find((m) => m.office === 'statewide_executive' && (m.officeId === officeId || `${m.stateId}-${m.subOffice}` === officeId));
     const partyFactions = getFactionsCatalog().filter((f) => f.partyId === partyId);
     const spawnedChallengers = (partyFactions.length ? partyFactions.slice(0, 3) : [{ id: null }]).map((fac, idx) => {
       const gen = generateFreshPoliticianForSeat({
@@ -17882,7 +17978,7 @@ function version01CandidateField(game, raceId, partyId) {
   const proteges = Array.isArray(game.partyProteges) ? game.partyProteges : [];
   if (proteges.length && (raceKind === 'senate' || raceKind === 'governor')) {
     const allMembers = [
-      ...(game.sittingMembers || []),
+      ...(index?.proteges || game.sittingMembers || []),
       ...(game.politicians || []),
       ...(game.stateLegStandouts?.[partyId] || []),
       ...(game.stateLegStandouts?.player || []),
@@ -17940,7 +18036,8 @@ function version01CandidateField(game, raceId, partyId) {
       });
     }
   });
-  (game?.politicians || []).forEach((pol) => {
+  const switched = index ? index.switched.get(stateId + ':' + partyId) || [] : game.politicians || [];
+  switched.forEach((pol) => {
     if (!pol || !pol.switchedPartyYear) return;
     if (pol.stateId !== stateId && pol.state !== stateId) return;
     if (pol.formerParty === partyId && currentYear > Number(pol.switchedPartyYear)) {
@@ -17948,7 +18045,9 @@ function version01CandidateField(game, raceId, partyId) {
       return;
     }
     if ((pol.party === partyId || pol.partyId === partyId) && !pol.retired && !pol.isRetired && currentYear > Number(pol.switchedPartyYear) && (raceKind === 'senate' || raceKind === 'governor' || raceKind === 'house')) {
-      const holdsOtherActiveSeat = (game.sittingMembers || []).some((s) => s && s.name === pol.name && s.raceId && s.raceId !== raceId);
+      const holdsOtherActiveSeat = index
+        ? index.byName.get(pol.name)?.some(id => id !== raceId)
+        : (game.sittingMembers || []).some((s) => s && s.name === pol.name && s.raceId && s.raceId !== raceId);
       const alreadyInField = field.some((c) => c && (c.name === pol.name || c.id === pol.id));
       if (!holdsOtherActiveSeat && !alreadyInField) {
         field.push({
@@ -18699,9 +18798,10 @@ function resolveVersion01Primaries(game) {
     'Groypers',
   ]);
 
+  const primaryMembers = indexPrimaryMembers(game);
   for (const race of races) {
     for (const partyId of allPartyIds) {
-      const field = version01CandidateField(game, race.id, partyId);
+      const field = version01CandidateField(game, race.id, partyId, primaryMembers);
       if (!field || field.length === 0) continue;
 
       // v0.18.8 CAUCUS & DYNAMIC FACTION HOOK: Primary Coordination (~88% unified candidate when caucus strength >= 35)
@@ -19472,6 +19572,10 @@ function resolveStateLegislatureDistricts(game, stateId, chamber = 'lower', opti
   }
   return _resolveStateLegislatureDistrictsUncached(game, stateId, chamber, options);
 }
+// These depend only on chamber geometry and the deterministic seed, never on votes.
+const chamberQuantiles = new Map();
+const districtPermutations = new Map();
+
 function _resolveStateLegislatureDistrictsUncached(game, stateId, chamber = 'lower', options = {}) {
   const isUpper = chamber === 'upper' || chamber === 'senate';
   const chKey = isUpper ? 'upper' : 'lower';
@@ -19556,13 +19660,21 @@ function _resolveStateLegislatureDistrictsUncached(game, stateId, chamber = 'low
     const mu = normShares[pid] || 0;
     const sigma = mu / 3;
     // Generate exact standard normal quantiles and deterministically permute across districts 1..total
-    const baseZ = [];
-    for (let k = 0; k < total; k += 1) {
-      baseZ.push(invNorm((k + 0.5) / total));
+    const permutationKey = [stateId, chKey, pid, total].join(':');
+    let order = districtPermutations.get(permutationKey);
+    if (!order) {
+      if (!chamberQuantiles.has(total)) {
+        const values = [];
+        for (let k = 0; k < total; k++) values.push(invNorm((k + 0.5) / total));
+        chamberQuantiles.set(total, values);
+      }
+      const baseZ = chamberQuantiles.get(total);
+      order = baseZ.map((z, idx) => ({ z, key: stateLegDeterministicHash(`${stateId}:${chKey}:${pid}:z:${idx}`) }))
+        .sort((a, b) => a.key - b.key)
+        .map((x) => x.z);
+      if (districtPermutations.size >= 4096) districtPermutations.delete(districtPermutations.keys().next().value);
+      districtPermutations.set(permutationKey, order);
     }
-    const order = baseZ.map((z, idx) => ({ z, key: stateLegDeterministicHash(`${stateId}:${chKey}:${pid}:z:${idx}`) }))
-      .sort((a, b) => a.key - b.key)
-      .map((x) => x.z);
 
     // Map to bell curve centered at mu with stdDev = 0.5 * mu, clamped to [0.2, 92]
     let vals = order.map((z) => clamp(mu + z * sigma, 0.2, 92));
@@ -19970,7 +20082,7 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
   const parts = raceKey.split(':');
   const kind = parts[0];
   const stateId = (kind === 'house') ? (parts[1] ? parts[1].split('-')[0] : 'PA') : parts[1];
-  const resultsByRace = options.resultsByRace || Object.fromEntries((game.primaryResults || []).map((result) => [`${result.raceId}:${result.partyId}`, result]));
+  const resultsByRace = options.resultsByRace || primaryLookup(game);
   const dem = resultsByRace[`${raceKey}:people`];
   const rep = resultsByRace[`${raceKey}:heritage`];
   const quality = (((dem?.quality || 5.5) - (rep?.quality || 5.5)) * 0.45);
@@ -19984,9 +20096,8 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
   const funding = game.candidateFunding?.[raceKey];
   const playerIdentityId = game.player?.baseTemplateId || 'people';
   const playerSign = playerIdentityId === 'heritage' ? -1 : 1;
-  const fundExempt = (!options.skipFundingExemption && funding) ? isFundingUnhappinessExempt(game, raceKey, funding.kind) : false;
-  const fundLift = funding
-    ? (computeFundingPollingLift(funding.allocated || 0, getRaceVoterCount(game, raceKey)) - (funding.pulled ? 1.2 : 0) - (funding.unhappy && !fundExempt ? 1.0 : 0))
+  const fundedLift = funding
+    ? computeFundingPollingLift(funding.allocated || 0, getRaceVoterCount(game, raceKey)) - (funding.pulled ? 1.2 : 0)
     : 0;
   const raceAdLift = (game.campaign?.raceAdModifiers?.[raceKey] || 0) * playerSign;
 
@@ -20011,14 +20122,24 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
 
   const genPersLift = Number(game?.campaign?.generalPersuasionStateBoosts?.[stateId] || 0) * playerSign;
   const isMajorGenPers = ['people', 'heritage'].includes(playerIdentityId);
-  let margin = 0;
+  let baseMargin, persuasion;
   // REQ-118 & REQ-261: Decouple House Races from Statewide Lean (Pure District Leans + Full National Environment)
   if (kind === 'house') {
     const distId = parts[1];
     const activeMap = game?.currentHouseMap || (game?.activeHouseMapKey ? game[game.activeHouseMapKey] : null);
     const customDistList = activeMap?.modelDistricts || activeMap?.districts;
     const allDistricts = options.allDistricts || customDistList || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
-    const distObj = options.districtMap ? options.districtMap.get(distId) : allDistricts.find((d) => d.id === distId || d.label === distId);
+    const scope = electionScopes.get(game);
+    if (!options.districtMap && scope && !scope.districtMap) {
+      scope.districtMap = new Map();
+      for (const district of allDistricts) {
+        for (const id of [district.id, district.label]) {
+          if (id && !scope.districtMap.has(id)) scope.districtMap.set(id, district);
+        }
+      }
+    }
+    const districtMap = options.districtMap || scope?.districtMap;
+    const distObj = districtMap ? districtMap.get(distId) : allDistricts.find(d => d.id === distId || d.label === distId);
     const rawLean = distObj?.leanPercent ?? distObj?.lean ?? 0;
     const districtLean = (typeof rawLean === 'number' && Math.abs(rawLean) <= 1 && rawLean !== 0) ? -rawLean * 100 : rawLean;
     const nationalMargin = Number(game?.nationalEnvironment ?? 0) +
@@ -20026,14 +20147,14 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
     if (options.fundamentalsOnly || options.ignoreCandidates) {
       return governmentAdjustedMargin(game, stateId, districtLean + nationalMargin);
     }
-    const houseIncObj = (game?.representatives || []).find((r) => r && (r.districtId === distId || r.district === distId));
+    const houseIncObj = districtRepresentative(game, distId);
     const rawHouseIncP = houseIncObj?.partyId || houseIncObj?.party;
     const houseIncParty = (rawHouseIncP === 'player' && !game.player?.custom) ? playerIdentityId : rawHouseIncP;
     const houseIncQual = houseIncObj?.quality ?? (houseIncParty === 'people' ? dem?.quality : houseIncParty === 'heritage' ? rep?.quality : 6) ?? 6;
     const houseIncMod = getQualityIncumbencyModifier(houseIncQual);
     const houseIncLift = houseIncParty === 'people' ? houseIncMod : houseIncParty === 'heritage' ? -houseIncMod : 0;
-    margin = districtLean + 2.2 + nationalMargin + quality + popLift + houseIncLift + playerSign * fundLift + raceAdLift + siphonEffect + genPersLift;
-    margin = governmentAdjustedMargin(game, stateId, margin);
+    baseMargin = districtLean + 2.2 + nationalMargin + quality + popLift + houseIncLift;
+    persuasion = genPersLift;
   } else if (kind === 'senate') {
     // REQ-262: Full 1:1 National Environment Transmission & State Partisan Lean
     const state = STATES.find((s) => s.id === stateId) || { id: stateId, region: 'South', ev: 10, lean: 0, leanPercent: 0 };
@@ -20065,8 +20186,8 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
 
     // [MC-BALANCE-TUNE] MC-04: +2.4 Senate structural rebalance & tightened coattail pass-through
     const senPresCoattail = window.PartyChairData.isPresidentialElectionYear(game) ? clamp(nationalMargin * 0.25, -2.5, 2.5) : 0;
-    margin = stateLean + 2.4 + nationalMargin + senPresCoattail + quality + popLift + incumbentLift + playerSign * fundLift + raceAdLift + siphonEffect + genPersLift;
-    margin = governmentAdjustedMargin(game, stateId, margin);
+    baseMargin = stateLean + 2.4 + nationalMargin + senPresCoattail + quality + popLift + incumbentLift;
+    persuasion = genPersLift;
   } else if (kind === 'stateLeg' || kind === 'state-leg') {
     // REQ-182: State Legislature control margin + quality-based incumbency modifier
     const state = STATES.find((s) => s.id === stateId) || { id: stateId, region: 'Midwest', ev: 10, lean: 0 };
@@ -20086,7 +20207,8 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
     const legIncLift = legIncCtrl === 'people' ? legIncMod : legIncCtrl === 'heritage' ? -legIncMod : 0;
     const slateQualityLift = game.contestedStateLegSlates?.[stateId] ? (playerSign * 1.2) : 0;
     const extraGenPersLeg = isMajorGenPers ? (genPersLift * 0.35) : genPersLift;
-    margin = (stateLeanBase * 0.45) + (supportDiff * 0.35) + (presMargin * 0.30) + incumbentSeatLean + legIncLift + machineDiff + slateQualityLift + quality * 0.5 + playerSign * fundLift + raceAdLift + siphonEffect + extraGenPersLeg;
+    baseMargin = (stateLeanBase * 0.45) + (supportDiff * 0.35) + (presMargin * 0.30) + incumbentSeatLean + legIncLift + machineDiff + slateQualityLift + quality * 0.5;
+    persuasion = extraGenPersLeg;
   } else {
     const state = STATES.find((s) => s.id === stateId) || { id: stateId, region: 'South', ev: 10, lean: 0 };
     const presMargin = presidentialStateMargin(game, stateId);
@@ -20098,29 +20220,34 @@ function estimateRaceMarginInternal(game, raceKey, options = {}) {
     const govIncQ = govSitting?.quality ?? (govIncParty === 'people' ? dem?.quality : govIncParty === 'heritage' ? rep?.quality : 6) ?? 6;
     const govIncMod = getQualityIncumbencyModifier(govIncQ) * 0.6;
     const govIncLift = govIncParty === 'people' ? govIncMod : govIncParty === 'heritage' ? -govIncMod : 0;
-    margin = majorPriorityShift(game, priorityRaceLift(game, stateId, raceKey)) + support * 0.5 + quality + popLift + govIncLift + presMargin * coattailWeight + playerSign * fundLift + raceAdLift + siphonEffect + extraGenPersGov;
+    baseMargin = majorPriorityShift(game, priorityRaceLift(game, stateId, raceKey)) + support * 0.5 + quality + popLift + govIncLift + presMargin * coattailWeight;
+    persuasion = extraGenPersGov;
   }
 
   // REQ-173: Commissioned Poll Integration (40% poll / 60% fundamentals)
   const poll = findCommissionedPollForRace(game, raceKey, stateId);
-  if (poll && typeof poll.margin === 'number') {
-    const pollMargin = poll.margin * playerSign;
-    margin = (margin * 0.60) + (pollMargin * 0.40);
-  }
-
-  // Wave momentum
-  if (game?.campaign?.waveMomentum) {
-    margin += (game.campaign.waveMomentum * 0.5 * playerSign);
-  }
-
-  // MAS-01 Phase 2: Candidate-level Era Margin Modifiers (Eras #1, #8, #9, #11, #21)
+  let eraAdjustment = 0;
   if (pseRace) {
     const demMod = pseRace.getCandidateMarginModifier(game, dem || { partyId: 'people', stateId }, stateId, { opponent: rep, partyId: 'people', raceKey });
     const repMod = pseRace.getCandidateMarginModifier(game, rep || { partyId: 'heritage', stateId }, stateId, { opponent: dem, partyId: 'heritage', raceKey });
-    margin += (demMod - repMod);
+    eraAdjustment = demMod - repMod;
   }
-
-  return margin;
+  // Preserve the order of all adjustments, including the nonlinear government modifier.
+  const finish = lift => {
+    let margin = baseMargin + playerSign * lift + raceAdLift + siphonEffect + persuasion;
+    if (kind === 'house' || kind === 'senate') margin = governmentAdjustedMargin(game, stateId, margin);
+    if (poll && typeof poll.margin === 'number') {
+      margin = (margin * 0.60) + (poll.margin * playerSign * 0.40);
+    }
+    if (game?.campaign?.waveMomentum) margin += game.campaign.waveMomentum * 0.5 * playerSign;
+    if (pseRace) margin += eraAdjustment;
+    return margin;
+  };
+  if (!funding?.unhappy) return finish(fundedLift);
+  const preliminary = finish(fundedLift - 1);
+  if (options.skipFundingExemption) return preliminary;
+  return isFundingUnhappinessExempt(game, raceKey, funding.kind, preliminary)
+    ? finish(fundedLift) : preliminary;
 }
 
 // REQ-87: 13-Tier Consensus Rating Engine & Color Palettes
@@ -20336,7 +20463,7 @@ const rateMarginForCook = rateMarginForCooked;
 const rateMarginForOutlet = rateMarginForSallow;
 
 // REQ-173 & v1.1.1 [minor-1a]: Multi-Party Race Rating Evaluation Engine (Tier 3/4 + Incumbent Calibrated)
-function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace = {}) {
+function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace = {}, incumbentFlags = null) {
   if (!game) return null;
   const playerBase = game.player?.baseTemplateId || game.player?.id || 'people';
   const isCustom = Boolean(game.player?.custom);
@@ -20389,12 +20516,13 @@ function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRa
     }
   } else if (kind === 'house') {
     const distId = String(raceKey).split(':')[1] || '';
-    const rep = (game.representatives || []).find((r) => r && (r.districtId === distId || r.district === distId));
+    const rep = districtRepresentative(game, distId);
     const repPid = rep ? canon(rep.partyId || rep.party || rep.caucus, Boolean(rep.isIndependent)) : null;
     if (repPid) {
       hit = { partyId: repPid, name: rep.name || '', isIndependent: repPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
     } else if (Array.isArray(game.sittingMembers)) {
-      const hm = game.sittingMembers.find((m) => m && !m.vacant && m.office === 'house' && (m.districtId || m.district || m.seat) === distId);
+      const hm = electionScopes.has(game) ? districtIncumbents(game).sitting.get(distId)
+        : game.sittingMembers.find(m => m && !m.vacant && m.office === 'house' && (m.districtId || m.district || m.seat) === distId);
       const hmPid = hm ? canon(hm.partyId || hm.party || hm.caucus, Boolean(hm.isIndependent)) : null;
       if (hmPid) {
         hit = { partyId: hmPid, name: hm.name || '', isIndependent: hmPid === 'independent', isIncumbentSeat: true, seatShareRatio: 1 };
@@ -20426,7 +20554,8 @@ function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRa
 
   // Fallback check on primaryResults candidate flags (e.g., if a 3rd-party nominee explicitly carries isIncumbent)
   const candIncParties = new Set();
-  Object.entries(resultsByRace || {}).forEach(([k, c]) => {
+  const entries = incumbentFlags ? incumbentFlags.get(raceKey) || [] : Object.entries(resultsByRace || {});
+  entries.forEach(([k, c]) => {
     if (!c || !k.startsWith(`${raceKey}:`)) return;
     if (c.isIncumbent || c.incumbent) {
       const pRaw = k.slice(raceKey.length + 1);
@@ -20441,7 +20570,11 @@ function detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRa
   return { primary: hit, candidateIncumbents: candIncParties };
 }
 
-function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
+function isIndependentMember(m) {
+  return m.party === 'independent' || m.isIndependent || m.name === 'Bernie Sanders' || m.name === 'Angus King';
+}
+
+function evaluateRaceRatings(game, raceKey, netMargin, natLean, resultsByRace = primaryLookup(game), incumbentFlags = null) {
   const parts = raceKey.split(':');
   const kind = parts[0];
   const stateId = (kind === 'house') ? (parts[1] ? parts[1].split('-')[0] : 'PA') : parts[1];
@@ -20454,10 +20587,21 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
   const commPoll = findCommissionedPollForRace(game, raceKey, stateId);
 
   // Sitting independent check (Sanders in VT, King in ME)
-  const sittingInd = (game?.sittingMembers || []).find((m) => (m.office === kind && (m.state === stateId || m.seat === stateId) && (m.party === 'independent' || m.isIndependent || ['Bernie Sanders', 'Angus King'].includes(m.name))));
+  const scope = electionScopes.get(game);
+  if (scope && !scope.independents) {
+    scope.independents = new Map();
+    for (const m of game.sittingMembers || []) {
+      if (!isIndependentMember(m)) continue;
+      for (const sid of [m.state, m.seat]) {
+        const key = m.office + ':' + sid;
+        if (!scope.independents.has(key)) scope.independents.set(key, m);
+      }
+    }
+  }
+  const sittingInd = scope ? scope.independents.get(kind + ':' + stateId)
+    : (game?.sittingMembers || []).find(m => m.office === kind && (m.state === stateId || m.seat === stateId) && isIndependentMember(m));
 
-  const resultsByRace = Object.fromEntries((game?.primaryResults || []).map((result) => [`${result.raceId}:${result.partyId}`, result]));
-  const incDetect = detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace);
+  const incDetect = detectRaceThirdPartyIncumbent(game, raceKey, kind, stateId, resultsByRace, incumbentFlags);
   const incPrimary = incDetect?.primary || null;
   const incCandSet = incDetect?.candidateIncumbents || new Set();
 
@@ -20789,6 +20933,10 @@ function evaluateRaceRatings(game, raceKey, netMargin, natLean) {
 
 // REQ-87 & REQ-182: Multi-Chamber Satirical Forecasters (Sallow, Cooked, Upside Elections, Polling Average) + 13-Tier Consensus
 function buildForecasters(game, options = {}) {
+  return withElectionScope(game, () => buildForecastersScoped(game, options));
+}
+
+function buildForecastersScoped(game, options) {
   const sallow = {};
   const cooked = {};
   const inside = {};
@@ -20835,7 +20983,7 @@ function buildForecasters(game, options = {}) {
 
   if (!game._forecastCache) game._forecastCache = {};
 
-  const resultsByRace = options.resultsByRace || Object.fromEntries((game.primaryResults || []).map((result) => [`${result.raceId}:${result.partyId}`, result]));
+  const resultsByRace = options.resultsByRace || primaryLookup(game);
   const customDistList = game?.currentHouseMap?.modelDistricts || game?.currentHouseMap?.districts;
   const allDistList = options.allDistricts || customDistList || window.PartyChairData?.VERSION_01_HOUSE_DISTRICTS || [];
   const districtMap = options.districtMap || new Map();
@@ -20843,6 +20991,16 @@ function buildForecasters(game, options = {}) {
     allDistList.forEach((d) => { if (d && (d.id || d.label)) districtMap.set(d.id || d.label, d); });
   }
 
+  const incumbentFlags = new Map();
+  for (const [key, candidate] of Object.entries(resultsByRace)) {
+    if (!candidate?.isIncumbent && !candidate?.incumbent) continue;
+    // Preserve prefix matching for compound seat IDs and party aliases.
+    for (let i = key.indexOf(':'); i >= 0; i = key.indexOf(':', i + 1)) {
+      const race = key.slice(0, i);
+      if (!incumbentFlags.has(race)) incumbentFlags.set(race, []);
+      incumbentFlags.get(race).push([key, candidate]);
+    }
+  }
   const raceOptions = { resultsByRace, allDistricts: allDistList, districtMap };
 
   // 1. Presidential Contests (active ONLY in presidential cycles)
@@ -20861,7 +21019,7 @@ function buildForecasters(game, options = {}) {
         evalResult = cached.evalResult;
       } else {
         margin = presidentialStateMargin(game, st.id);
-        evalResult = evaluateRaceRatings(game, key, margin, natLean);
+        evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
         game._forecastCache[key] = { cacheKey, margin, evalResult };
       }
       sallow[key] = evalResult.sallow;
@@ -20884,7 +21042,7 @@ function buildForecasters(game, options = {}) {
       evalResult = cached.evalResult;
     } else {
       margin = estimateRaceMarginInternal(game, key, raceOptions);
-      evalResult = evaluateRaceRatings(game, key, margin, natLean);
+      evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
       game._forecastCache[key] = { cacheKey, margin, evalResult };
     }
     sallow[key] = evalResult.sallow;
@@ -20905,7 +21063,7 @@ function buildForecasters(game, options = {}) {
         evalResult = cached.evalResult;
       } else {
         margin = estimateRaceMarginInternal(game, key, raceOptions);
-        evalResult = evaluateRaceRatings(game, key, margin, natLean);
+        evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
         game._forecastCache[key] = { cacheKey, margin, evalResult };
       }
       sallow[key] = evalResult.sallow;
@@ -20928,7 +21086,7 @@ function buildForecasters(game, options = {}) {
       evalResult = cached.evalResult;
     } else {
       margin = estimateRaceMarginInternal(game, key, raceOptions);
-      evalResult = evaluateRaceRatings(game, key, margin, natLean);
+      evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
       game._forecastCache[key] = { cacheKey, margin, evalResult };
     }
     sallow[key] = evalResult.sallow;
@@ -20965,7 +21123,7 @@ function buildForecasters(game, options = {}) {
         evalResult = cached.evalResult;
       } else {
         margin = estimateRaceMarginInternal(game, key, raceOptions);
-        evalResult = evaluateRaceRatings(game, key, margin, natLean);
+        evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
         game._forecastCache[key] = { cacheKey, margin, evalResult };
       }
       const sal = evalResult.sallow;
@@ -21005,7 +21163,7 @@ function buildForecasters(game, options = {}) {
       evalResult = cached.evalResult;
     } else {
       margin = estimateRaceMarginInternal(game, key, raceOptions);
-      evalResult = evaluateRaceRatings(game, key, margin, natLean);
+      evalResult = evaluateRaceRatings(game, key, margin, natLean, resultsByRace, incumbentFlags);
       game._forecastCache[key] = { cacheKey, margin, evalResult };
     }
     sallow[key] = evalResult.sallow;
@@ -21077,9 +21235,13 @@ function computeRecommendedStates(game) {
 
 // Candidate Budget Baselines ($1M House / $5M Senate incumbents; 50% for non-incumbent Major Parties)
 function initializeCandidateFunding(game) {
+  return withElectionScope(game, () => initializeCandidateFundingScoped(game));
+}
+
+function initializeCandidateFundingScoped(game) {
   const identityId = (game.player?.custom) ? 'player' : ((game.player?.id && game.player.id !== 'player') ? game.player.id : (game.player?.baseTemplateId || 'people'));
   const major = isMajorParty(game, 'player');
-  const resultsByRace = Object.fromEntries((game.primaryResults || []).map((r) => [`${r.raceId}:${r.partyId}`, r]));
+  const resultsByRace = primaryLookup(game);
   const funding = {};
   let totalCost = 0;
 
@@ -21175,6 +21337,10 @@ function initializeCandidateFunding(game) {
 }
 
 function generateWeeklyRequests(game, week) {
+  return withElectionScope(game, () => generateWeeklyRequestsScoped(game, week));
+}
+
+function generateWeeklyRequestsScoped(game, week) {
   if (!isMajorParty(game, 'player')) return [];
   const identityId = (game.player?.custom) ? 'player' : ((game.player?.id && game.player.id !== 'player') ? game.player.id : (game.player?.baseTemplateId || 'people'));
   const playerSign = identityId === 'heritage' ? -1 : 1;
@@ -21395,8 +21561,8 @@ function pullCandidateFunds(game, raceKey, amount = null) {
   if (pullAmt <= 0) return game;
   const identityId = ['people', 'heritage'].includes(game.player?.baseTemplateId) ? game.player.baseTemplateId : 'people';
   const playerSign = identityId === 'heritage' ? -1 : 1;
-  const signedMargin = estimateRaceMarginInternal(game, raceKey) * playerSign;
-  const exempt = isFundingUnhappinessExempt(game, raceKey, entry.kind);
+  const signedMargin = fundingPenaltyMargin(game, raceKey, entry.kind, playerSign);
+  const exempt = signedMargin === null;
   // Margin-sensitive upset: blowout lead or exempt race -> 0 upset; close/trailing -> high upset
   const upset = exempt ? 0 : (signedMargin >= 10 ? 0 : signedMargin >= 5 ? 5 : 18);
   const nextEntry = {
@@ -24247,7 +24413,14 @@ function getRaceVoterCount(game, raceKey) {
   return Math.max(50000, Math.round(stateVoters));
 }
 
-function isFundingUnhappinessExempt(game, raceKey, kind) {
+// Penalties only use the signed margin when the race is non-exempt. In that case
+// the preliminary (penalized) margin is already the final margin.
+function fundingPenaltyMargin(game, raceKey, kind, sign) {
+  const preliminary = estimateRaceMarginInternal(game, raceKey, { skipFundingExemption: true });
+  return isFundingUnhappinessExempt(game, raceKey, kind, preliminary) ? null : preliminary * sign;
+}
+
+function isFundingUnhappinessExempt(game, raceKey, kind, preliminary = undefined) {
   const tier = getPartyInstitutionalTier(game, 'player');
   // 1. Tier 0 & Tier 1 parties: no candidate gets mad from lack of funding
   if (tier <= 1) return true;
@@ -24256,9 +24429,12 @@ function isFundingUnhappinessExempt(game, raceKey, kind) {
   if (tier === 2 && isHouse) return true;
   // 3. Safe districts/races: no ill-will toward party for lack of funding
   if (!raceKey || typeof raceKey !== 'string') return false;
-  const margin = Math.abs(estimateRaceMarginInternal(game, raceKey, { skipFundingExemption: true }));
-  if (margin >= 12) return true;
-  return false;
+  const scope = electionScopes.get(game);
+  if (preliminary !== undefined) return Math.abs(preliminary) >= 12;
+  if (scope?.exemptions.has(raceKey)) return scope.exemptions.get(raceKey);
+  const exempt = Math.abs(estimateRaceMarginInternal(game, raceKey, { skipFundingExemption: true })) >= 12;
+  scope?.exemptions.set(raceKey, exempt);
+  return exempt;
 }
 
 function getStateLegSlateFundingLift(game, stateId, chamber = 'lower') {
@@ -24341,7 +24517,7 @@ function isValidActiveRaceKey(game, raceKey) {
   return false;
 }
 
-function allocateCandidateFunds(game, raceKey, amount = null) {
+function allocateCandidateFunds(game, raceKey, amount = null, deferForecast = false) {
   // [QA-BATCH2-FIX] B2-09 & B2-10: Guard null/empty/invalid raceKey values and block during organizing phase
   if (!game || typeof raceKey !== 'string' || !raceKey.trim()) {
     return { ...game, lastNote: 'Invalid race specified for candidate funding allocation.' };
@@ -24440,13 +24616,14 @@ function allocateCandidateFunds(game, raceKey, amount = null) {
   const _nextSpendCamp = game.campaign?.active
     ? { ...game.campaign, playerStateSpendLastMonth: { ...(game.campaign.playerStateSpendLastMonth || {}), [_spendStateId]: round((game.campaign.playerStateSpendLastMonth?.[_spendStateId] || 0) + spend, 2) } }
     : game.campaign;
-  const _nextCache = game._forecastCache ? { ...game._forecastCache } : {};
-  delete _nextCache[raceKey];
+  const _nextCache = deferForecast ? game._forecastCache : { ...game._forecastCache };
+  if (!deferForecast) delete _nextCache[raceKey];
   const _nextAllocState = {
     ...withAlloc,
     _forecastCache: _nextCache,
     ...(game.campaign?.active ? { campaign: _nextSpendCamp } : {}),
   };
+  if (deferForecast) return _nextAllocState;
   return {
     ..._nextAllocState,
     forecasters: buildForecasters(_nextAllocState, { deferDistricts: !String(raceKey || '').startsWith('house:') }),
@@ -24458,17 +24635,23 @@ function allocateCandidateFundsBatch(game, raceKeys = [], amountPerRace = 1.0) {
   const spendEach = Math.max(0.1, Number(amountPerRace) || 1.0);
   let cur = game;
   let fundedCount = 0;
+  let refreshHouse = false;
+  const forecastCache = { ...game._forecastCache };
   for (const rk of raceKeys) {
     if ((cur.treasury || 0) < spendEach) break;
-    const next = allocateCandidateFunds(cur, rk, spendEach);
+    const next = allocateCandidateFunds(cur, rk, spendEach, true);
     if (next && next.treasury < cur.treasury) {
       cur = next;
       fundedCount += 1;
+      delete forecastCache[rk];
+      if (rk.startsWith('house:')) refreshHouse = true;
     }
   }
   if (fundedCount === 0) return { ...game, lastNote: 'Insufficient treasury to fund races in this view.' };
+  cur = { ...cur, _forecastCache: forecastCache };
   return {
     ...cur,
+    forecasters: buildForecasters(cur, { deferDistricts: !refreshHouse }),
     lastNote: `Batch funded ${fundedCount} race${fundedCount === 1 ? '' : 's'} with +$${spendEach}M each (-$${round(fundedCount * spendEach, 1)}M total).`,
   };
 }
@@ -24792,10 +24975,10 @@ function advanceCampaignWeek(game) {
   let penaltyUsed = Number(working.campaign?.fundingHappinessPenaltyUsed || 0);
   const maxPenalty = 8;
 
-  (working.campaign.weeklyRequests || []).forEach((req) => {
+  withElectionScope(working, () => (working.campaign.weeklyRequests || []).forEach((req) => {
     if (req.sourceType === 'candidate' && req.status === 'pending' && nextFunding[req.raceKey]) {
-      if (isFundingUnhappinessExempt(working, req.raceKey, req.kind || nextFunding[req.raceKey].kind)) return;
-      const margin = estimateRaceMarginInternal(working, req.raceKey) * playerSign;
+      const margin = fundingPenaltyMargin(working, req.raceKey, req.kind || nextFunding[req.raceKey].kind, playerSign);
+      if (margin === null) return;
       const rawHit = margin >= 8 ? 0 : margin >= 2.5 ? -1 : -2;
       const allowedHit = Math.max(rawHit, -(maxPenalty - penaltyUsed));
       if (allowedHit < 0) {
@@ -24807,7 +24990,7 @@ function advanceCampaignWeek(game) {
         happiness: clamp((nextFunding[req.raceKey].happiness ?? 70) + rawHit * 2, 0, 100),
       };
     }
-  });
+  }));
 
   const currentWeek = working.campaign.week || 1;
   let updatedBase = {
@@ -26887,6 +27070,10 @@ function resolveVersion01GeneralElection(game) {
   const schedule = resolveElectionSchedule(game);
   const isPresidential = schedule.type === 'presidential';
   game.cycleType = schedule.type;
+  return withElectionScope(game, () => resolveGeneralReturns(game, schedule, isPresidential));
+}
+
+function resolveGeneralReturns(game, schedule, isPresidential) {
   const activeSenateClass = getSenateClassForYear(game.year || 2028);
   const senateRaces = game?.activeSenateRaces || getActiveSenateRaces(game, game.year || 2028);
   const govStates = game?.activeGubernatorialStates || getActiveGubernatorialStates(game.year || 2028);
@@ -26895,9 +27082,7 @@ function resolveVersion01GeneralElection(game) {
   const playerIdentityId = getPlayerPartyId(game);
   const playerSign = playerIdentityId === 'heritage' ? -1 : 1;
   const initialForecast = presidentialForecast(game, { applyElectionDayDefection: true });
-  const resultsByRace = Object.fromEntries((game.primaryResults || []).map((result) => [
-    `${result.raceId}:${result.partyId}`, result,
-  ]));
+  const resultsByRace = primaryLookup(game);
   const candidateComposite = (cand, raceId) => {
     if (!cand) return 5.5;
     const r = cand.ratings || {};
@@ -27220,9 +27405,10 @@ function resolveVersion01GeneralElection(game) {
   }
 
   // Use one certified schedule for the presidential and down-ballot results.
-  let result = holdElection({ ...game, phase: 'general-campaign' }, initialForecast, schedule);
+  const certification = {};
+  let result = holdElection({ ...game, phase: 'general-campaign' }, initialForecast, schedule, certification);
   const presForecast = isPresidential ? result.lastElection.presidential : initialForecast;
-  result = holdMidterm(result);
+  result = holdMidterm(result, certification.house);
   const electedGovernors = { ...(game.governorships || {}) };
   governorResults.forEach((race) => { electedGovernors[race.stateId] = race.winner; });
   const senateBySeat = new Map(senateResults.map(r => [r.seatId, r]));
@@ -31215,8 +31401,8 @@ function takeActionInternal(game, actionId, payload = {}) {
     const identityId = ['people', 'heritage'].includes(game.player?.baseTemplateId) ? game.player.baseTemplateId : 'people';
     const playerSign = identityId === 'heritage' ? -1 : 1;
     const entry = game.candidateFunding?.[req.raceKey];
-    const exempt = isFundingUnhappinessExempt(game, req.raceKey, req.kind || entry?.kind);
-    const margin = estimateRaceMarginInternal(game, req.raceKey) * playerSign;
+    const margin = fundingPenaltyMargin(game, req.raceKey, req.kind || entry?.kind, playerSign);
+    const exempt = margin === null;
     const hapHit = exempt ? 0 : (margin >= 8 ? 0 : margin >= 2.5 ? -3 : -8);
     const nextFunding = entry
       ? {
@@ -34810,16 +34996,27 @@ function executeRegistrationDrive(game, options = {}) {
 }
 
 const lawsCatalog = _tryLoadCoreModule("LawsCatalog", "lawsCatalog.js") || [];
+let indexedLawCount = -1;
+const lawIndex = new Map();
+function lookupLaw(id) {
+  if (indexedLawCount !== lawsCatalog.length) {
+    lawIndex.clear();
+    for (const law of lawsCatalog) if (!lawIndex.has(law.id)) lawIndex.set(law.id, law);
+    indexedLawCount = lawsCatalog.length;
+  }
+  return lawIndex.get(id);
+}
+
 const effects = _tryLoadCoreModule("GovernmentEffects", "government-effects.js")?.create({
   checkDonorRedLineRevolts, getPartySystemsEngine, boltFaction, STATES,
-  syncStateLaws, bumpFactionStanding,
+  lookupLaw, syncStateLaws, bumpFactionStanding,
   mandateFactor, lawsCatalog, getConditionMeters, canAffordFederalDebtChange, normalizeGovernment, getPlayerPartyId, hash,
   getPartyIdeology3Axis, getStateIdeologicalCenter, addPoliticalPower, computeUnifiedPartyApproval,
   normalizeStateNonVotingRecord, syncNonVotingPopulationsMap, evaluateConstitutionalAmendmentsCycle, syncFederalLaws,
   getEffectiveLaws: (game, sid) => legislature.getEffectiveLaws(game, sid),
 });
 const legislature = _tryLoadCoreModule("LegislativeEngine", "legislative-engine.js")?.create({
-  lawsCatalog, computePartyLegitimacy, getActivePartyIdsForIdeology, getPlayerPartyId,
+  lookupLaw, lawsCatalog, computePartyLegitimacy, getActivePartyIdsForIdeology, getPlayerPartyId,
   maps: () => window.RedistrictingBallotSystem,
   getPartySystemsEngine,
   getPoliticalPower, setPoliticalPower, normalizeGovernment, getTrifectaReformsCore,

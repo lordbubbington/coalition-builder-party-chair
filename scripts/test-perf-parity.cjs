@@ -70,4 +70,44 @@ test('partyHoldsAnyOfficeInState index updates cleanly across campaign & electio
   assert(!Number.isNaN(resolved.nationalEnvironment), 'No NaN in nationalEnvironment');
 });
 
+test('legitimacy buckets preserve federal exclusions and first governor precedence', () => {
+  const game = E.createGame('people');
+  game.sittingMembers = [
+    { office: 'governor', stateId: 'PA', party: 'heritage', vacant: true },
+    { office: 'governor', stateId: 'PA', party: 'player' },
+    { office: 'governor', stateId: 'PA', party: 'heritage' },
+    { office: 'senate', stateId: 'PA', party: 'heritage' },
+  ];
+  game.governorships = { PA: 'heritage' };
+  game.stateHouseSeatCounts = { PA: { people: 1, total: 4 } };
+  game.stateSenateSeatCounts = {};
+  E.syncAllPartyLegitimacy(game);
+  const local = E.computePartyLegitimacy(game, 'people', 'PA');
+  assert.equal(local.heldOfficeCount, 2);
+  assert.equal(game.statePartyLegitimacy.PA.people, local.legitimacy);
+  assert.equal(game.statePartyLegitimacy.PA.heritage, 0);
+  assert.equal(game.partyLegitimacy.heritage, E.computePartyLegitimacy(game, 'heritage').legitimacy);
+});
+
+test('batch funding matches sequential spending with repeats, invalid races and limited cash', () => {
+  const game = E.createGame('people');
+  game.phase = 'general-campaign';
+  game.treasury = 3;
+  const keys = ['house:PA-1', 'invalid', 'house:PA-1', 'senate:PA', 'house:NY-1'];
+  const batch = E.allocateCandidateFundsBatch(JSON.parse(JSON.stringify(game)), keys, 1);
+  const single = keys.reduce((current, key) => E.allocateCandidateFunds(current, key, 1), game);
+  assert.equal(batch.treasury, 0);
+  assert.equal(batch.candidateFunding['house:PA-1'].allocated, 2);
+  for (const field of ['candidateFunding', 'sittingMemberHappiness', 'campaign']) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(batch[field] ?? null)), JSON.parse(JSON.stringify(single[field] ?? null)));
+  }
+  // A standalone Senate allocation defers House polling. Compare against
+  // freshly evaluated returns after all spending, including the last Senate grant.
+  const refreshed = E.buildForecasters(single, { forceAll: true });
+  for (const key of ['house:PA-1', 'house:PA-2', 'senate:PA']) {
+    assert.ok(refreshed.polling[key]);
+    assert.deepStrictEqual(batch.forecasters.polling[key], refreshed.polling[key]);
+  }
+});
+
 console.log('\nALL PERF PARITY CHECKS PASSED: ' + passed + '/' + passed);

@@ -366,10 +366,19 @@
     const seedBase = `${timeline.year}|${timeline.seed}|fc|${forecastMinute}`;
 
     // 1. Presidential Forecast
+    const prepareRace = race => {
+      const drop = getRaceStateAtMinute(race, currentMinute);
+      const fraction = drop.pct / 100;
+      const live = drop.liveLead * (drop.liveLeader === 'people' ? 1 : -1);
+      const expected = race.expectedMargin || 0;
+      return { race, open: drop.pct < 100 && currentMinute < race.callMinutes,
+        blended: expected + (live - expected) * fraction, remainingVariance: 1 - fraction };
+    };
     let presWinOdds = {};
     if (isPresidential && presidentialRaces.length > 0) {
       const winsByParty = {};
       const evSums = {};
+      const prepared = presidentialRaces.map(prepareRace);
 
       for (let s = 0; s < numSims; s++) {
         const uNat = Math.max(1e-4, fnv1aUnit(`${seedBase}|pres|nat|${s}`));
@@ -378,20 +387,11 @@
 
         const simEvByParty = {};
 
-        presidentialRaces.forEach((race) => {
-          const drop = getRaceStateAtMinute(race, currentMinute);
-          const pct = drop.pct;
-          const liveMargin = drop.liveLead * (drop.liveLeader === 'people' ? 1 : -1);
-          const expectedMargin = race.expectedMargin || 0;
-
-          // Blended margin
-          const blended = expectedMargin + (liveMargin - expectedMargin) * (pct / 100);
-
+        prepared.forEach(({ race, open, blended, remainingVariance }) => {
           let simWinner = race.finalWinner;
-          if (pct < 100 && currentMinute < race.callMinutes) {
+          if (open) {
             const uSt = Math.max(1e-4, fnv1aUnit(`${seedBase}|st|${race.id}|${s}`));
             const zSt = Math.sqrt(-2 * Math.log(uSt));
-            const remainingVariance = (1 - pct / 100);
             const shock = (zNat * 2.0 + zSt * 1.5) * remainingVariance;
             const simMargin = blended + shock;
             simWinner = simMargin >= 0 ? 'people' : 'heritage';
@@ -429,6 +429,7 @@
       const winsCount = { people: 0, heritage: 0, hung: 0 };
       const seatsArrDem = [];
       const seatsArrRep = [];
+      const prepared = races.map(prepareRace);
 
       for (let s = 0; s < numSims; s++) {
         const uNat = Math.max(1e-4, fnv1aUnit(`${seedBase}|${chamberKind}|nat|${s}`));
@@ -436,18 +437,13 @@
         let demSeats = 0;
         let repSeats = 0;
 
-        races.forEach((race) => {
-          const drop = getRaceStateAtMinute(race, currentMinute);
-          const pct = drop.pct;
+        prepared.forEach(({ race, open, blended, remainingVariance }) => {
           let winner = race.finalWinner;
 
-          if (pct < 100 && currentMinute < race.callMinutes) {
+          if (open) {
             const uDist = Math.max(1e-4, fnv1aUnit(`${seedBase}|${chamberKind}|${race.id}|${s}`));
             const zDist = Math.sqrt(-2 * Math.log(uDist));
-            const remainingVariance = (1 - pct / 100);
             const shock = (zNat * 1.5 + zDist * 1.2) * remainingVariance;
-            const liveMargin = drop.liveLead * (drop.liveLeader === 'people' ? 1 : -1);
-            const blended = (race.expectedMargin || 0) + (liveMargin - (race.expectedMargin || 0)) * (pct / 100);
             winner = (blended + shock) >= 0 ? 'people' : 'heritage';
           }
 
@@ -933,6 +929,13 @@
       || [];
     const houseLeanLookup = new Map(houseModelList.map((d) => [d.id, Number(d.lean ?? d.baselineLean ?? 0)]));
     const natEnvHouse = Number(safeGame.nationalEnvironment || 0);
+    const priorHouse = new Map();
+    for (const member of priorMembersPool) {
+      if (member?.office !== 'house') continue;
+      for (const id of [member.districtId, member.district]) {
+        if (id && !priorHouse.has(id)) priorHouse.set(id, member);
+      }
+    }
     representatives.forEach((rep, repIdx) => {
       if (!rep || typeof rep !== 'object') return;
       const distId = rep.districtId || rep.district || rep.id || `${rep.stateId || 'AL'}-${repIdx + 1}`;
@@ -954,9 +957,7 @@
         }
       }
       const winner = rep.partyId || (margin >= 0 ? 'people' : 'heritage');
-      const sittingRepMatch = priorMembersPool.length > 0
-        ? priorMembersPool.find((m) => m && m.office === 'house' && (m.districtId === distId || m.district === distId))
-        : null;
+      const sittingRepMatch = priorHouse.get(distId);
       const priorParty = rep.priorParty || rep.incumbentParty || sittingRepMatch?.party || sittingRepMatch?.partyId || sittingRepMatch?.caucus || null;
       const flipped = Boolean(rep.flipped !== undefined ? rep.flipped : (priorParty && winner && priorParty !== winner));
       const cast = 10000;
