@@ -39,10 +39,14 @@ assert.equal(control.checkCompletion(expanded, won), true);
 assert.equal(control.checkCompletion(expanded, { ...won, seats: { people: 220 } }), false);
 assert.equal(control.checkCompletion(expanded, { ...won, senateSeats: { people: 51 } }), false);
 const pres = quest('win-re-election');
-const draw = { totalEv: 544, evByParty: { people: 270, heritage: 270, green: 4 } };
-assert.equal(pres.checkCompletion(g, draw), false);
-assert.equal(pres.checkCompletion(g, { ...draw, contingentResolution: { electedParty: 'people' } }), true);
-assert.equal(pres.checkCompletion(g, { totalEv: 544, evByParty: { people: 273 } }), true);
+const incumbent = { id: 'incumbent', name: 'Incumbent' };
+const defense = accept('win-re-election', { ...g, governingParty: 'people', currentPresident: incumbent });
+const draw = { totalEv: 544, evByParty: { people: 270, heritage: 270, green: 4 }, winningPresident: incumbent };
+assert.equal(pres.checkCompletion(defense, draw), false);
+assert.equal(pres.checkCompletion(defense, { ...draw, contingentResolution: { electedParty: 'people' } }), true);
+const majority = { ...draw, evByParty: { people: 273 } };
+assert.equal(pres.checkCompletion(defense, majority), true);
+assert.equal(pres.checkCompletion(defense, { ...majority, winningPresident: { id: 'successor' } }), false);
 
 const senate = accept('win-the-senate');
 assert.equal(senate.senatePriorityTargets.length, 5);
@@ -94,6 +98,51 @@ assert.equal(apply(2032).trust.supporters, 65);
 assert.equal(E.getPoliticalPower(apply(2030)), E.getPoliticalPower(donor) + 6);
 
 const minor = E.createGame({ baseTemplateId: 'green' });
+const empty = { ...minor, seats: 0, sittingMembers: [], governorships: {},
+  stateHouseSeatCounts: {}, stateSenateSeatCounts: {}, stateLegislatures: { PA: ['green', 'green'] } };
+const upper = { PA: { green: 6, total: 10, people: 4 } };
+const foothold = { ...empty, stateSenateSeatCounts: upper };
+assert.equal(E.evaluateAscensionGauntlet(foothold, 'player').stateLegSeats, 6);
+assert.ok(context.AutopsySystem.evaluateAutopsyMilestones(foothold, 'player').newlyEarnedIds.includes('firstStateLegSeat'));
+const first = quest('win-first-seat');
+assert.equal(first.checkCompletion(empty, { seats: { green: 1 } }), false);
+assert.equal(first.checkCompletion(empty, foothold), true);
+assert.equal(first.checkCompletion(foothold, foothold), false);
+for (const id of ['win-first-house-seat', 'win-first-senate-seat', 'win-first-governorship']) {
+  assert.equal(quest(id).checkEligibility(empty), false);
+  assert.equal(quest(id).checkEligibility(foothold), true);
+  assert.equal(quest(id).checkEligibility({ ...empty, stateHouseSeatCounts: { PA: { green: 5, total: 10 } } }), false);
+}
+const senateOnly = { ...minor, contestedStateSenateSlates: { PA: 5 }, contestedStateHouseSlates: {}, contestedStateLegSlates: {} };
+const target = E.findClosestRaceForCategory(senateOnly, 'stateLeg');
+assert.match(target.raceId, /^PA-SD-/);
+const pct = game => E.resolveStateLegislatureDistricts(game, 'PA', 'upper').seats.find(s => s.districtId === target.raceId).playerPct;
+assert.ok(Math.abs(pct(accept('win-first-seat', senateOnly)) - pct(senateOnly) - 5) < 1e-6);
+
+const future = { ...g, year: 2050, governingParty: 'heritage', federalReforms: { nextPresidentialYear: 2050 },
+  partyApprovals: { people: { genericBallot: 30 } } };
+assert.equal(quest('win-white-house').checkEligibility(future), true);
+assert.equal(quest('take-back-white-house').checkEligibility(future), false);
+future.elections = [{ year: 2030, type: 'presidential', presidentialWinner: 'people' }];
+assert.equal(quest('take-back-white-house').checkEligibility(future), true);
+assert.equal(quest('win-white-house').checkEligibility(future), false);
+const expandedSenate = { ...g, federalReforms: { senateExpanded136: true } };
+for (const people of [60, 68, 69]) {
+  assert.equal(quest('win-filibuster-proof-majority').checkCompletion(expandedSenate, { senateSeats: { people } }), people >= 69);
+}
+const count = st => Object.values(st.factions).reduce((a, b) => a + b, 0);
+for (const id of ['win-300-seats', 'win-filibuster-proof-majority', 'impeach-sitting-president']) {
+  const after = reward(id, minor).voterModel;
+  for (const [i, st] of after.states.entries()) {
+    const old = minor.voterModel.states[i], before = old.affiliations, now = st.affiliations;
+    assert.equal(count(old), count(st));
+    for (const p of ['people', 'heritage']) assert.equal(now[p], st.stateId === 'DC' ? before[p] : Math.ceil(before[p] / 2));
+    assert.equal(now.people + now.heritage + now.independent, before.people + before.heritage + before.independent);
+  }
+  for (const p of ['people', 'heritage', 'independent']) {
+    assert.equal(after.affiliations[p].representedVoters, after.states.reduce((n, st) => n + st.affiliations[p], 0));
+  }
+}
 minor.partyTiers.green = 2;
 const endorse = game => E.offerFusionEndorsement(game, { raceId: 'senate:PA', partnerPartyId: 'people' });
 const fused = endorse(minor);
@@ -122,6 +171,9 @@ const election = E.resolveVersion01GeneralElection(reward('improving-brand', {
   trust: { ...g.trust, independents: 80 },
 })).lastElection;
 const allocated = Object.values(election.legislature.independentVotes).reduce((a, b) => a + b, 0);
+const voters = election.states.reduce((sum, s) => sum + s.participatingVoters, 0);
+const votes = election.states.reduce((sum, s) => sum + s.shares.people * s.participatingVoters, 0);
+assert.ok(Math.abs(election.nationalVote.people - votes / voters) <= .0051);
 assert.ok(allocated > 0);
 assert.equal(election.questOutcomes[0].completed, swing.checkCompletion(trusted, election));
 console.log('Wave 1 checks passed.');

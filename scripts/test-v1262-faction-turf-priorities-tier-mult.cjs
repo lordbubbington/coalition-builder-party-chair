@@ -27,6 +27,9 @@ require(path.join(ROOT, 'ballot-access.js'));
 require(path.join(ROOT, 'custom-party-core.js'));
 require(path.join(ROOT, 'v0185-playtest-fixes.js'));
 require(path.join(ROOT, 'campaign-overhaul.js'));
+require(path.join(ROOT, 'lawsCatalog.js'));
+require(path.join(ROOT, 'government-effects.js'));
+require(path.join(ROOT, 'legislative-engine.js'));
 require(path.join(ROOT, 'engine.js'));
 
 const Engine = global.PartyChairEngine;
@@ -215,7 +218,13 @@ assert.strictEqual(
   'growing-in-state must NOT auto-complete just because margin != 0'
 );
 gGrow.stateRegistrationBoosts.OH = 0.5;
-assert.strictEqual(growOh.checkCompletion(gGrow, {}), true, 'growing-in-state completes when registration boost applied');
+assert.strictEqual(growOh.checkCompletion(gGrow, {}), false, 'A registration boost alone cannot certify growth');
+const ohReturns = { stateVoteShares: { OH: { green: 3 } } };
+gGrow.priorityStateBaseline.OH.share = 2;
+assert.strictEqual(growOh.checkCompletion(gGrow, ohReturns), false);
+gGrow.voterModel.states.find(s => s.stateId === 'OH').affiliations.green++;
+assert.strictEqual(growOh.checkCompletion(gGrow, ohReturns), true);
+assert.strictEqual(growOh.checkCompletion(gGrow, { stateVoteShares: { OH: { green: 2 } } }), false);
 
 // 6c. improving-brand handles numeric & object partyApprovals
 const impBrand = byId('improving-brand');

@@ -318,7 +318,8 @@
       const pid = ruler(game, sid);
       const cycles = old.party === pid ? (old.cycles || 0) + 1 : 1;
       const { federalDebt, ...meters } = api.getConditionMeters(game, sid);
-      const score = Object.values(meters).reduce((a, b) => a + b) / 5;
+      const confidence = !sid && pid === api.getPlayerPartyId(game) ? Number(game.governanceConfidence || 0) : 0;
+      const score = Object.values(meters).reduce((a, b) => a + b) / 5 + confidence;
       // Neutral band includes the starting conditions. Debt already affects economy.
       const quality = score > 60 ? Math.min(1, (score - 60) / 20) : score < 50 ? Math.max(-1, (score - 50) / 20) : 0;
       const fatigue = {};

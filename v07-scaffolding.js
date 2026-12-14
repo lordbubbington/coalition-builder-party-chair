@@ -447,17 +447,10 @@
     return seen.size;
   }
 
-  function countStateLegislativeSeatsForParty(game, resolvedKey, isPlayerArg = false) {
-    const counts = game?.stateHouseSeatCounts || {};
-    let total = 0;
-    Object.values(counts).forEach((stRow) => {
-      if (!stRow || typeof stRow !== 'object') return;
-      total += Number(stRow[resolvedKey] || 0);
-      if (isPlayerArg && resolvedKey !== 'player' && Number(stRow.player || 0) > 0) {
-        total += Number(stRow.player || 0);
-      }
-    });
-    return total;
+  function countStateLegislativeSeatsForParty(game, resolvedKey) {
+    return [game?.stateHouseSeatCounts, game?.stateSenateSeatCounts]
+      .flatMap(map => Object.values(map || {}))
+      .reduce((sum, row) => sum + Number(row?.[resolvedKey] || 0), 0);
   }
 
   function evaluateAscensionGauntlet(game, partyId = 'player') {
@@ -470,7 +463,7 @@
       || (isPlayerArg && game?.ascensionGauntletCompleted?.player)
     );
     const voters = getPartyRepresentedVoters(game, partyId);
-    const stateLegSeats = countStateLegislativeSeatsForParty(game, resolvedKey, isPlayerArg);
+    const stateLegSeats = countStateLegislativeSeatsForParty(game, resolvedKey);
     const presBallotStates = countPresidentialBallotStatesForParty(game, resolvedKey);
 
     const lastPres = (game?.elections || []).slice().reverse().find((e) => e.type !== 'midterm' && e.nationalVote);

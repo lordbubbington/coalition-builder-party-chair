@@ -374,8 +374,8 @@
     };
 
     // Normalize national popular vote share map
-    const popVote = {
-      ...(outcome.legislature?.nationalVote || {}),
+    const midterm = (outcome.type || outcome.cycleType) === 'midterm';
+    const popVote = midterm ? { ...(outcome.legislature?.nationalVote || outcome.nationalVote || {}) } : {
       ...(outcome.nationalVote || {}),
       ...(outcome.presidential?.popularVote || {}),
       ...(outcome.popularVoteShare || {}),
@@ -387,7 +387,8 @@
 
     // Normalize per-state vote shares map
     const stateVoteShares = { ...(outcome.stateVoteShares || outcome.popularVoteByState || {}) };
-    const presStates = outcome.presidential?.states || outcome.presidential?.byState || outcome.presidentialResults || {};
+    const presStates = midterm ? {} :
+      outcome.presidential?.states || outcome.presidential?.byState || outcome.presidentialResults || {};
     if (Array.isArray(presStates)) {
       presStates.forEach((row) => {
         const stId = row?.stateId || row?.id;

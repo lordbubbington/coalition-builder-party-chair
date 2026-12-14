@@ -36,6 +36,9 @@ global.localStorage = {
   'media-shocks-system.js',
   'faction-era-stability.js',
   'v0185-playtest-fixes.js',
+  'lawsCatalog.js',
+  'government-effects.js',
+  'legislative-engine.js',
   'engine.js',
 ].forEach((file) => require(path.join(ROOT, file)));
 
@@ -173,11 +176,10 @@ console.log('=== [v0.18.5] Running Green Party Playtest Fixes Verification Suite
   window.PartyChairData.STATES.forEach((s) => { g.ballotAccess.green.presidential[s.id] = true; });
   g.ballotAccess.green.presidential.DC = true;
   g.priorities = { main: ['secure-50-state-ballot', 'win-first-seat', 'cross-5pct-funding', 'growing-vote-nationally'] };
-  g.stateHouseSeatCounts.CA.green = 1;
   g.startingNationalVoteShare = 0.8;
   const mockOutcome = {
     nationalVote: { green: 5.5, people: 48, heritage: 46 },
-    stateHouseSeatCounts: g.stateHouseSeatCounts,
+    stateHouseSeatCounts: { ...g.stateHouseSeatCounts, CA: { ...g.stateHouseSeatCounts.CA, green: 1 } },
   };
   const qRes = Engine.evaluateQuestCompletionAtElection(g, mockOutcome);
   assert(qRes.completedQuests.includes('secure-50-state-ballot'), 'secure-50-state-ballot must complete when 51 jurisdictions certified');

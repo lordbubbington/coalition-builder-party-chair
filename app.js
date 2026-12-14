@@ -2376,10 +2376,6 @@ const QUEST_REQUIREMENTS_MAP = {
   'take-back-white-house': 'Requires a Presidential election year where your party does not hold the White House but has won the Presidency within the last 20 years.',
   'win-white-house': 'Requires a Presidential election year for an emerging party that has not held the White House in the last 20 years, with at least 20.0% national polling/generic ballot.',
   'building-brand': 'Requires a Presidential election year for an out-of-power party with fewer than 100K registered members.',
-  'win-first-seat': 'Requires being a minor or emerging party with 0 current seats in Congress or governorships.',
-  'win-first-house-seat': 'Requires being a minor or emerging party with 0 current U.S. House seats.',
-  'win-first-senate-seat': 'Requires being a minor or emerging party with 0 current U.S. Senate seats.',
-  'win-first-governor': 'Requires being a minor or emerging party with 0 current Governorships.',
   'growing-in-state': 'Requires choosing a target state to expand party registration, vote share, and local chapters.',
   'passing-state-legislation': 'Requires holding legislative presence to sponsor and pass state policy bills.',
 };
@@ -2585,7 +2581,8 @@ if (typeof window !== 'undefined') {
 }
 
 function step2PrioritiesMarkup() {
-  const issues = activePlatformIssues();
+  const pushIssues = game.priorities?.main?.includes('push-our-issues');
+  const issues = activePlatformIssues().filter(i => !pushIssues || window.PartyChairData.signatureDomain(i.id));
   const regionDefs = window.PartyChairData.OVERLAPPING_REGION_DEFINITIONS || [];
   const allQuests = window.PartyChairData?.OVERALL_PRIORITY_QUESTS || window.PartyChairEngine?.OVERALL_PRIORITY_QUESTS || [];
   const isDisabled = game.phase === 'complete';

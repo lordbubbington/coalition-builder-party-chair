@@ -177,18 +177,13 @@
       });
     }
 
-    let stateHouseSeats = Number(game?.stateHouseSeatsCount?.[pid] ?? 0);
-    let stateSenateSeats = Number(game?.stateSenateSeatsCount?.[pid] ?? 0);
-    if (stateHouseSeats === 0 && game?.stateHouseSeatCounts && typeof game.stateHouseSeatCounts === 'object') {
-      Object.values(game.stateHouseSeatCounts).forEach((st) => {
-        if (st && typeof st === 'object') {
-          stateHouseSeats += Number(st[pid] ?? 0);
-        }
-      });
+    function chamberSeats(rows, fallback) {
+      if (!rows || !Object.keys(rows).length) return Number(fallback?.[pid] || 0);
+      return Object.values(rows).reduce((sum, row) => sum + Number(row?.[pid] || 0), 0);
     }
-    if (stateHouseSeats === 0 && stateLegChambersControlled > 0) {
-      stateHouseSeats = stateLegChambersControlled;
-    }
+    const stateHouseSeats = chamberSeats(election?.stateHouseSeatCounts || game?.stateHouseSeatCounts, game?.stateHouseSeatsCount);
+    const stateSenateSeats = chamberSeats(election?.stateSenateSeatCounts || game?.stateSenateSeatCounts, game?.stateSenateSeatsCount);
+
 
     return {
       houseSeats,

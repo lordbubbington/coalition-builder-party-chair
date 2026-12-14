@@ -1894,6 +1894,51 @@ const FIFTY_US_STATES_FOR_PRIORITIES = [
   { id: 'VA', name: 'Virginia' }, { id: 'WA', name: 'Washington' }, { id: 'WV', name: 'West Virginia' }, { id: 'WI', name: 'Wisconsin' }, { id: 'WY', name: 'Wyoming' }
 ];
 
+function isPresidentialElectionYear(game, year = game.year ?? 2028) {
+  const next = game.federalReforms?.nextPresidentialYear ?? game.nextPresidentialYear;
+  return next != null && Number.isFinite(Number(next)) ? Number(year) === Number(next) : year % 4 === 0;
+}
+
+function heldPresidencyRecently(game) {
+  const year = game.year ?? 2028;
+  const pid = priorityParty(game);
+  const history = new Map();
+  for (const e of [...(window.PartyChairData.HISTORICAL_ELECTIONS || []), ...(game.elections || []), game.lastElection]) {
+    if (!e || (e.type || e.cycleType) !== 'presidential' || !(e.year >= year - 20 && e.year < year)) continue;
+    const winner = e.contingentResolution?.electedParty ||
+      (!(e.contingentElectionTriggered || e.contingentElectionRequired) && (e.presidentialWinner || e.winner));
+    history.set(Number(e.year), winner === 'player' ? pid : winner);
+  }
+  return [...history.values()].includes(pid);
+}
+
+function chamberMajority(row) {
+  if (!row) return null;
+  const counts = Object.entries(row.seatsByParty || row)
+    .filter(([key, n]) => key !== 'total' && Number.isFinite(n));
+  const total = Number(row.total) || counts.reduce((sum, [, n]) => sum + n, 0);
+  return counts.find(([id, n]) => !['other', 'unallocated'].includes(id) && n > total / 2)?.[0] ?? null;
+}
+
+function holdsStateChamber(game, pid) {
+  return [game.stateHouseSeatCounts, game.stateSenateSeatCounts]
+    .some(map => Object.values(map || {}).some(row => chamberMajority(row) === pid));
+}
+
+function stateLegSeatCount(source, pid) {
+  return [source?.stateHouseSeatCounts, source?.stateSenateSeatCounts]
+    .flatMap(map => Object.values(map || {}))
+    .reduce((sum, row) => sum + Number(row?.[pid] ?? row?.seatsByParty?.[pid] ?? 0), 0);
+}
+
+function samePresident(a, b) {
+  if (!a || !b) return false;
+  const idA = a.politicianId || a.id;
+  const idB = b.politicianId || b.id;
+  if (idA && idB) return idA === idB;
+  return Boolean(a.name && b.name && a.name.trim().toLowerCase() === b.name.trim().toLowerCase());
+}
+
 function priorityParty(game) {
   return game.player?.custom ? 'player' : game.player?.baseTemplateId || 'people';
 }
@@ -1918,7 +1963,8 @@ function priorityControl(game, outcome) {
   const pid = priorityParty(game);
   const core = window.TrifectaReformsCore;
   const fed = game.federalReforms || {};
-  const houseTotal = fed.totalHouseSeats || game.totalHouseSeats || core?.getHouseTotalSeats(game) || 435;
+  const houseTotal = outcome?.legislature?.mmpSummary?.totalHouseSeats ||
+    fed.totalHouseSeats || game.totalHouseSeats || core?.getHouseTotalSeats(game) || 435;
   const senateTotal = Math.max(fed.totalSenateSeats || game.totalSenateSeats || 0, core?.getSenateTotalSeats(game) || 0) || 100;
   const seats = outcome?.seats || outcome?.legislature?.seats;
   const house = seats?.[pid] ?? seats?.player ?? game.seats ?? 0;
@@ -1927,7 +1973,7 @@ function priorityControl(game, outcome) {
       [pid, 'player'].includes(m.caucus || m.party || m.partyId)).length;
   const vp = outcome && (outcome.presidentialWinner || outcome.contingentElectionTriggered || outcome.contingentResolution)
     ? priorityElectoralResult(game, outcome).won : [pid, 'player'].includes(game.governingParty);
-  return { houseTotal, house, senate, holdsHouse: house > houseTotal / 2,
+  return { houseTotal, house, senate, senateTotal, holdsHouse: house > houseTotal / 2,
     holdsSenate: senate > senateTotal / 2 || (senate === senateTotal / 2 && vp) };
 }
 
@@ -1939,21 +1985,27 @@ const priorityDomains = {
   'lgbtq-policy': 'civil-rights', 'child-care': 'childcare', 'childcare-allowance': 'childcare',
 };
 
+function signatureDomain(id) {
+  const domain = priorityDomains[id] || id;
+  const catalog = window.LawsCatalog || window.PartyChairEngine?.lawsCatalog || [];
+  return catalog.some(l => l.scope !== 'federal' && l.domain === domain) ? domain : null;
+}
+
 function completedIssuePriority(game) {
   const slots = (game.priorities?.additional || []).filter(s => s?.type === 'issue' && s.targetId);
   const ids = new Set((slots.length ? slots.map(s => s.targetId) : game.issuePriorities || [])
-    .map(i => i?.id || i).filter(Boolean));
+    .map(i => i?.id || i).filter(signatureDomain));
   if (ids.size < 3) return false;
-  const domains = new Set([...ids].map(id => priorityDomains[id] || id));
   const catalog = window.LawsCatalog || window.PartyChairEngine?.lawsCatalog || [];
   const matched = new Set();
-  function count(b, state) {
-    const domain = b.domain || catalog.find(l => l.id === b.id)?.domain || priorityDomains[b.id];
-    if (state && (ids.has(b.id) || domains.has(domain))) matched.add(state + ':' + b.id);
-  }
-  for (const [state, laws] of Object.entries(game.government?.statuteBook?.states || {})) {
+  for (const laws of Object.values(game.government?.statuteBook?.states || {})) {
     for (const law of laws) {
-      if ([game.year, game.year - 2].includes(law.passageCycle) && law.playerBacked && catalog.some(l => l.id === law.id)) count(law, state);
+      if (!law.playerBacked || ![game.year, game.year - 2].includes(law.passageCycle)) continue;
+      const bill = catalog.find(l => l.id === law.id && l.scope !== 'federal');
+      if (!bill) continue;
+      // Repeating a bill in another state must match the same issue.
+      const id = ids.has(bill.id) ? bill.id : [...ids].find(i => signatureDomain(i) === bill.domain);
+      if (id) matched.add(id);
     }
   }
   return matched.size >= 2;
@@ -1966,9 +2018,9 @@ const OVERALL_PRIORITY_QUESTS = [
     name: 'Fundraising',
     difficulty: 'NONE',
     happinessReward: 0,
-    acceptanceBonusText: 'Current budget increases by 25% immediately',
+    acceptanceBonusText: 'Gain 25% of your budget immediately, with a guaranteed minimum by tier.',
     rewardText: 'Automatically completed upon selection.',
-    description: 'Raise party funds immediately to fuel campaign infrastructure.',
+    description: 'Raise 25% of your budget. The minimum grant for tiers 0 through 5 is $1M, $5M, $10M, $25M, $50M or $250M, respectively.',
     eligibilityRequirementText: 'Open to all parties.',
     checkEligibility: () => true,
     checkCompletion: () => true,
@@ -1986,7 +2038,9 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: () => true,
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const actual = outcome?.nationalVote?.[pid] ?? outcome?.nationalVote?.player ?? outcome?.legislature?.nationalVote?.[pid] ?? 0;
+      const pres = outcome?.type ? outcome.type === 'presidential' : isPresidentialElectionYear(game);
+      const votes = pres ? outcome?.nationalVote : outcome?.legislature?.nationalVote ?? outcome?.nationalVote;
+      const actual = votes?.[pid] ?? votes?.player ?? 0;
       const baseline = game.startingNationalVoteShare ?? game.player?.lastPresidentialShare ?? game.player?.baseShare ?? 1.0;
       return (actual - baseline) >= 3.0;
     },
@@ -2006,14 +2060,12 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Open to all parties.',
     checkEligibility: () => true,
     checkCompletion: (game, outcome) => {
-      const targetState = st.id;
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const stateOrg = game.stateOrganizations?.[targetState]?.[pid];
-      const deltaVoters = Number(game.stateVoterDeltas?.[targetState]?.[pid] || 0);
-      const curShare = Number(outcome?.stateVoteShares?.[targetState]?.[pid] ?? outcome?.popularVoteByState?.[targetState]?.[pid] ?? 0);
-      const prevShare = Number(game.lastElection?.stateVoteShares?.[targetState]?.[pid] ?? game.lastElection?.popularVoteByState?.[targetState]?.[pid] ?? 0);
-      const grewVoteShare = curShare > 0 && (curShare - prevShare) >= 1.0;
-      return (stateOrg?.chapters || 1) >= 2 || (game.stateRegistrationBoosts?.[targetState] || 0) > 0 || deltaVoters > 0 || grewVoteShare;
+      const pid = priorityParty(game);
+      const before = game.priorityStateBaseline?.[st.id];
+      const state = game.voterModel?.states?.find(s => (s.stateId || s.id) === st.id);
+      const shares = outcome?.stateVoteShares?.[st.id] ?? outcome?.popularVoteByState?.[st.id];
+      return Boolean(before && Number(state?.affiliations?.[pid] ?? 0) > before.members &&
+        (shares?.[pid] ?? shares?.player ?? 0) > before.share);
     },
   })),
   {
@@ -2028,8 +2080,12 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: () => true,
     checkCompletion: (game) => {
       const trust = game.trust?.supporters ?? game.player?.trust?.supporters ?? 85;
-      const threats = game.factionBoltThreats?.length || 0;
-      return trust >= 90 && threats === 0;
+      return Math.min(trust, game.minimumSupporterTrust ?? trust) >= 90 &&
+        !game.factionBoltThreats?.length && !game.pendingFactionUltimatums?.length &&
+        (!game.campaign?.pendingUltimatum || game.campaign.pendingUltimatum.resolved) &&
+        !Object.values(game.factionGrievance || {}).some(n => n > 0) &&
+        !(game.factions || []).some(f => (f.partyId == null || [priorityParty(game), 'player'].includes(f.partyId)) &&
+          (f.ultimatumTurnsRemaining != null || f.grievance > 0));
     },
   },
   {
@@ -2076,7 +2132,7 @@ const OVERALL_PRIORITY_QUESTS = [
     acceptanceBonusText: '+2 sitting member discipline',
     bonusPP: 10,
     rewardText: '+4 Member Happiness and 10 additional Political Power.',
-    description: 'Prioritize 3 signature issues and enact at least 2 state policy bills aligned with them.',
+    description: 'Select 3 signature issues with state laws and enact bills matching at least 2 distinct issues.',
     eligibilityRequirementText: 'Requires Governing tier 3 or higher in at least one state.',
     checkEligibility: game => Object.keys(game.government?.statuteBook?.states || {}).some(sid =>
       window.PartyChairEngine.getGoverningTier(game, sid).tier >= 3),
@@ -2092,14 +2148,15 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Re-elect the incumbent President.',
     eligibilityRequirementText: 'Requires a Presidential Election year, holding the White House, and a 1st-term incumbent President.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const term = game.incumbentTermNumber ?? 1;
       return isPresYear && holdsPres && term === 1;
     },
     checkCompletion: (game, outcome) => {
-      return priorityElectoralResult(game, outcome).won;
+      return priorityElectoralResult(game, outcome).won &&
+        samePresident(game.priorityIncumbent, outcome?.winningPresident);
     },
   },
   {
@@ -2112,7 +2169,7 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Retain the White House with the party\'s new standard-bearer (successor nominee).',
     eligibilityRequirementText: 'Requires a Presidential Election year, holding the White House, and an outgoing 2nd-term President.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const term = game.incumbentTermNumber ?? 1;
@@ -2132,15 +2189,10 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Defeat the incumbent party ticket and win the presidency.',
     eligibilityRequirementText: 'Requires a Presidential Election year, out-of-power status, and having held the presidency in the last 20 years.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
-      const currentYear = game.year || 2028;
-      const cutoff = currentYear - 20;
-      const hist = window.PartyChairData?.HISTORICAL_ELECTIONS || [];
-      const held20 = (playerPid === 'people' || playerPid === 'heritage')
-        || hist.some((e) => e.type === 'presidential' && e.year >= cutoff && e.winner === playerPid)
-        || (game.elections || []).some((e) => e.type === 'presidential' && e.year >= cutoff && e.presidentialWinner === playerPid);
+      const held20 = heldPresidencyRecently(game);
       return isPresYear && !holdsPres && held20;
     },
     checkCompletion: (game, outcome) => {
@@ -2154,19 +2206,14 @@ const OVERALL_PRIORITY_QUESTS = [
     happinessReward: 25,
     acceptanceBonusText: 'None',
     rewardText: '+25 Member Happiness; Historic Realignment Event (permanently cements Major Party status; 3/4ths of excess voters move to your party).',
-    description: 'Win the White House for the first time in history.',
+    description: 'Win the White House after at least 20 years without a presidential victory.',
     eligibilityRequirementText: 'Requires a Presidential Election year, no presidency held in the last 20 years, and generic ballot polling >= 20%.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
-      const currentYear = game.year || 2028;
-      const cutoff = currentYear - 20;
-      const hist = window.PartyChairData?.HISTORICAL_ELECTIONS || [];
-      const held20 = (playerPid === 'people' || playerPid === 'heritage')
-        || hist.some((e) => e.type === 'presidential' && e.year >= cutoff && e.winner === playerPid)
-        || (game.elections || []).some((e) => e.type === 'presidential' && e.year >= cutoff && e.presidentialWinner === playerPid);
-      const natShare = game.partyApprovals?.[playerPid]?.genericBallot ?? 20;
+      const held20 = heldPresidencyRecently(game);
+      const natShare = game.partyApprovals?.[playerPid]?.genericBallot ?? game.partyApprovals?.player?.genericBallot ?? 0;
       return isPresYear && !holdsPres && !held20 && natShare >= 20;
     },
     checkCompletion: (game, outcome) => {
@@ -2183,7 +2230,7 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Reach 5.0M registered party members and achieve ballot access in 40+ states.',
     eligibilityRequirementText: 'Requires a Presidential Election year, out-of-power status, and party memberships under 100.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const playerPid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === playerPid;
       const mem = Number(game.memberships || 0);
@@ -2296,7 +2343,7 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win the presidential race AND maintain majorities in both House and Senate.',
     eligibilityRequirementText: 'Requires a presidential election year and control of the White House and both chambers.',
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const { holdsHouse, holdsSenate } = priorityControl(game);
       return isPresYear && [pid, 'player'].includes(game.governingParty) && holdsHouse && holdsSenate;
@@ -2314,28 +2361,12 @@ const OVERALL_PRIORITY_QUESTS = [
     acceptanceBonusText: '+5 points in your closest State Legislative race (ignores spoiler effect)',
     rewardText: '+10 Member Happiness; 10,000 registered voters in the state the seat was located in (maximum one state).',
     description: 'Win at least 1 state legislative chamber seat anywhere in the nation.',
-    eligibilityRequirementText: 'Requires having 0 House seats and holding 0 state legislative chambers.',
-    checkEligibility: (game) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
-      const hasMajorLeg = legChambers.includes(pid);
-      const shCounts = game.stateHouseSeatCounts || {};
-      const ssCounts = game.stateSenateSeatCounts || {};
-      const hasAnyLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1)
-        || Object.values(ssCounts).some((st) => Number(st?.[pid] || 0) >= 1);
-      const houseSeats = game.seats || 0;
-      return !hasMajorLeg && !hasAnyLegSeat && houseSeats === 0;
-    },
+    eligibilityRequirementText: 'Requires 0 U.S. House seats and 0 state legislative seats in either chamber.',
+    checkEligibility: game => !game.seats && stateLegSeatCount(game, priorityParty(game)) === 0,
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const legChambers = Object.values(outcome?.stateLegislatures || game.stateLegislatures || {}).flat();
-      const shCounts = outcome?.stateHouseSeatCounts || game.stateHouseSeatCounts || {};
-      const ssCounts = outcome?.stateSenateSeatCounts || game.stateSenateSeatCounts || {};
-      const hasLegSeat = Object.values(shCounts).some((st) => Number(st?.[pid] || 0) >= 1)
-        || Object.values(ssCounts).some((st) => Number(st?.[pid] || 0) >= 1);
-      const hasSittingStateLeg = (game.sittingMembers || []).some((m) => m && (m.party === pid || m.caucus === pid) && ['stateleg', 'state_leg', 'state-leg', 'statehouse', 'statesenate'].includes(String(m.office || '').toLowerCase()));
-      const houseSeats = outcome?.seats?.[pid] ?? outcome?.legislature?.seats?.[pid] ?? (game.seats || 0);
-      return hasLegSeat || hasSittingStateLeg || legChambers.includes(pid) || houseSeats >= 1;
+      const pid = priorityParty(game);
+      const before = outcome?.priorStateLegSeats ?? stateLegSeatCount(game, pid);
+      return before === 0 && stateLegSeatCount(outcome, pid) > before;
     },
   },
   {
@@ -2350,8 +2381,7 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const houseSeats = game.seats || 0;
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
-      return houseSeats === 0 && legChambers.includes(pid);
+      return houseSeats === 0 && holdsStateChamber(game, pid);
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
@@ -2372,8 +2402,7 @@ const OVERALL_PRIORITY_QUESTS = [
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const sitting = game.sittingMembers || [];
       const senateSeats = sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
-      return senateSeats === 0 && legChambers.includes(pid);
+      return senateSeats === 0 && holdsStateChamber(game, pid);
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
@@ -2395,8 +2424,7 @@ const OVERALL_PRIORITY_QUESTS = [
     checkEligibility: (game) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const govCount = Object.values(game.governorships || {}).filter((w) => w === pid).length;
-      const legChambers = Object.values(game.stateLegislatures || {}).flat();
-      return govCount === 0 && legChambers.includes(pid);
+      return govCount === 0 && holdsStateChamber(game, pid);
     },
     checkCompletion: (game, outcome) => {
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
@@ -2455,14 +2483,12 @@ const OVERALL_PRIORITY_QUESTS = [
     happinessReward: 30,
     acceptanceBonusText: 'None',
     rewardText: '+30 Member Happiness; Any party not player that is Democratic or Republican loses half of its registered voters.',
-    description: 'Win at least 60 Senate seats to overcome the filibuster.',
+    description: 'Win at least 60 Senate seats and a majority of the chamber to overcome the filibuster.',
     eligibilityRequirementText: 'Requires Senate control and an active filibuster.',
     checkEligibility: game => game.government?.filibuster !== false && priorityControl(game).holdsSenate,
     checkCompletion: (game, outcome) => {
-      const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
-      const sitting = game.sittingMembers || [];
-      const senateSeats = outcome?.senateSeats?.[pid] ?? sitting.filter((m) => m.office === 'senate' && (m.party === pid || m.caucus === pid)).length;
-      return senateSeats >= 60;
+      const { senate, senateTotal } = priorityControl(game, outcome);
+      return senate >= Math.max(60, Math.floor(senateTotal / 2) + 1);
     },
   },
   {
@@ -2475,7 +2501,7 @@ const OVERALL_PRIORITY_QUESTS = [
     description: 'Win >= 60 Senate seats; more than 66 senate seats cannot belong to president\'s party; president\'s party cannot control House.',
     eligibilityRequirementText: 'Requires a Midterm year, party not controlling White House, holding >= 45 Senate seats, and >= 200 House seats.',
     checkEligibility: (game) => {
-      const isMidterm = (game.year || 2028) % 4 !== 0;
+      const isMidterm = !isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const holdsPres = (game.governingParty || 'heritage') === pid;
       const sitting = game.sittingMembers || [];
@@ -2507,7 +2533,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party; prior national presidential vote < 5%; Presidential year.',
     isContextual: true,
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
       const priorVote = game.lastElection?.presidentialVoteShare?.[pid] || 0;
@@ -2530,7 +2556,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party; polling or prior vote between 4.0% and 14.9%; Presidential year.',
     isContextual: true,
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
       const priorVote = game.lastElection?.presidentialVoteShare?.[pid] || 0;
@@ -2704,7 +2730,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party; 0 historical EVs; Presidential year.',
     isContextual: true,
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
       const histEVs = game.historicalElectoralVotesWon || 0;
@@ -2726,7 +2752,7 @@ const OVERALL_PRIORITY_QUESTS = [
     eligibilityRequirementText: 'Minor party with >= 10% national polling; Presidential year.',
     isContextual: true,
     checkEligibility: (game) => {
-      const isPresYear = (game.year || 2028) % 4 === 0;
+      const isPresYear = isPresidentialElectionYear(game);
       const pid = game.player?.custom ? 'player' : (game.player?.baseTemplateId || 'people');
       const isMinor = !['people', 'heritage'].includes(pid);
       const poll = game.nationalPollShare || (game.player?.baseShare || 0);
@@ -15178,6 +15204,7 @@ window.PartyChairData = Object.assign(window.PartyChairData || {}, {
   MEMBERS,
   MINOR_PARTY_FOUNDING_FACTIONS,
   OCTOBER_SURPRISES,
+  isPresidentialElectionYear, heldPresidencyRecently, chamberMajority, stateLegSeatCount, signatureDomain, samePresident,
   OVERALL_PRIORITY_QUESTS,
   OVERLAPPING_REGIONS,
   OVERLAPPING_REGION_DEFINITIONS,
