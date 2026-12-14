@@ -1545,7 +1545,15 @@
           governance: round((Number(sS.governance ?? 5) * vSurv + Number(aS.governance ?? 5) * vAbs) / totalW, 2),
         };
 
-        setFactionVoters(game, survivor, combinedVoters);
+        // Preserve the geographic distribution, including states with no prior survivor.
+        for (const st of game.voterModel?.states || []) {
+          if (!st?.factions || !(absorbed.id in st.factions)) continue;
+          st.factions[survivor.id] = (Number(st.factions[survivor.id]) || 0)
+            + (Number(st.factions[absorbed.id]) || 0);
+          delete st.factions[absorbed.id];
+        }
+        survivor.voters = survivor.targetVoters = combinedVoters;
+        if (game.voterModel?.factions) game.voterModel.factions[survivor.id] = combinedVoters;
         survivor.mergedFrom = [...(survivor.mergedFrom || []), absorbed.id];
         if (!survivor.primaryIssueId && survivor.keyIssues?.[0]) {
           survivor.primaryIssueId = survivor.keyIssues[0];
@@ -1576,6 +1584,7 @@
           sliderDistance: round(dist, 2),
           sharedIssues: shared,
         });
+        if (absorbed === a) break;
       }
     }
 

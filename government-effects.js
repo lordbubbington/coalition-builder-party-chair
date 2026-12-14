@@ -137,7 +137,7 @@
     }
 
     function referAmendment(game, law, tier, chambers, repeal) {
-      const next = JSON.parse(JSON.stringify(game));
+      const next = api.copyForFederalChanges(game, true);
       const congressionalVote = Object.fromEntries(chambers.map(c => [c.office, c.yes]));
       return api.evaluateConstitutionalAmendmentsCycle(next, game.year, { lawId: law.id, tier, repeal, congressionalVote });
     }
@@ -145,7 +145,7 @@
     function applyFederalChanges(game, law, tier, old) {
       if (!law?.tiers[tier]?.effects?.immediate?.structuralRules &&
           !lawEffects(old || {})?.immediate?.structuralRules) return game;
-      const next = JSON.parse(JSON.stringify(game));
+      const next = api.copyForFederalChanges(game);
       api.syncFederalLaws(next, law, tier, game.year, old?.id);
       return next;
     }

@@ -376,10 +376,15 @@ test('8. Kicker #1 Mergers: merges close same-party non-identity factions sharin
     ],
   };
 
+  g.voterModel = { factions: {}, states: [
+    { factions: { big_gop: 6000000, small_gop: 200000 } },
+    { factions: { small_gop: 1000000 } },
+  ] };
   const mergers = Lifecycle.evaluateFactionMergers(g, makeFixedRng([0.1]), { forceMerge: true });
   assert.strictEqual(mergers.length, 1, 'Only close non-identity shared-issue pair should merge');
   assert.strictEqual(mergers[0].survivorId, 'big_gop');
   assert.strictEqual(mergers[0].absorbedId, 'small_gop');
+  assert.deepStrictEqual(g.voterModel.states.map(st => st.factions), [{ big_gop: 6200000 }, { big_gop: 1000000 }]);
   assert.strictEqual(g.factions.find((f) => f.id === 'big_gop').voters, 7200000, 'Merged bloc must sum voters exactly');
   assert.ok(g.factions.some((f) => f.id === 'far_gop'), 'Distant >1.8 faction must not merge');
   assert.ok(g.factions.some((f) => f.id === 'id_gop'), 'Protected identity bloc must not merge');

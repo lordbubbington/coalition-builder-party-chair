@@ -434,6 +434,7 @@
     if (!prActive) delete seatCounts.PR;
 
     const targetStates = Object.keys(seatCounts).filter((sid) => Number(seatCounts[sid]) > 0).sort();
+    const attempts = {};
     await preloadStates(targetStates);
 
     const strategyByState = options.strategyByState || game?.redistrictingWarRoom?.selections || {};
@@ -447,6 +448,7 @@
         ? options.variantByState[sid]
         : getStrategyVariantIndex(strategyByState[sid]);
       const libSlices = getStateDistrictsSync(sid, seats, vIdx);
+      attempts[sid] = libSlices?.length === seats ? 'complete' : 'failed';
       if (libSlices && libSlices.length === seats) {
         hydratedCount += 1;
         libSlices.forEach((slice) => {
@@ -485,6 +487,8 @@
       houseMap.districtLibraryHydratedStates = hydratedCount;
     }
 
+    // Session-only so a repaired library can be tried after reload.
+    Object.defineProperty(houseMap, '_districtAttempts', { value: attempts, configurable: true });
     if (typeof options.onHydrated === 'function') {
       try { options.onHydrated(houseMap); } catch (_) { /* ignore UI callback error */ }
     }

@@ -30,10 +30,10 @@ function createStorageMocks() {
           objectStoreNames: { contains: (s) => idbStores.has(s) },
           createObjectStore(s) {
             if (!idbStores.has(s)) idbStores.set(s, new Map());
-            return {};
+            return { put: row => idbStores.get(s).set(row.slot, row) };
           },
           transaction(storeName) {
-            const storeMap = idbStores.get(storeName) || new Map();
+
             const tx = { oncomplete: null, onerror: null };
             const finish = (isErr = false) => {
               setTimeout(() => {
@@ -46,7 +46,8 @@ function createStorageMocks() {
               get oncomplete() { return tx.oncomplete; },
               set onerror(fn) { tx.onerror = fn; },
               get onerror() { return tx.onerror; },
-              objectStore() {
+              objectStore(name = storeName) {
+                const storeMap = idbStores.get(name);
                 return {
                   put(rec) {
                     if (failIdbWrites) {
@@ -62,14 +63,17 @@ function createStorageMocks() {
                     setTimeout(() => {
                       getReq.result = storeMap.get(Number(key));
                       if (typeof getReq.onsuccess === 'function') getReq.onsuccess();
+                      finish();
                     }, 0);
                     return getReq;
                   },
                   getAll() {
+                    assert.strictEqual(name, 'slotMetadata');
                     const allReq = { result: [], onsuccess: null, onerror: null };
                     setTimeout(() => {
                       allReq.result = Array.from(storeMap.values());
                       if (typeof allReq.onsuccess === 'function') allReq.onsuccess();
+                      finish();
                     }, 0);
                     return allReq;
                   },
@@ -85,6 +89,7 @@ function createStorageMocks() {
         };
         if (version && version > currentIdbVersion) {
           currentIdbVersion = version;
+          req.transaction = { objectStore: () => ({ openCursor: () => ({ result: null }) }) };
           req.result = db;
           if (typeof req.onupgradeneeded === 'function') req.onupgradeneeded();
         }
@@ -99,6 +104,7 @@ function createStorageMocks() {
     localStorage,
     indexedDB,
     lsStore,
+    idbStores,
     idbSlots: idbStores.get('saveSlots'),
     setFailIdbWrites(flag) { failIdbWrites = Boolean(flag); },
     getVersion() { return currentIdbVersion; },
@@ -171,7 +177,15 @@ async function run() {
 
   // 2. Relaxed compaction preserves 7,600 politicians while stripping runtime caches
   const bigGame = buildLargeSyntheticGame(7600);
+  bigGame.elections = Array(10).fill(bigGame.elections[0]);
+  bigGame.primaryFields = { CA: ['candidate'] };
+  bigGame.primaryResults = [{ id: 'winner' }];
+  bigGame.primariesResolved = true;
+  bigGame.statePartyBench = { CA: {} };
   const compacted = PersistenceCore.compactGameForSave(bigGame);
+  assert.ok(!('statePartyBench' in compacted));
+  assert.deepStrictEqual(compacted.primaryFields.CA, ['candidate']);
+  assert.strictEqual(compacted.primaryResults[0].id, 'winner');
   assert.strictEqual(compacted.politicians.length, 7600, 'Normal compaction must preserve all 7,600 politicians without truncating');
   assert.strictEqual(compacted.elections[0].districts.length, 1, 'Normal compaction preserves election history');
   assert.strictEqual(compacted.forecasters, undefined, 'Ephemeral forecasters stripped');
@@ -190,7 +204,9 @@ async function run() {
   assert.strictEqual(rawRec.encoding, 'gzip-json', 'Slot 1 must be stored gzip-compressed');
   assert.ok(rawRec.payload instanceof Uint8Array, 'Compressed payload must be Uint8Array');
   assert.ok(rawRec.rawBytes > rawRec.compressedBytes, `Expected rawBytes (${rawRec.rawBytes}) > compressedBytes (${rawRec.compressedBytes})`);
-  assert.ok(mocks.getVersion() >= 2, 'IndexedDB upgraded to v2');
+  assert.strictEqual(mocks.getVersion(), 3);
+  assert.strictEqual(mocks.idbSlots.get(0).payload, rawRec.payload);
+  assert.ok(!('payload' in mocks.idbStores.get('slotMetadata').get(1)));
 
   // Check localStorage holds only tiny <1 KB pointer
   const lsPtrRaw = mocks.localStorage.getItem(PersistenceCore.SAVE_KEY);
@@ -221,6 +237,16 @@ async function run() {
   assert.strictEqual(autoLoaded.year, 2040, 'flushPendingSaves must coalesce rapid autosaves and keep latest');
   console.log('  PASS: Debounced autosave + flushPendingSaves coalescing verified');
 
+  const active = { player: { name: 'Original' }, year: 2042, _activeSaveSlot: 2 };
+  PersistenceCore.saveGame(active, { immediate: true });
+  active.player.name = 'After snapshot';
+  await PersistenceCore.flushPendingSaves();
+  assert.equal(mocks.idbSlots.get(2).partyName, 'Original');
+  assert.equal(mocks.idbSlots.get(0).payload, mocks.idbSlots.get(2).payload);
+  PersistenceCore.saveGame(active);
+  assert.equal(await PersistenceCore.deleteSaveSlotAsync(2), true);
+  assert.ok(!mocks.idbSlots.has(2) && !mocks.idbStores.get('slotMetadata').has(2));
+
   // 5. 80 MB warning threshold & 100 MB ceiling enforcement
   const baseSmall = { schema: 9, version: '0.19.0', year: 2032, phase: 'organizing', player: { id: 'people', name: 'Test' }, politicians: [] };
   // ~84 MB string payload
@@ -250,6 +276,13 @@ async function run() {
   assert.strictEqual(importedPkg.ok, true);
   assert.strictEqual(importedPkg.format, 'cbsave.gz');
   assert.strictEqual(importedPkg.game.politicians.length, 7600);
+  assert.ok(!('_activeSaveSlot' in importedPkg.game));
+  let passes = 0;
+  const rejected = await PersistenceCore.importSaveFromFileAsync(pkg.bytes, {
+    normalizeGame() { passes++; return null; },
+  });
+  assert.strictEqual(passes, 1);
+  assert.strictEqual(rejected.ok, false);
   console.log('  PASS: .cbsave.gz export and import round-trip verified');
 
   // 7. Legacy uncompressed IndexedDB v1 migration

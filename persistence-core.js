@@ -121,7 +121,8 @@
   ].filter((k, idx, arr) => arr.indexOf(k) === idx);
 
   const SAVE_IDB_NAME = 'CoalitionBuilderSavesDB';
-  const SAVE_IDB_VERSION = 2;
+  const SAVE_IDB_VERSION = 3;
+  const META_STORE = 'slotMetadata';
   const SAVE_IDB_STORE = 'saveSlots';
   const SAVE_SLOT_COUNT = 5;
   const SAVE_SLOT_PREFIX = 'partyChairGame.save.slot.';
@@ -135,10 +136,9 @@
   let _pendingAutosave = null;
   let _autosaveDebounceTimer = null;
   let _lastAutosaveFlushAt = 0;
-  let _pendingWaiters = [];
   let _lastSaveStatus = {
-    ok: true,
-    backend: 'idb-v2',
+    ok: false,
+    backend: 'idb-v3',
     encoding: null,
     rawBytes: 0,
     compressedBytes: 0,
@@ -196,7 +196,7 @@
     return typeof CS === 'function' && typeof DS === 'function';
   }
 
-  async function runStreamTransform(transformStream, inputBytes) {
+  async function runStreamTransform(transformStream, inputBytes, limit = Infinity) {
     const u8 = toUint8Array(inputBytes);
     const readPromise = (async () => {
       const reader = transformStream.readable.getReader();
@@ -207,6 +207,10 @@
         if (step.done) break;
         const part = toUint8Array(step.value);
         if (part && part.byteLength > 0) {
+          if (total + part.byteLength > limit) {
+            reader.cancel().catch(() => {});
+            throw new Error('Save exceeds the decompressed size limit.');
+          }
           chunks.push(part);
           total += part.byteLength;
         }
@@ -245,7 +249,7 @@
     if (typeof DS !== 'function') {
       throw new Error('DecompressionStream is unavailable');
     }
-    return runStreamTransform(new DS('gzip'), inputBytes);
+    return runStreamTransform(new DS('gzip'), inputBytes, MAX_SAVE_RAW_BYTES);
   }
 
   function requestPersistentStorageOnce() {
@@ -272,214 +276,19 @@
     return { supported: false, usage: null, quota: null };
   }
 
-  function emergencyPruneGameForSave(copy, ultra = false) {
-    if (Array.isArray(copy.politicians)) {
-      const sitIds = new Set((copy.sittingMembers || []).map((m) => m && m.id).filter(Boolean));
-      const activeIds = new Set([
-        ...(copy.candidates || []).map((c) => c && c.id),
-        ...(copy.offers || []).map((o) => o && o.id),
-        ...(copy.recruitedCandidates || []),
-      ].filter(Boolean));
-      const filtered = copy.politicians.filter((p) => {
-        if (!p || sitIds.has(p.id)) return false;
-        if (activeIds.has(p.id) || p.isFormerPresident || p.alwaysRunPrimary) return true;
-        // [MINOR-1C] Keep defeated & benched politicians until 5-cycle primary OR 10-cycle election drought
-        if (Number(p.cyclesSincePrimaryWin || 0) >= 5 || Number(p.cyclesSinceElectionWin || 0) >= 10) return false;
-        if (p.isBenched || p.isBenchedPolitician || p.status === 'benched' || p.lostReelectionYear) return true;
-        if (p.retired || p.isRetired) return false;
-        return true;
-      });
-      const maxNonSitting = ultra ? 220 : 450;
-      copy.politicians = filtered.length > maxNonSitting
-        ? filtered.slice().sort((a, b) => Number(b.fame || 0) - Number(a.fame || 0)).slice(0, maxNonSitting)
-        : filtered;
-      copy._politiciansCompacted = true;
-    }
-    if (copy.statePartyBench && typeof copy.statePartyBench === 'object') {
-      copy.statePartyBench = { ...copy.statePartyBench };
-    }
-    // [PERF-STRESS-FIX] PERF-01: prune heavy lifecycle digest snapshots from saves
-    if (copy.lastLifecycleDigest && typeof copy.lastLifecycleDigest === 'object') {
-      copy.lastLifecycleDigest = {
-        year: copy.lastLifecycleDigest.year,
-        threePartyChaosActive: Boolean(copy.lastLifecycleDigest.threePartyChaosActive),
-        events: Array.isArray(copy.lastLifecycleDigest.events) ? copy.lastLifecycleDigest.events.slice(0, 15) : [],
-      };
-    }
-    if ((copy.phase !== 'organizing' || ultra) && copy.primaryResults) {
-      copy.primaryResults = [];
-    }
-    if (copy.phase !== 'complete' && copy.phase !== 'election-night' && copy.presidentialResults) {
-      delete copy.presidentialResults;
-    }
-    const slimElectionEntry = (el, keepSummaryDetails = false) => {
-      if (!el || typeof el !== 'object') return el;
-      const slim = { ...el };
-      delete slim.districts;
-      delete slim.districtResults;
-      delete slim.houseResults;
-      delete slim.timeline;
-      delete slim.races;
-      delete slim.statewideByState;
-      if (!keepSummaryDetails || ultra) {
-        delete slim.states;
-        delete slim.presidentialResults;
-        delete slim.statewideResults;
-      }
-      if (slim.legislature && typeof slim.legislature === 'object') {
-        slim.legislature = {
-          seats: slim.legislature.seats,
-          winner: slim.legislature.winner,
-          totalSeats: slim.legislature.totalSeats,
-          flips: slim.legislature.flips,
-        };
-      }
-      if (slim.presidential && typeof slim.presidential === 'object' && (!keepSummaryDetails || ultra)) {
-        slim.presidential = {
-          winner: slim.presidential.winner,
-          winnerName: slim.presidential.winnerName,
-          ev: slim.presidential.ev,
-          demEv: slim.presidential.demEv,
-          repEv: slim.presidential.repEv,
-          electoralVotes: slim.presidential.electoralVotes,
-          popularVote: slim.presidential.popularVote,
-          shares: slim.presidential.shares,
-        };
-      }
-      return slim;
-    };
-    if (copy.lastElection && typeof copy.lastElection === 'object') {
-      copy.lastElection = slimElectionEntry(copy.lastElection, copy.phase === 'complete' && !ultra);
-    }
-    // [QA-BATCH4-FIX] B4-01: strip heavy per-state/per-district subtrees from archived elections[] to prevent >10MB save bloat
-    if (Array.isArray(copy.elections) && copy.elections.length > 0) {
-      const srcElections = ultra && copy.elections.length > 3 ? copy.elections.slice(-3) : copy.elections;
-      copy.elections = srcElections.map((el) => {
-        const s = slimElectionEntry(el, false);
-        if (!s || typeof s !== 'object') return s;
-        delete s.states;
-        delete s.presidentialResults;
-        delete s.statewideByState;
-        delete s.statewideResults;
-        if (s.presidential && typeof s.presidential === 'object') {
-          s.presidential = { winner: s.presidential.winner, evByParty: s.presidential.evByParty || s.evByParty };
-        }
-        if (s.legislature && typeof s.legislature === 'object') {
-          s.legislature = { seats: s.legislature.seats, winner: s.legislature.winner, totalSeats: s.legislature.totalSeats, flips: s.legislature.flips };
-        }
-        return s;
-      });
-    }
-    const maxLog = ultra ? 20 : 60;
-    if (Array.isArray(copy.yearLog) && copy.yearLog.length > maxLog) {
-      copy.yearLog = copy.yearLog.slice(-maxLog);
-    }
-    const maxSwHist = ultra ? 2 : 6;
-    const fullSwCycles = ultra ? 1 : 2;
-    const slimSwEntry = (entry) => {
-      if (!entry || typeof entry !== 'object') return entry;
-      if (entry._slimmed) return entry;
-      const partyTotals = {};
-      const countRecord = (rec) => {
-        if (!rec || typeof rec !== 'object') return;
-        const p = rec.party || rec.partyId || rec.winner;
-        if (p) partyTotals[p] = (partyTotals[p] || 0) + 1;
-      };
-      if (Array.isArray(entry)) {
-        entry.forEach(countRecord);
-        return { _slimmed: true, partyTotals };
-      }
-      Object.values(entry).forEach((val) => {
-        if (Array.isArray(val)) val.forEach(countRecord);
-        else if (val && typeof val === 'object') {
-          if (val.party || val.partyId || val.winner) countRecord(val);
-          else Object.values(val).forEach(countRecord);
-        }
-      });
-      return { _slimmed: true, year: entry.year, partyTotals };
-    };
-    if (copy.statewideOfficesHistory && typeof copy.statewideOfficesHistory === 'object') {
-      if (Array.isArray(copy.statewideOfficesHistory)) {
-        const kept = copy.statewideOfficesHistory.slice(-maxSwHist);
-        const splitIdx = Math.max(0, kept.length - fullSwCycles);
-        copy.statewideOfficesHistory = kept.map((entry, idx) => (idx < splitIdx ? slimSwEntry(entry) : entry));
-      } else {
-        const hKeys = Object.keys(copy.statewideOfficesHistory).sort((a, b) => Number(a) - Number(b));
-        const keptKeys = hKeys.slice(-maxSwHist);
-        const splitIdx = Math.max(0, keptKeys.length - fullSwCycles);
-        const trimmed = {};
-        keptKeys.forEach((k, idx) => {
-          trimmed[k] = idx < splitIdx ? slimSwEntry(copy.statewideOfficesHistory[k]) : copy.statewideOfficesHistory[k];
-        });
-        copy.statewideOfficesHistory = trimmed;
-      }
-    }
-    const activeMapKey = copy.activeHouseMapKey || '';
-    Object.keys(copy).forEach((k) => {
-      if (/^\d{4} map$/.test(k) && k !== activeMapKey) {
-        delete copy[k];
-      }
-    });
-    if (ultra && copy.simulatedPrimaries && typeof copy.simulatedPrimaries === 'object') {
-      const yrs = Object.keys(copy.simulatedPrimaries).sort((a, b) => Number(a) - Number(b));
-      if (yrs.length > 1) {
-        const latestYr = yrs[yrs.length - 1];
-        copy.simulatedPrimaries = { [latestYr]: copy.simulatedPrimaries[latestYr] };
-      }
-    }
-    if (copy.activePresidentialPrimary && copy.phase !== 'presidential-primary' && copy.activePresidentialPrimary.stage === 'complete') {
-      copy.activePresidentialPrimary = null;
-    }
-    const curSaveCycle = Number(copy.year || 2028);
-    const minKeptCycle = curSaveCycle - 4;
-    if (Array.isArray(copy.actionLog)) {
-      copy.actionLog = copy.actionLog.filter((entry) => !entry || entry.cycle === undefined || Number(entry.cycle || entry.year || 0) >= minKeptCycle);
-    }
-    if (Array.isArray(copy.partyActionLog)) {
-      copy.partyActionLog = copy.partyActionLog.filter((entry) => !entry || entry.cycle === undefined || Number(entry.cycle || entry.year || 0) >= minKeptCycle);
-    }
-    if (copy.phase !== 'primary' && copy.phase !== 'presidential-primary' && copy.primaryFields) {
-      delete copy.primaryFields;
-    }
-    if (copy.phase !== 'complete' && copy.representatives) {
-      delete copy.representatives;
-    }
-    if (activeMapKey && copy[activeMapKey] && copy.currentHouseMap) {
-      delete copy[activeMapKey];
-    }
-    if (Array.isArray(copy.sittingMembers)) {
-      copy.sittingMembers = copy.sittingMembers.map((m) => {
-        if (!m || typeof m !== 'object') return m;
-        const sm = { ...m };
-        if (Array.isArray(sm.careerMilestones) && sm.careerMilestones.length > 5) {
-          sm.careerMilestones = sm.careerMilestones.slice(-5);
-        }
-        delete sm.historicalLog;
-        delete sm.eventLog;
-        delete sm.ratings;
-        return sm;
-      });
-    }
-    return copy;
-  }
-
-  /**
-   * Normal saves ONLY strip ephemeral runtime caches so 7,500+ state legislative
-   * politicians, full election archives, and multi-decade logs persist intact.
-   * Emergency pruning activates only if options.emergency / options.ultra is requested
-   * (or when raw JSON exceeds MAX_SAVE_RAW_BYTES = 100 MB).
-   */
-  function compactGameForSave(game, options = {}) {
+  // Preserve complete history and active primary fields even near the size limit.
+  function compactGameForSave(game) {
     if (!game || typeof game !== 'object') return game;
-    const ultra = Boolean(options && options.ultra);
-    const emergency = Boolean(options && options.emergency);
     const copy = { ...game };
 
     // Always strip ephemeral runtime caches
     if (copy.forecasters) {
       delete copy.forecasters;
     }
+    if (Array.isArray(copy.politicians)) delete copy.statePartyBench;
+    if (copy.player) copy.player = { ...copy.player };
     delete copy._forecastCache;
+    delete copy._forecastRevision;
     delete copy._deferredDistricts;
     delete copy._forecastOptions;
     delete copy._forecastCacheHits;
@@ -493,33 +302,6 @@
       }
     }
 
-    // [QA-BATCH4-FIX] B4-01: prune stale prior-cycle primary blobs & slim archived elections older than 3 cycles to keep saves lean
-    if ((copy.primariesResolved || copy.phase === 'organizing' || copy.phase === 'complete') && copy.primaryFields && typeof copy.primaryFields === 'object') {
-      copy.primaryFields = {};
-    }
-    if ((copy.primariesResolved || copy.phase === 'organizing' || copy.phase === 'complete') && copy.primaryResults) {
-      copy.primaryResults = [];
-    }
-    if (Array.isArray(copy.elections) && copy.elections.length > 3) {
-      const cutoff = copy.elections.length - 3;
-      copy.elections = copy.elections.map((el, idx) => {
-        if (idx >= cutoff || !el || typeof el !== 'object') return el;
-        const s = { ...el };
-        delete s.districts; delete s.districtResults; delete s.houseResults; delete s.timeline; delete s.races;
-        delete s.states; delete s.presidentialResults; delete s.statewideByState; delete s.statewideResults;
-        if (s.presidential && typeof s.presidential === 'object') {
-          s.presidential = { winner: s.presidential.winner, evByParty: s.presidential.evByParty || s.evByParty };
-        }
-        if (s.legislature && typeof s.legislature === 'object') {
-          s.legislature = { seats: s.legislature.seats, winner: s.legislature.winner, totalSeats: s.legislature.totalSeats, flips: s.legislature.flips };
-        }
-        return s;
-      });
-    }
-
-    if (emergency || ultra) {
-      return emergencyPruneGameForSave(copy, ultra);
-    }
     return copy;
   }
 
@@ -544,22 +326,18 @@
     return { ..._lastSaveStatus };
   }
 
-  async function encodeGameRecordPayload(game, options = {}) {
+  function captureSnapshot(game) {
+    const compacted = compactGameForSave(game);
+    return { compacted, jsonStr: JSON.stringify(compacted) };
+  }
+
+  async function encodeGameRecordPayload(game, options = {}, snapshot = null) {
     if (!game || typeof game !== 'object') {
       return { ok: false, error: 'INVALID_GAME', rawBytes: 0, compressedBytes: 0, sizeWarning: false };
     }
-    let compacted = compactGameForSave(game, options);
-    let jsonStr = JSON.stringify(compacted);
-    let utf8Bytes = encodeUtf8(jsonStr);
-    let rawBytes = utf8Bytes.byteLength;
-
-    if (rawBytes > MAX_SAVE_RAW_BYTES && !options.emergency && !options.ultra) {
-      compacted = compactGameForSave(game, { ...options, emergency: true });
-      jsonStr = JSON.stringify(compacted);
-      utf8Bytes = encodeUtf8(jsonStr);
-      rawBytes = utf8Bytes.byteLength;
-    }
-
+    const { compacted, jsonStr } = snapshot || captureSnapshot(game);
+    const utf8Bytes = encodeUtf8(jsonStr);
+    const rawBytes = utf8Bytes.byteLength;
     const sizeWarning = rawBytes >= WARN_SAVE_RAW_BYTES;
     if (rawBytes > MAX_SAVE_RAW_BYTES) {
       updateGlobalSaveStatus({
@@ -602,18 +380,6 @@
     }
 
     const savedAt = new Date().toISOString();
-    updateGlobalSaveStatus({
-      ok: true,
-      backend: 'idb-v2',
-      encoding,
-      rawBytes,
-      compressedBytes,
-      sizeWarning,
-      limitExceeded: false,
-      error: null,
-      savedAt,
-    });
-
     return {
       ok: true,
       compacted,
@@ -627,8 +393,8 @@
     };
   }
 
-  async function buildIndexedDBSlotRecord(slotNum, game, label = '', options = {}) {
-    const encoded = await encodeGameRecordPayload(game, options);
+  async function buildIndexedDBSlotRecord(slotNum, game, label = '', options = {}, snapshot = null) {
+    const encoded = await encodeGameRecordPayload(game, options, snapshot);
     if (!encoded.ok) return encoded;
     const g = encoded.compacted;
     const rec = {
@@ -741,60 +507,124 @@
       }
       try {
         const req = idb.open(SAVE_IDB_NAME, SAVE_IDB_VERSION);
+        let blocked = false;
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(SAVE_IDB_STORE)) {
             db.createObjectStore(SAVE_IDB_STORE, { keyPath: 'slot' });
+            db.createObjectStore(META_STORE, { keyPath: 'slot' });
+          } else if (!db.objectStoreNames.contains(META_STORE)) {
+            const meta = db.createObjectStore(META_STORE, { keyPath: 'slot' });
+            const cursor = req.transaction.objectStore(SAVE_IDB_STORE).openCursor();
+            cursor.onsuccess = () => {
+              if (!cursor.result) return;
+              meta.put(slotMetadata(cursor.result.value));
+              cursor.result.continue();
+            };
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onblocked = () => { blocked = true; resolve(null); };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => db.close();
+          if (blocked) db.close();
+          else resolve(db);
+        };
+        req.onabort = req.onerror = () => resolve(null);
       } catch (_) {
         resolve(null);
       }
     });
   }
 
-  function putRecordInIndexedDB(db, record) {
-    if (!db || !record) return Promise.resolve(false);
-    return new Promise((resolve) => {
+  function slotMetadata({ payload, data, game, ...meta }) {
+    return { ...meta, partyName: meta.partyName || game?.player?.name,
+      partyColor: meta.partyColor || game?.player?.color,
+      year: meta.year || game?.year, phase: meta.phase || game?.phase,
+      version: meta.version || game?.version };
+  }
+
+  // Commit both copies and their index in one transaction.
+  function writeSlots(db, records, remove = null) {
+    return new Promise(resolve => {
+      let tx;
       try {
-        const tx = db.transaction(SAVE_IDB_STORE, 'readwrite');
-        tx.objectStore(SAVE_IDB_STORE).put(record);
+        tx = db.transaction([SAVE_IDB_STORE, META_STORE], 'readwrite');
+        tx.onabort = tx.onerror = () => resolve(false);
         tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
+        const saves = tx.objectStore(SAVE_IDB_STORE);
+        const meta = tx.objectStore(META_STORE);
+        for (const record of records) {
+          saves.put(record);
+          meta.put(slotMetadata(record));
+        }
+        if (remove !== null) {
+          saves.delete(remove);
+          meta.delete(remove);
+        }
       } catch (_) {
+        try { tx?.abort(); } catch (_) {}
         resolve(false);
       }
     });
   }
 
+  function putRecordInIndexedDB(db, record) {
+    return writeSlots(db, [record]);
+  }
+
+  // A failed read must not be mistaken for an empty slot during migration.
+  const READ_FAILED = Symbol('read failed');
   function getRecordFromIndexedDB(db, slotNum) {
-    if (!db) return Promise.resolve(null);
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       try {
-        const tx = db.transaction(SAVE_IDB_STORE, 'readonly');
-        const req = tx.objectStore(SAVE_IDB_STORE).get(slotNum);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      } catch (_) {
-        resolve(null);
-      }
+        const store = slotNum == null ? META_STORE : SAVE_IDB_STORE;
+        const tx = db.transaction(store, 'readonly');
+        tx.onerror = tx.onabort = () => resolve(READ_FAILED);
+        const source = tx.objectStore(store);
+        const req = slotNum == null ? source.getAll() : source.get(slotNum);
+        req.onerror = () => resolve(READ_FAILED);
+        tx.oncomplete = () => resolve(req.result || null);
+      } catch (_) { resolve(READ_FAILED); }
     });
   }
 
-  async function saveAutosaveToIndexedDB(compactedOrGame) {
-    if (!compactedOrGame) return false;
-    requestPersistentStorageOnce();
-    const db = await openSavesIndexedDB();
-    if (!db) return false;
-    const built = await buildIndexedDBSlotRecord(0, compactedOrGame, 'Autosave');
-    if (!built.ok) return false;
-    const ok = await putRecordInIndexedDB(db, built.record);
-    if (ok) {
-      writeLocalMetaPointer(built.compacted, 0);
-    }
-    return ok;
+  function saveFailed() {
+    updateGlobalSaveStatus({ ok: false, error: 'SAVE_TRANSACTION_FAILED', limitExceeded: false });
+    return false;
+  }
+
+  async function saveAutosaveToIndexedDB(game, slot = null, label = '', options = {}, snapshot = null) {
+    try {
+      requestPersistentStorageOnce();
+      const built = await buildIndexedDBSlotRecord(0, game, '', options, snapshot);
+      if (!built.ok) return false;
+      const rec = built.record;
+      const records = [rec];
+      if (slot > 0 && slot <= SAVE_SLOT_COUNT && Number.isInteger(slot)) {
+        records.push({ ...rec, slot, label: label.trim() || rec.partyName });
+      }
+      const db = await openSavesIndexedDB();
+      if (!db) return saveFailed();
+      const committed = await writeSlots(db, records);
+      db.close?.();
+      if (!committed) return saveFailed();
+      writeLocalMetaPointer(built.compacted, slot || 0);
+      const { encoding, rawBytes, compressedBytes, savedAt } = rec;
+      updateGlobalSaveStatus({ ok: true, backend: 'idb-v3', encoding, rawBytes, compressedBytes,
+        sizeWarning: built.sizeWarning, limitExceeded: false, error: null, savedAt });
+      return true;
+    } catch (_) { return saveFailed(); }
+  }
+
+  // Freeze the serialized bytes at flush time, before waiting on an earlier commit.
+  function queueSnapshot(game, slot, label, options) {
+    let snapshot;
+    try { snapshot = captureSnapshot(game); } catch (_) { /* report in queue order */ }
+    _idbSaveQueue = _idbSaveQueue.then(() => snapshot
+      ? saveAutosaveToIndexedDB(game, slot, label, options, snapshot)
+      : saveFailed()).catch(saveFailed);
+    return _idbSaveQueue;
   }
 
   function flushPendingAutosaveNow() {
@@ -807,26 +637,7 @@
     if (!pending) return _idbSaveQueue;
     _lastAutosaveFlushAt = Date.now();
 
-    const task = async () => {
-      const ok = await saveAutosaveToIndexedDB(pending.game);
-      if (pending.activeSlot !== null && Number.isFinite(pending.activeSlot)) {
-        const n = Math.max(1, Math.min(SAVE_SLOT_COUNT, Math.round(pending.activeSlot)));
-        const db = await openSavesIndexedDB();
-        if (db) {
-          const built = await buildIndexedDBSlotRecord(n, pending.game);
-          if (built.ok) await putRecordInIndexedDB(db, built.record);
-        }
-      }
-      return ok;
-    };
-
-    _idbSaveQueue = _idbSaveQueue.then(task).catch(() => false);
-    const waiters = _pendingWaiters;
-    _pendingWaiters = [];
-    _idbSaveQueue.then((res) => {
-      waiters.forEach((fn) => { try { fn(res); } catch (_) {} });
-    });
-    return _idbSaveQueue;
+    return queueSnapshot(pending.game, pending.activeSlot);
   }
 
   async function flushPendingSaves() {
@@ -852,28 +663,12 @@
       if (!hasIndexedDBSupport()) {
         // Environment without IndexedDB (e.g. headless Node localStorage-only harnesses):
         // keep synchronous localStorage fallback so loadGame() continues to work.
-        try {
-          if (typeof localStorage !== 'undefined') {
-            let compacted = compactGameForSave(stamped);
-            let rawJson = JSON.stringify(compacted);
-            if (encodeUtf8(rawJson).byteLength > 4_300_000) {
-              compacted = compactGameForSave(stamped, { emergency: true });
-              rawJson = JSON.stringify(compacted);
-            }
-            if (encodeUtf8(rawJson).byteLength > 4_300_000) {
-              compacted = compactGameForSave(stamped, { ultra: true });
-              rawJson = JSON.stringify(compacted);
-            }
-            if (encodeUtf8(rawJson).byteLength <= 4_300_000) {
-              localStorage.setItem(SAVE_KEY, rawJson);
-            }
-          }
-        } catch (_) {}
+        const rawJson = JSON.stringify(compactGameForSave(stamped));
+        if (typeof localStorage === 'undefined' || encodeUtf8(rawJson).byteLength > 4_300_000) return saveFailed();
+        localStorage.setItem(SAVE_KEY, rawJson);
+        updateGlobalSaveStatus({ ok: true, backend: 'localStorage', error: null, limitExceeded: false });
         return;
       }
-
-      // IndexedDB-first mode: never write full game JSON into localStorage; only store a tiny <1 KB pointer
-      writeLocalMetaPointer(stamped, activeSlot || 0);
 
       _pendingAutosave = { game: stamped, activeSlot };
       const now = Date.now();
@@ -890,7 +685,7 @@
       if (_autosaveDebounceTimer && typeof _autosaveDebounceTimer.unref === 'function') {
         _autosaveDebounceTimer.unref();
       }
-    } catch (_) { /* storage may be unavailable */ }
+    } catch (_) { saveFailed(); }
   }
 
   function loadGame(deps = {}) {
@@ -912,6 +707,7 @@
     const migrateFn = deps.migrateSave || normalizeFn;
 
     const rec = await getRecordFromIndexedDB(db, 0);
+    if (rec === READ_FAILED) { db.close?.(); return lsGame; }
     let idbGame = null;
     let idbRaw = null;
     if (rec) {
@@ -929,7 +725,7 @@
     const idbIsNewerOrEqual = Boolean(idbGame && (!lsGame || idbYr > lsYr || (idbYr === lsYr && idbTs >= lsTs)));
     const chosen = idbIsNewerOrEqual ? idbGame : lsGame;
 
-    if (!chosen) return null;
+    if (!chosen) { db.close?.(); return null; }
 
     // One-time migration: commit legacy localStorage save (or uncompressed IDB v1 record) into IDB v2,
     // and clear bloated legacy localStorage keys ONLY after IndexedDB commits.
@@ -951,6 +747,7 @@
       writeLocalMetaPointer(chosen, 0);
     }
 
+    db.close?.();
     return chosen;
   }
 
@@ -999,74 +796,34 @@
     await flushPendingSaves();
     const db = await openSavesIndexedDB();
     if (!db) return listSaveSlots();
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(SAVE_IDB_STORE, 'readonly');
-        const req = tx.objectStore(SAVE_IDB_STORE).getAll();
-        req.onsuccess = () => {
-          const bySlot = new Map((req.result || []).map((r) => [Number(r.slot), r]));
-          const fallback = listSaveSlots();
-          const out = [];
-          for (let i = 1; i <= SAVE_SLOT_COUNT; i++) {
-            const rec = bySlot.get(i);
-            if (rec && (rec.payload || rec.data || rec.game)) {
-              const g = rec.game || {};
-              const estRawBytes = Number(rec.rawBytes) || (typeof rec.data === 'string' ? encodeUtf8(rec.data).byteLength : 0) || (rec.game ? encodeUtf8(JSON.stringify(rec.game)).byteLength : 0);
-              const estCompBytes = Number(rec.compressedBytes) || (rec.payload ? rec.payload.byteLength : estRawBytes);
-              out.push({
-                slot: i,
-                empty: false,
-                label: rec.label || g.player?.name || `Slot ${i}`,
-                partyName: rec.partyName || g.player?.name || 'Party',
-                partyColor: rec.partyColor || g.player?.color || '#3478c8',
-                year: rec.year || g.year || 2028,
-                phase: rec.phase || g.phase || 'organizing',
-                savedAt: rec.savedAt || null,
-                version: rec.version || g.version || '1.2.9',
-                encoding: rec.encoding || 'raw-object',
-                rawBytes: estRawBytes,
-                compressedBytes: estCompBytes,
-                storage: rec.encoding === 'gzip-json' ? 'IndexedDB (gzip)' : 'IndexedDB',
-              });
-            } else {
-              out.push(fallback[i - 1] || { slot: i, empty: true });
-            }
-          }
-          resolve(out);
-        };
-        req.onerror = () => resolve(listSaveSlots());
-      } catch (_) {
-        resolve(listSaveSlots());
-      }
+    const rows = await getRecordFromIndexedDB(db, null);
+    db.close?.();
+    const fallback = listSaveSlots();
+    if (!rows || rows === READ_FAILED) return fallback;
+    const bySlot = new Map(rows.map(row => [Number(row.slot), row]));
+    return fallback.map((legacy, index) => {
+      const rec = bySlot.get(index + 1);
+      if (!rec) return legacy;
+      return { ...rec, empty: false, label: rec.label || rec.partyName || 'Slot ' + rec.slot,
+        storage: rec.encoding === 'gzip-json' ? 'IndexedDB (gzip)' : 'IndexedDB' };
     });
   }
 
   function saveToSlot(slotNum, game, label = '') {
     if (!game) return false;
     const n = Math.max(1, Math.min(SAVE_SLOT_COUNT, Math.round(Number(slotNum) || 1)));
-    saveGame({ ...game, _activeSaveSlot: n }, { immediate: true });
-    return true;
+    return saveToSlotAsync(n, game, label);
   }
 
   async function saveToSlotAsync(slotNum, game, label = '', options = {}) {
     if (!game) return false;
-    requestPersistentStorageOnce();
-    await flushPendingSaves();
+    flushPendingAutosaveNow();
     const n = Math.max(1, Math.min(SAVE_SLOT_COUNT, Math.round(Number(slotNum) || 1)));
-    const stamped = { ...game, _activeSaveSlot: n, _savedAt: Number(game._savedAt || Date.now()) };
-    const built = await buildIndexedDBSlotRecord(n, stamped, label, options);
-    if (!built.ok) return false;
-
-    const db = await openSavesIndexedDB();
-    if (!db) return false;
-
-    const committed = await putRecordInIndexedDB(db, built.record);
+    const stamped = { ...game, _activeSaveSlot: n, _savedAt: Date.now() };
+    const committed = await queueSnapshot(stamped, n, label, options);
     if (committed) {
       game._activeSaveSlot = n;
-      // Clear any old bloated legacy slot entry in localStorage once IDB commit succeeds
-      try { if (typeof localStorage !== 'undefined') localStorage.removeItem(saveSlotKey(n)); } catch (_) {}
-      writeLocalMetaPointer(built.compacted, n);
-      await saveAutosaveToIndexedDB(built.compacted);
+      try { localStorage.removeItem(saveSlotKey(n)); } catch (_) {}
     }
     return committed;
   }
@@ -1094,6 +851,7 @@
     if (!db) return loadFromSlot(n, deps);
 
     const rec = await getRecordFromIndexedDB(db, n);
+    if (rec === READ_FAILED) { db.close?.(); return null; }
     if (rec) {
       const decoded = await decodeSlotRecord(rec);
       if (decoded) {
@@ -1106,11 +864,13 @@
             if (built.ok) await putRecordInIndexedDB(db, built.record);
           }
           try { if (typeof localStorage !== 'undefined') localStorage.removeItem(saveSlotKey(n)); } catch (_) {}
+          db.close?.();
           return loaded;
         }
       }
     }
 
+    db.close?.();
     // Fallback one-time migration from legacy localStorage manual slot
     const legacy = loadFromSlot(n, deps);
     if (legacy) {
@@ -1135,19 +895,18 @@
 
   async function deleteSaveSlotAsync(slotNum) {
     const n = Math.max(1, Math.min(SAVE_SLOT_COUNT, Math.round(Number(slotNum) || 1)));
-    deleteSaveSlot(n);
-    const db = await openSavesIndexedDB();
-    if (!db) return true;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(SAVE_IDB_STORE, 'readwrite');
-        tx.objectStore(SAVE_IDB_STORE).delete(n);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(true);
-      } catch (_) {
-        resolve(true);
+    flushPendingAutosaveNow();
+    _idbSaveQueue = _idbSaveQueue.then(async () => {
+      if (hasIndexedDBSupport()) {
+        const db = await openSavesIndexedDB();
+        if (!db) return false;
+        const removed = await writeSlots(db, [], n);
+        db.close?.();
+        if (!removed) return false;
       }
-    });
+      return deleteSaveSlot(n);
+    }).catch(() => false);
+    return _idbSaveQueue;
   }
 
   async function exportSaveToGzipAsync(game, options = {}) {
@@ -1178,6 +937,7 @@
   async function importSaveFromFileAsync(input, deps = {}) {
     try {
       let jsonStr = '';
+      let rawSize;
       let format = 'json';
       let u8 = toUint8Array(input);
       if (typeof input === 'string') {
@@ -1192,8 +952,11 @@
         if (hasGzipMagic) {
           format = 'cbsave.gz';
           const rawBytes = await gzipDecompressBytes(u8);
+          rawSize = rawBytes.byteLength;
           jsonStr = decodeUtf8(rawBytes);
         } else {
+          rawSize = u8.byteLength;
+          if (rawSize > MAX_SAVE_RAW_BYTES) throw new Error('Save exceeds size limit.');
           jsonStr = decodeUtf8(u8);
         }
       }
@@ -1202,6 +965,8 @@
         return { ok: false, error: 'Empty save file.' };
       }
 
+      rawSize ??= encodeUtf8(jsonStr).byteLength;
+      if (rawSize > MAX_SAVE_RAW_BYTES) throw new Error('Save exceeds size limit.');
       const parsed = JSON.parse(jsonStr);
       const candidate = (parsed && typeof parsed === 'object' && parsed._exportFormat === 'coalition-builder-save-backup' && parsed.game)
         ? parsed.game
@@ -1213,18 +978,17 @@
 
       const g = getGlobalScope();
       const sm = g.SaveMigrations || (typeof require === 'function' ? (() => { try { return require('./save-migrations.js'); } catch (_) { return null; } })() : null);
-      let migrated = (sm && typeof sm.migrateSaveObject === 'function') ? sm.migrateSaveObject(candidate) : candidate;
-      const normFn = deps.migrateSave || deps.normalizeGame;
-      if (typeof normFn === 'function') {
-        const normed = normFn(migrated);
-        if (normed && typeof normed === 'object') migrated = normed;
-      }
+      delete candidate._activeSaveSlot;
+      const normalize = deps.migrateSave || deps.normalizeGame || sm?.migrateSaveObject || (x => x);
+      const migrated = normalize(candidate);
+      if (!migrated || typeof migrated !== 'object') return { ok: false, error: 'Campaign normalization failed.' };
+      delete migrated._activeSaveSlot;
 
       return {
         ok: true,
         game: migrated,
         format,
-        rawBytes: encodeUtf8(jsonStr).byteLength,
+        rawBytes: rawSize,
       };
     } catch (err) {
       return { ok: false, error: `Import failed: ${err?.message || 'Invalid save archive'}` };

@@ -109,6 +109,7 @@ function loadScript(relPath) {
   'party-systems-engine.js',
   'party-systems-ui.js',
   'engine.js',
+  'government-ui.js',
   'app.js',
 ].forEach(loadScript);
 

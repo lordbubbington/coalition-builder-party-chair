@@ -7616,8 +7616,10 @@ function nationalMapSvg(mode, options = {}) {
   const presForecast = (window.PartyChairEngine.presidentialForecast && game) ? window.PartyChairEngine.presidentialForecast(game) : null;
   let districts = mode === 'house' ? (activeHouseMap?.districts || MAPS.districts) : [];
   if (mode === 'house' && dml) {
-    if (activeHouseMap && !activeHouseMap.districtLibraryHydrated && !activeHouseMap._hydratingDistrictLibrary) {
-      activeHouseMap._hydratingDistrictLibrary = true;
+    if (activeHouseMap && !activeHouseMap.districtLibraryHydrated && !activeHouseMap._districtAttempts && !activeHouseMap._hydratingDistrictLibrary) {
+      Object.defineProperty(activeHouseMap, '_hydratingDistrictLibrary', {
+        value: true, writable: true, configurable: true, enumerable: false,
+      });
       dml.hydrateHouseMapAsync(activeHouseMap, game, {
         onHydrated: () => {
           activeHouseMap._hydratingDistrictLibrary = false;
@@ -7632,7 +7634,7 @@ function nationalMapSvg(mode, options = {}) {
         if (dcSlices) {
           dcSlices.forEach((sl) => extraDists.push({ ...sl, party: 'people', label: sl.id }));
         } else {
-          dml.preloadState('DC').then((ok) => { if (ok && typeof render === 'function') render(); });
+          if (!dml.isStateCached('DC')) dml.preloadState('DC').then(ok => { if (ok) render(); });
           extraDists.push({ ...dml.PREBAKED_INSET_STATES.DC, id: 'DC-1', stateId: 'DC', districtNumber: 1, party: 'people', label: 'DC-1' });
         }
       }
@@ -7642,7 +7644,7 @@ function nationalMapSvg(mode, options = {}) {
         if (prSlices) {
           prSlices.forEach((sl) => extraDists.push({ ...sl, party: 'pending', label: sl.id }));
         } else {
-          dml.preloadState('PR').then((ok) => { if (ok && typeof render === 'function') render(); });
+          if (!dml.isStateCached('PR')) dml.preloadState('PR').then(ok => { if (ok) render(); });
           extraDists.push({ ...dml.PREBAKED_INSET_STATES.PR, id: 'PR-1', stateId: 'PR', districtNumber: 1, party: 'pending', label: 'PR-1' });
         }
       }
@@ -13152,6 +13154,15 @@ function renderSaveSlotsModalMarkup() {
   `;
 }
 
+// Revisions advance at gameplay boundaries. Rendering and map hydration are read-only.
+let campaignRevision = 0;
+let queuedRevision = 0;
+function saveChangedCampaign() {
+  if (!game || campaignRevision === queuedRevision) return;
+  saveGame(game);
+  queuedRevision = campaignRevision;
+}
+
 function render() {
   savedFocusStateBeforeRender = captureActiveFocusState();
   captureActionSelectSelections();
@@ -13166,6 +13177,7 @@ function render() {
     game = V07.hydrateV07GameState(game);
   }
   if (game && game.electionNight?.active) {
+    saveChangedCampaign();
     app.innerHTML = renderElectionNightScreen();
     bindElectionNightControls();
     ensureElectionNightPlayback();
@@ -13175,7 +13187,7 @@ function render() {
   if (game && game.phase === 'presidential-primary' && game.activePresidentialPrimary) {
     app.innerHTML = renderPresidentialPrimaryScreen() + renderSaveSlotsModalMarkup() + renderPrimaryArchiveModalMarkup();
     restoreActionSelectSelections();
-    if (game) saveGame(game);
+    saveChangedCampaign();
     bind();
     restoreActiveFocusState(savedFocusStateBeforeRender);
     return;
@@ -13184,7 +13196,7 @@ function render() {
   if (game && game.phase === 'off-cycle-interlude' && !game.gameOver && window.OffCycleInterludeSystem) {
     app.innerHTML = window.OffCycleInterludeSystem.renderScreen(game) + renderSaveSlotsModalMarkup() + renderPpMilestoneModalMarkup(game);
     restoreActionSelectSelections();
-    if (game) saveGame(game);
+    saveChangedCampaign();
     bind();
     window.OffCycleInterludeSystem.bindUI(game, { setGame: (g) => { game = g; }, render, saveGame });
     restoreActiveFocusState(savedFocusStateBeforeRender);
@@ -13209,7 +13221,7 @@ function render() {
   const campaignEventsOverlay = window.CampaignEventsSystem ? window.CampaignEventsSystem.renderOverlays(game) : '';
   app.innerHTML = (game ? campaignMarkup() : setupMarkup()) + gameOverOverlay + renderSaveSlotsModalMarkup() + (game ? renderPrimaryArchiveModalMarkup() : '') + (game ? renderFinalMapsModalMarkup() : '') + atlasHotseatOverlay + campaignEventsOverlay + (game ? renderPpMilestoneModalMarkup(game) : '') + (game ? renderPendingFactionUltimatumModalMarkup(game) : '');
   restoreActionSelectSelections();
-  if (game) saveGame(game);
+  saveChangedCampaign();
   bind();
   // [v0.18.4 ATLAS-HOTSEAT]
   if (window.AtlasMultiplayerSystem) {
@@ -13234,6 +13246,9 @@ function dispatchAction(actionId, payload = {}) {
     actionId = 'start-presidential-primary';
   }
   game = takeAction(game, actionId, payload);
+  if (!['set-active-tab', 'set-turn-step', 'set-campaign-step', 'open-autopsy-modal',
+    'close-autopsy-modal', 'election-night-set-map-mode'].includes(actionId)
+    && !/^dismiss-.*-modal$/.test(actionId)) campaignRevision++;
   if (game && game.phase === 'organizing') {
     game.organizingActionsRemaining = 0;
     game.actionsLeft = 0;
@@ -13241,9 +13256,7 @@ function dispatchAction(actionId, payload = {}) {
   if (game && window.PartyChairEngine?.enforceGameTrustCaps) {
     window.PartyChairEngine.enforceGameTrustCaps(game);
   }
-  if (game && typeof saveGame === 'function') {
-    saveGame(game);
-  }
+  saveChangedCampaign();
   if (V07 && game) {
     // Fallback safeguard if any field stayed stale
     if (!game.trust) game = V07.hydrateV07GameState(game);
@@ -13251,7 +13264,7 @@ function dispatchAction(actionId, payload = {}) {
 }
 
 function bind() {
-  window.GovernmentUI.bind(game, next => { game = next; render(); });
+  window.GovernmentUI.bind(game, next => { game = next; campaignRevision++; render(); });
   const nameInput = document.querySelector('#custom-party-name');
   const leaderInput = document.querySelector('#custom-leader-name');
   const colorInput = document.querySelector('#custom-party-color');
@@ -13453,6 +13466,7 @@ function bind() {
       charterTraits: customCharterTraits,
     } : {};
 
+    campaignRevision++;
     game = createGame({
       baseTemplateId: selectedTemplate,
       customName: isCustomMode ? customName : '',
@@ -14367,7 +14381,6 @@ function bind() {
   // [OFF-CYCLE] Enter off-cycle-interlude directly from post-election screen
   document.querySelector('#start-off-cycle-interlude')?.addEventListener('click', () => {
     dispatchAction('start-off-cycle-interlude');
-    if (game && typeof saveGame === 'function') saveGame(game);
     render();
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
   });
@@ -14381,7 +14394,6 @@ function bind() {
       render();
     } else {
       dispatchAction('start-next-cycle');
-      if (game && typeof saveGame === 'function') saveGame(game);
       render();
     }
   });
@@ -15027,6 +15039,7 @@ function bind() {
       game.organizingActionsRemaining = 0;
       game.actionsLeft = 0;
     }
+    campaignRevision++;
     game = advanceYear(game);
     if (V07 && game) game = V07.hydrateV07GameState(game);
     render();
@@ -15185,6 +15198,7 @@ function bind() {
       const loaded = await window.PartyChairEngine.loadFromSlotAsync(slot);
       if (loaded) {
         game = loaded;
+        campaignRevision++;
         saveSlotsModalOpen = false;
         saveSlotStatusMsg = null;
         render();
@@ -15201,7 +15215,20 @@ function bind() {
   document.querySelectorAll('[data-delete-slot]').forEach((btn) => btn.addEventListener('click', async () => {
     const slot = Number(btn.dataset.deleteSlot);
     if (window.PartyChairEngine?.deleteSaveSlotAsync) {
-      await window.PartyChairEngine.deleteSaveSlotAsync(slot);
+      const engine = window.PartyChairEngine;
+      await engine.flushPendingSaves();
+      if (Number(game?._activeSaveSlot) === slot) {
+        delete game._activeSaveSlot;
+        engine.saveGame(game, { immediate: true });
+        const status = await engine.flushPendingSaves();
+        if (!status?.ok) {
+          saveSlotStatusMsg = { error: true, text: 'Unable to detach autosave. Slot kept.' };
+          render();
+          return;
+        }
+      }
+      const removed = await engine.deleteSaveSlotAsync(slot);
+      saveSlotStatusMsg = removed ? null : { error: true, text: 'Failed to delete slot.' };
       await refreshSaveSlotsState();
       render();
     }
@@ -15216,16 +15243,23 @@ function bind() {
     idbImportInput.addEventListener('change', async (ev) => {
       const file = ev.target?.files?.[0];
       if (!file || !window.PartyChairEngine?.importSaveFromFileAsync) return;
-      const buf = await file.arrayBuffer();
-      const res = await window.PartyChairEngine.importSaveFromFileAsync(new Uint8Array(buf));
-      if (!res?.ok) {
+      const engine = window.PartyChairEngine;
+      const res = await engine.importSaveFromFileAsync(file);
+      if (!res?.ok || !res.game) {
         saveSlotStatusMsg = { error: true, text: res?.error || 'Import failed.' };
         render();
         return;
       }
+      delete res.game._activeSaveSlot;
+      await engine.flushPendingSaves();
+      engine.saveGame(res.game, { immediate: true });
+      const status = await engine.flushPendingSaves();
+      if (!status?.ok) {
+        saveSlotStatusMsg = { error: true, text: 'Could not save imported campaign.' };
+        render();
+        return;
+      }
       game = res.game;
-      if (window.PartyChairEngine?.saveGame) window.PartyChairEngine.saveGame(game, { immediate: true });
-      if (window.PartyChairEngine?.flushPendingSaves) await window.PartyChairEngine.flushPendingSaves();
       saveSlotsModalOpen = false;
       saveSlotStatusMsg = null;
       await refreshSaveSlotsState();

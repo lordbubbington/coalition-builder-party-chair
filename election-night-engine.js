@@ -381,17 +381,13 @@
       const prepared = presidentialRaces.map(prepareRace);
 
       for (let s = 0; s < numSims; s++) {
-        const uNat = Math.max(1e-4, fnv1aUnit(`${seedBase}|pres|nat|${s}`));
-        const uNat2 = fnv1aUnit(`${seedBase}|pres|nat2|${s}`);
-        const zNat = Math.sqrt(-2 * Math.log(uNat)) * Math.cos(2 * Math.PI * uNat2);
-
+        const zNat = gaussianFromSeed(seedBase + "|pres|nat|" + s);
         const simEvByParty = {};
 
         prepared.forEach(({ race, open, blended, remainingVariance }) => {
           let simWinner = race.finalWinner;
           if (open) {
-            const uSt = Math.max(1e-4, fnv1aUnit(`${seedBase}|st|${race.id}|${s}`));
-            const zSt = Math.sqrt(-2 * Math.log(uSt));
+            const zSt = gaussianFromSeed(seedBase + "|st|" + race.id + "|" + s);
             const shock = (zNat * 2.0 + zSt * 1.5) * remainingVariance;
             const simMargin = blended + shock;
             simWinner = simMargin >= 0 ? 'people' : 'heritage';
@@ -424,7 +420,8 @@
     }
 
     // 2. Chamber Control Forecasts (Senate & House)
-    const computeChamberForecast = (races, targetMajority, chamberKind) => {
+    const computeChamberForecast = (races, totalSeats, chamberKind, holdovers = {}) => {
+      const targetMajority = Math.floor(totalSeats / 2) + 1;
       if (!races || races.length === 0) return null;
       const winsCount = { people: 0, heritage: 0, hung: 0 };
       const seatsArrDem = [];
@@ -432,17 +429,15 @@
       const prepared = races.map(prepareRace);
 
       for (let s = 0; s < numSims; s++) {
-        const uNat = Math.max(1e-4, fnv1aUnit(`${seedBase}|${chamberKind}|nat|${s}`));
-        const zNat = Math.sqrt(-2 * Math.log(uNat));
-        let demSeats = 0;
-        let repSeats = 0;
+        const zNat = gaussianFromSeed(seedBase + '|' + chamberKind + '|nat|' + s);
+        let demSeats = Number(holdovers.people ?? holdovers.byParty?.people ?? 0);
+        let repSeats = Number(holdovers.heritage ?? holdovers.byParty?.heritage ?? 0);
 
         prepared.forEach(({ race, open, blended, remainingVariance }) => {
           let winner = race.finalWinner;
 
           if (open) {
-            const uDist = Math.max(1e-4, fnv1aUnit(`${seedBase}|${chamberKind}|${race.id}|${s}`));
-            const zDist = Math.sqrt(-2 * Math.log(uDist));
+            const zDist = gaussianFromSeed(seedBase + '|' + chamberKind + '|' + race.id + '|' + s);
             const shock = (zNat * 1.5 + zDist * 1.2) * remainingVariance;
             winner = (blended + shock) >= 0 ? 'people' : 'heritage';
           }
@@ -477,8 +472,8 @@
       };
     };
 
-    const senateForecast = computeChamberForecast(senateRaces, 51, 'senate');
-    const houseForecast = computeChamberForecast(houseRaces, 218, 'house');
+    const senateForecast = computeChamberForecast(senateRaces, timeline.totalSenateSeats || 100, 'senate', timeline.senateHoldovers);
+    const houseForecast = computeChamberForecast(houseRaces, timeline.totalHouseSeats || 435, 'house', timeline.houseHoldovers);
 
     const result = {
       minute: forecastMinute,
@@ -1039,14 +1034,14 @@
     const fedRef = safeGame?.federalReforms || {};
     const totalEvCount = Number(safeElection?.presidential?.totalEv || fedRef.totalEv || safeGame.totalEv || 538);
     const evMajorityThreshold = Number(safeElection?.evMajorityThreshold || safeElection?.presidential?.evMajorityThreshold || fedRef.evMajorityThreshold || safeGame.evMajorityThreshold || (Math.floor(totalEvCount / 2) + 1));
-    const totalSenateCount = Number(fedRef.totalSenateSeats || safeGame.totalSenateSeats || 100);
+    const totalSenateCount = Number(safeElection.senate?.totalSeats || fedRef.totalSenateSeats || safeGame.totalSenateSeats || 100);
     const totalHouseCount = Number(safeElection?.house?.totalSeats || safeElection?.legislature?.totalSeats || fedRef.totalHouseSeats || safeGame.totalHouseSeats || representatives.length || 435);
 
     // Tally non-contested holdover Senate seats (preserving 3rd parties rather than collapsing to caucus)
     const senateHoldovers = { people: 0, heritage: 0, third: 0, byParty: {} };
     if (safeElection?.senateHoldovers && typeof safeElection.senateHoldovers === 'object') {
-      senateHoldovers.people = Number(safeElection.senateHoldovers.people || 0);
-      senateHoldovers.heritage = Number(safeElection.senateHoldovers.heritage || 0);
+      senateHoldovers.people = Number(safeElection.senateHoldovers.people ?? safeElection.senateHoldovers.byParty?.people ?? 0);
+      senateHoldovers.heritage = Number(safeElection.senateHoldovers.heritage ?? safeElection.senateHoldovers.byParty?.heritage ?? 0);
       senateHoldovers.third = Number(safeElection.senateHoldovers.third || 0);
       if (safeElection.senateHoldovers.byParty && typeof safeElection.senateHoldovers.byParty === 'object') {
         senateHoldovers.byParty = { ...safeElection.senateHoldovers.byParty };
@@ -1102,6 +1097,8 @@
 
     return {
       year,
+      playerName: safeGame.player?.name,
+      houseHoldovers: safeElection.houseHoldovers || {},
       seed: safeGame.seed || 'pc',
       isPresidential,
       cycleType,
@@ -1141,11 +1138,12 @@
 
     // Scoreboard seat/EV accumulators by tab and party
     const holdSen = timeline.senateHoldovers || { people: 0, heritage: 0, third: 0, byParty: {} };
+    const holdHouse = timeline.houseHoldovers || {};
     const holdGov = timeline.govHoldovers || { people: 0, heritage: 0, third: 0, byParty: {} };
     const scoreboard = {
       president: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalEv: totalEvCap, majorityThreshold: evMajThresh },
       senate: { people: Number(holdSen.people || 0), heritage: Number(holdSen.heritage || 0), third: Number(holdSen.third || 0), byParty: { ...(holdSen.byParty || {}) }, totalCalled: 0, totalSeats: totalSenCap, majorityThreshold: senMajThresh },
-      house: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalSeats: totalHouseCap, majorityThreshold: houseMajThresh },
+      house: { people: Number(holdHouse.people ?? holdHouse.byParty?.people ?? 0), heritage: Number(holdHouse.heritage ?? holdHouse.byParty?.heritage ?? 0), third: Number(holdHouse.third || 0), byParty: { ...(holdHouse.byParty || {}) }, totalCalled: 0, totalSeats: totalHouseCap, majorityThreshold: houseMajThresh },
       governors: { people: Number(holdGov.people || 0), heritage: Number(holdGov.heritage || 0), third: Number(holdGov.third || 0), byParty: { ...(holdGov.byParty || {}) }, totalCalled: 0, totalSeats: 50, holdovers: Number(holdGov.people || 0) + Number(holdGov.heritage || 0) + Number(holdGov.third || 0) },
       state_leg: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalChambers: 0 },
       statewide_executive: { people: 0, heritage: 0, third: 0, byParty: {}, totalCalled: 0, totalSeats: 0 },
@@ -1257,7 +1255,7 @@
         breakingCall = { partyId: 'heritage', headline: 'Republicans Win the White House', stamp: 'THE PRESIDENCY IS CALLED' };
       } else if (presWinnerEntry) {
         const wId = presWinnerEntry[0];
-        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        const wName = (wId === 'player' && timeline.playerName) ? timeline.playerName : wId.toUpperCase();
         breakingCall = { partyId: wId, headline: `${wName} Wins the White House`, stamp: 'THE PRESIDENCY IS CALLED' };
       }
     } else {
@@ -1273,7 +1271,7 @@
         breakingCall = { partyId: 'heritage', headline: 'Republicans Clinch Senate Majority', stamp: 'SENATE MAJORITY CLINCHED' };
       } else if (senWinnerEntry) {
         const wId = senWinnerEntry[0];
-        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        const wName = (wId === 'player' && timeline.playerName) ? timeline.playerName : wId.toUpperCase();
         breakingCall = { partyId: wId, headline: `${wName} Clinches Senate Majority`, stamp: 'SENATE MAJORITY CLINCHED' };
       } else if (scoreboard.house.people >= houseMajThresh) {
         breakingCall = { partyId: 'people', headline: 'Democrats Clinch House Majority', stamp: 'HOUSE MAJORITY CLINCHED' };
@@ -1281,7 +1279,7 @@
         breakingCall = { partyId: 'heritage', headline: 'Republicans Clinch House Majority', stamp: 'HOUSE MAJORITY CLINCHED' };
       } else if (houseWinnerEntry) {
         const wId = houseWinnerEntry[0];
-        const wName = (wId === 'player' && safeGame?.player?.name) ? safeGame.player.name : wId.toUpperCase();
+        const wName = (wId === 'player' && timeline.playerName) ? timeline.playerName : wId.toUpperCase();
         breakingCall = { partyId: wId, headline: `${wName} Clinches House Majority`, stamp: 'HOUSE MAJORITY CLINCHED' };
       }
     }
@@ -1347,7 +1345,7 @@
 
   function gaussianFromSeed(seedStr) {
     const u1 = Math.max(1e-7, fnv1aUnit(seedStr + ':u1'));
-    const u2 = fnv1aUnit(seedStr + ':u2');
+    const u2 = fnv1aUnit('angle:' + seedStr + ':u2');
     return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
   }
 
